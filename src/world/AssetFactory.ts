@@ -1,0 +1,496 @@
+import * as THREE from "three";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import type { CityBlock, CityTier } from "../types/city";
+import type { StylizedMaterialSet } from "./MaterialLibrary";
+
+export const BLOCK_SIZE = 28;
+
+const gltfLoader = new GLTFLoader();
+const glbCache = new Map<string, THREE.Group>();
+const glbLoading = new Map<string, Promise<THREE.Group | null>>();
+
+function loadGlbTemplate(url: string): Promise<THREE.Group | null> {
+  if (glbCache.has(url)) return Promise.resolve(glbCache.get(url)!);
+  if (glbLoading.has(url)) return glbLoading.get(url)!;
+
+  const p = new Promise<THREE.Group | null>((resolve) => {
+    gltfLoader.load(
+      url,
+      (gltf) => {
+        const root = gltf.scene;
+        root.traverse((child) => {
+          if (child instanceof THREE.Mesh) {
+            child.castShadow = true;
+            child.receiveShadow = true;
+          }
+        });
+        glbCache.set(url, root);
+        resolve(root);
+      },
+      undefined,
+      () => resolve(null)
+    );
+  });
+
+  glbLoading.set(url, p);
+  return p;
+}
+
+function attachGlbModel(
+  target: THREE.Group,
+  fallbackGroup: THREE.Group,
+  url: string,
+  desiredHeight: number,
+  desiredWidth: number | null
+) {
+  loadGlbTemplate(url).then((template) => {
+    if (!template) return;
+    const clone = template.clone(true);
+    clone.traverse((child) => {
+      if (child instanceof THREE.Mesh) {
+        child.castShadow = true;
+        child.receiveShadow = true;
+      }
+    });
+
+    const rawBox = new THREE.Box3().setFromObject(clone);
+    const rawSize = new THREE.Vector3();
+    rawBox.getSize(rawSize);
+
+    const hScale = rawSize.y > 0.001 ? desiredHeight / rawSize.y : 1;
+    const wScale = desiredWidth && rawSize.x > 0.001 ? desiredWidth / rawSize.x : hScale;
+    const scale = Math.min(hScale, wScale);
+
+    clone.scale.setScalar(scale);
+    clone.updateMatrixWorld(true);
+
+    const scaledBox = new THREE.Box3().setFromObject(clone);
+    const center = new THREE.Vector3();
+    scaledBox.getCenter(center);
+
+    clone.position.x -= center.x;
+    clone.position.z -= center.z;
+    clone.position.y -= scaledBox.min.y;
+
+    fallbackGroup.visible = false;
+    target.add(clone);
+  });
+}
+
+function shadowMesh<T extends THREE.Object3D>(obj: T, cast = true, receive = true): T {
+  obj.traverse((child) => {
+    if (child instanceof THREE.Mesh) {
+      child.castShadow = cast;
+      child.receiveShadow = receive;
+    }
+  });
+  return obj;
+}
+
+export function seededRand(seed: number): () => number {
+  let s = (Math.abs(seed) % 2147483646) + 1;
+  return () => {
+    s = (s * 16807) % 2147483647;
+    return (s - 1) / 2147483646;
+  };
+}
+
+export function buildStylizedTree(
+  mats: StylizedMaterialSet,
+  variant: "starter" | "metro" | "gold" = "starter",
+  scale = 1,
+  seed = 1
+): THREE.Group {
+  const g = new THREE.Group();
+  const fallback = new THREE.Group();
+  const rand = seededRand(seed);
+
+  const trunkH = (1.1 + rand() * 0.35) * scale;
+  const trunk = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.13 * scale, 0.22 * scale, trunkH, 8),
+    mats.woodTimber
+  );
+  trunk.position.y = trunkH / 2;
+  trunk.rotation.z = (rand() - 0.5) * 0.08;
+  fallback.add(trunk);
+
+  const canopyMat =
+    variant === "gold"
+      ? mats.foliageGold
+      : variant === "metro"
+        ? mats.foliageLush
+        : mats.foliageOlive;
+
+  const altMat = variant === "gold" ? mats.foliageOlive : mats.foliageGold;
+
+  const puffs: Array<[number, number, number, number, THREE.Material]> = [
+    [0, trunkH + 0.95 * scale, 0, 1.2 * scale, canopyMat],
+    [-0.68 * scale, trunkH + 0.68 * scale, 0.26 * scale, 0.86 * scale, canopyMat],
+    [0.64 * scale, trunkH + 0.72 * scale, -0.22 * scale, 0.9 * scale, altMat],
+    [0.08 * scale, trunkH + 1.42 * scale, -0.15 * scale, 0.78 * scale, canopyMat],
+    [0.25 * scale, trunkH + 0.58 * scale, 0.45 * scale, 0.65 * scale, altMat],
+  ];
+
+  puffs.forEach(([px, py, pz, r, m]) => {
+    const puff = new THREE.Mesh(new THREE.DodecahedronGeometry(r, 1), m);
+    puff.position.set(px, py, pz);
+    puff.scale.set(1.08, 0.88, 1.02);
+    fallback.add(puff);
+  });
+
+  g.add(fallback);
+  attachGlbModel(g, fallback, "/models/tree_canopy.glb", 4.6 * scale, 3.6 * scale);
+  return shadowMesh(g);
+}
+
+export function buildStreetLamp(mats: StylizedMaterialSet): THREE.Group {
+  const g = new THREE.Group();
+  const fallback = new THREE.Group();
+
+  const post = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.08, 2.8, 8), mats.metalSteel);
+  post.position.y = 1.4;
+  fallback.add(post);
+
+  const lantern = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.18, 0.22), mats.stuccoCream);
+  lantern.position.set(0.16, 2.78, 0);
+  fallback.add(lantern);
+
+  g.add(fallback);
+  attachGlbModel(g, fallback, "/models/street_lamp.glb", 3.0, 0.6);
+  return shadowMesh(g);
+}
+
+export function buildPedestrian(mats: StylizedMaterialSet, seed: number): THREE.Group {
+  const g = new THREE.Group();
+  const fallback = new THREE.Group();
+  const rand = seededRand(seed);
+  const shirtMat = rand() > 0.5 ? mats.stuccoCream : mats.brickWarm;
+
+  const legs = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.56, 0.2), mats.glassWindow);
+  legs.position.y = 0.28;
+  fallback.add(legs);
+
+  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.5, 0.24), shirtMat);
+  torso.position.y = 0.81;
+  fallback.add(torso);
+
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.15, 10, 10), mats.stuccoSand);
+  head.position.y = 1.22;
+  fallback.add(head);
+
+  g.add(fallback);
+  attachGlbModel(g, fallback, "/models/pedestrian_small.glb", 1.5, 0.6);
+  return shadowMesh(g);
+}
+
+export function buildStoneFountain(mats: StylizedMaterialSet, tier: CityTier): THREE.Group {
+  const g = new THREE.Group();
+  const fallback = new THREE.Group();
+  const radius = tier >= 3 ? 3.4 : 2.9;
+
+  const basin = new THREE.Mesh(
+    new THREE.CylinderGeometry(radius, radius * 1.05, 0.42, 24),
+    mats.plazaStone
+  );
+  basin.position.y = 0.21;
+  fallback.add(basin);
+
+  const water = new THREE.Mesh(
+    new THREE.CylinderGeometry(radius * 0.85, radius * 0.85, 0.1, 24),
+    mats.waterFountain
+  );
+  water.position.y = 0.4;
+  fallback.add(water);
+
+  const stem = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.22, 0.32, 1.05, 16),
+    mats.plazaStone
+  );
+  stem.position.y = 0.96;
+  fallback.add(stem);
+
+  const upperBowl = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.82, 0.36, 0.24, 18),
+    mats.plazaStone
+  );
+  upperBowl.position.y = 1.52;
+  fallback.add(upperBowl);
+
+  g.add(fallback);
+  attachGlbModel(g, fallback, "/models/plaza_fountain.glb", 2.0, radius * 2.0);
+  return shadowMesh(g);
+}
+
+export function buildVehicle(
+  mats: StylizedMaterialSet,
+  kind: "scooter" | "pickup" | "bus" | "tram"
+): THREE.Group {
+  const g = new THREE.Group();
+  const fallback = new THREE.Group();
+
+  if (kind === "pickup") {
+    const chassis = new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.44, 3.5), mats.brickWarm);
+    chassis.position.y = 0.54;
+    fallback.add(chassis);
+
+    const cab = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.68, 1.3), mats.brickTerracotta);
+    cab.position.set(0, 1.06, 0.42);
+    fallback.add(cab);
+
+    [
+      [-0.78, 1.05],
+      [0.78, 1.05],
+      [-0.78, -1.05],
+      [0.78, -1.05],
+    ].forEach(([wx, wz]) => {
+      const tire = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.32, 0.32, 0.22, 14),
+        mats.rubberTire
+      );
+      tire.rotation.z = Math.PI / 2;
+      tire.position.set(wx, 0.32, wz);
+      fallback.add(tire);
+    });
+
+    g.add(fallback);
+    attachGlbModel(g, fallback, "/models/vehicle_pickup.glb", 1.65, 1.75);
+  } else if (kind === "scooter") {
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.36, 1.15), mats.brickTerracotta);
+    body.position.y = 0.44;
+    g.add(body);
+  } else if (kind === "bus") {
+    const body = new THREE.Mesh(new THREE.BoxGeometry(1.9, 1.85, 5.6), mats.stuccoSand);
+    body.position.y = 1.22;
+    g.add(body);
+  } else {
+    const hull = new THREE.Mesh(new THREE.BoxGeometry(1.8, 1.9, 6.4), mats.stuccoCream);
+    hull.position.y = 1.25;
+    g.add(hull);
+  }
+
+  return shadowMesh(g);
+}
+
+function addPitchedRoof(
+  target: THREE.Group,
+  width: number,
+  depth: number,
+  height: number,
+  yBase: number,
+  roofMat: THREE.Material
+) {
+  const hw = width * 0.5;
+  const hd = depth * 0.5;
+  const shape = new THREE.Shape();
+  shape.moveTo(-hd, 0);
+  shape.lineTo(hd, 0);
+  shape.lineTo(0, height);
+  shape.closePath();
+
+  const geom = new THREE.ExtrudeGeometry(shape, {
+    depth: width,
+    bevelEnabled: false,
+  });
+  geom.rotateY(-Math.PI / 2);
+  geom.translate(hw, yBase, 0);
+
+  target.add(new THREE.Mesh(geom, roofMat));
+
+  // Ridge cap & eave trim for richer roof definition
+  const ridge = new THREE.Mesh(
+    new THREE.BoxGeometry(width + 0.1, 0.14, 0.22),
+    roofMat
+  );
+  ridge.position.set(0, yBase + height + 0.04, 0);
+  target.add(ridge);
+}
+
+function addFacadeTrim(
+  target: THREE.Group,
+  w: number,
+  d: number,
+  h: number,
+  mats: StylizedMaterialSet,
+  isShop: boolean
+) {
+  // Corner pilasters for crisp building edge structure
+  const pilasterGeo = new THREE.BoxGeometry(0.22, h, 0.22);
+  [
+    [-w / 2 + 0.08, -d / 2 + 0.08],
+    [w / 2 - 0.08, -d / 2 + 0.08],
+    [-w / 2 + 0.08, d / 2 - 0.08],
+    [w / 2 - 0.08, d / 2 - 0.08],
+  ].forEach(([px, pz]) => {
+    const p = new THREE.Mesh(pilasterGeo, mats.stuccoCream);
+    p.position.set(px, h / 2, pz);
+    target.add(p);
+  });
+
+  // Front recessed window frames & door
+  const cols = Math.max(2, Math.floor(w / 2.6));
+  const spacing = (w - 2.2) / Math.max(1, cols - 1);
+  for (let i = 0; i < cols; i++) {
+    const wx = -w / 2 + 1.1 + i * spacing;
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(0.86, 1.05, 0.14), mats.stuccoCream);
+    frame.position.set(wx, Math.min(h - 1.2, 2.25), d / 2 + 0.05);
+    target.add(frame);
+
+    const glass = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.82, 0.16), mats.glassWindow);
+    glass.position.set(wx, Math.min(h - 1.2, 2.25), d / 2 + 0.06);
+    target.add(glass);
+
+    if (h >= 7.2) {
+      const upperFrame = new THREE.Mesh(new THREE.BoxGeometry(0.86, 1.05, 0.14), mats.stuccoCream);
+      upperFrame.position.set(wx, h - 2.1, d / 2 + 0.05);
+      target.add(upperFrame);
+
+      const upperGlass = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.82, 0.16), mats.glassWindow);
+      upperGlass.position.set(wx, h - 2.1, d / 2 + 0.06);
+      target.add(upperGlass);
+    }
+  }
+
+  const door = new THREE.Mesh(
+    new THREE.BoxGeometry(isShop ? 1.5 : 0.95, 1.9, 0.16),
+    mats.woodTimber
+  );
+  door.position.set(0, 0.95, d / 2 + 0.06);
+  target.add(door);
+}
+
+export type TownBuildingArchetype =
+  | "house_stucco"
+  | "house_brick"
+  | "brick_tall"
+  | "flat_block"
+  | "shop_awning"
+  | "civic_hall";
+
+export function buildTownBuilding(
+  archetype: TownBuildingArchetype,
+  mats: StylizedMaterialSet,
+  seed: number,
+  scaleMult = 1
+): THREE.Group {
+  const rand = seededRand(seed);
+  const group = new THREE.Group();
+  const fallback = new THREE.Group();
+
+  const isTallBrick = archetype === "brick_tall";
+  const isFlatBlock = archetype === "flat_block";
+  const isShop = archetype === "shop_awning";
+  const isCivic = archetype === "civic_hall";
+
+  const w =
+    (isCivic
+      ? 11.4
+      : isTallBrick
+        ? 9.6
+        : isFlatBlock
+          ? 9.2
+          : 7.4 + rand() * 1.8) * scaleMult;
+  const d =
+    (isCivic
+      ? 9.4
+      : isTallBrick
+        ? 8.6
+        : isFlatBlock
+          ? 8.0
+          : 6.8 + rand() * 1.5) * scaleMult;
+  const h =
+    (isCivic
+      ? 7.8 + rand() * 2.0
+      : isTallBrick
+        ? 9.0 + rand() * 2.6
+        : isFlatBlock
+          ? 3.9 + rand() * 1.8
+          : 3.7 + rand() * 2.0) * scaleMult;
+
+  const wallMat =
+    archetype === "house_brick" || isTallBrick
+      ? mats.brickWarm
+      : isCivic
+        ? mats.stuccoSand
+        : isFlatBlock
+          ? rand() > 0.45
+            ? mats.stuccoSand
+            : mats.sidewalkConcrete
+          : mats.stuccoCream;
+
+  const roofMat = mats.brickTerracotta;
+  const roofSlopeH = (1.15 + rand() * 0.45) * scaleMult;
+
+  const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), wallMat);
+  body.position.y = h / 2;
+  fallback.add(body);
+
+  addFacadeTrim(fallback, w, d, h, mats, isShop);
+
+  if (isFlatBlock) {
+    const parapet = new THREE.Mesh(
+      new THREE.BoxGeometry(w + 0.28, 0.3, d + 0.28),
+      mats.sidewalkConcrete
+    );
+    parapet.position.y = h + 0.15;
+    fallback.add(parapet);
+  } else {
+    addPitchedRoof(fallback, w + 0.36, d + 0.36, roofSlopeH, h, roofMat);
+  }
+
+  if (isShop) {
+    const awning = new THREE.Mesh(
+      new THREE.BoxGeometry(w * 0.68, 0.16, 1.1),
+      roofMat
+    );
+    awning.position.set(0, 1.9 * scaleMult, d / 2 + 0.48);
+    awning.rotation.x = 0.22;
+    fallback.add(awning);
+  }
+
+  group.add(fallback);
+
+  const glbUrl =
+    archetype === "brick_tall" || isCivic
+      ? "/models/town_brick_tall.glb"
+      : isFlatBlock
+        ? "/models/town_flat_block.glb"
+        : isShop
+          ? "/models/town_shop_awning.glb"
+          : archetype === "house_brick"
+            ? "/models/town_house_brick.glb"
+            : "/models/town_house_stucco.glb";
+
+  attachGlbModel(
+    group,
+    fallback,
+    glbUrl,
+    h + (isFlatBlock ? 0.3 : roofSlopeH),
+    w + 0.36
+  );
+
+  return shadowMesh(group);
+}
+
+export function buildBuildingForBlock(
+  block: CityBlock,
+  mats: StylizedMaterialSet,
+  seed: number
+): THREE.Group {
+  const cellSeed = seed + block.row * 97 + block.col * 31;
+  const rand = seededRand(cellSeed);
+  const arch: TownBuildingArchetype =
+    block.blockTier >= 2 && rand() > 0.78
+      ? rand() > 0.5
+        ? "brick_tall"
+        : "civic_hall"
+      : rand() > 0.56
+        ? "flat_block"
+        : block.kind === "commercial" || rand() > 0.35
+          ? "shop_awning"
+          : rand() > 0.5
+            ? "house_stucco"
+            : "house_brick";
+  const b = buildTownBuilding(arch, mats, cellSeed, 1);
+  b.rotation.y = ((block.row + block.col) % 4) * (Math.PI / 2);
+  return b;
+}

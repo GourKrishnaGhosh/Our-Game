@@ -1,0 +1,621 @@
+﻿import React, { useEffect, useMemo, useRef, useState } from "react";
+import {
+  ChevronLeft,
+  ChevronRight,
+  Minus,
+  Plus,
+  Sparkles,
+  Wrench,
+} from "lucide-react";
+import {
+  buildFallbackDilemma,
+  generateCouncilDilemma,
+  type DilemmaOption,
+  type GeneratedDilemma,
+} from "./ai/dilemmaEngine";
+import {
+  applyChronicleResolution,
+  applyTierAndUpgradesToGrid,
+  canAskDilemmaToday,
+  computeCityTier,
+  createDefaultRealmSave,
+  exportRealmSaveJson,
+  getUpgradeCost,
+  importRealmSaveJson,
+  loadRealmSave,
+  persistRealmSave,
+  refreshDailyQuota,
+} from "./state/cityStore";
+import type {
+  FactionId,
+  LivingRealmSave,
+  QuarterId,
+  RegionId,
+  UpgradeCategory,
+} from "./types/city";
+import { createCityWorld, type CityWorldController } from "./world/CityWorldBuilder";
+import type { PreviewTierOption } from "./world/PrototypePreviewControl";
+
+const REGION_ORDER: RegionId[] = [
+  "sunlit_valley",
+  "coastal_harbor",
+  "alpine_hub",
+  "arid_oasis",
+];
+
+const QUARTER_LABELS: Record<QuarterId, string> = {
+  civic_square: "Town Square",
+  commercial_nw: "NW Market",
+  residential_ne: "NE Quarters",
+  waterfront_sw: "SW Parkland",
+  transit_se: "SE Transit",
+  outskirts: "Outskirts",
+};
+
+const PREVIEW_TIER_OPTIONS: Array<{ label: string; value: PreviewTierOption }> = [
+  { label: "Region Tier", value: "region" },
+  { label: "T1 (6×6)", value: 1 },
+  { label: "T2 (8×8)", value: 2 },
+  { label: "T3 (10×10)", value: 3 },
+  { label: "T4 (12×12)", value: 4 },
+];
+
+export function App() {
+  const [save, setSave] = useState<LivingRealmSave>(() => loadRealmSave());
+  const [topicInput, setTopicInput] = useState<string>(
+    "Should we expand the commercial & transit ring now or lock in maintenance reserves for the Commons?"
+  );
+  const [loadingDilemma, setLoadingDilemma] = useState<boolean>(false);
+  const [menuPage, setMenuPage] = useState<1 | 2>(2);
+  const [menuOpen, setMenuOpen] = useState<boolean>(true);
+  const [councilOpen, setCouncilOpen] = useState<boolean>(false);
+  const [previewTier, setPreviewTier] = useState<PreviewTierOption>("region");
+  const [selectedBlock, setSelectedBlock] = useState<{ row: number; col: number }>({
+    row: 5,
+    col: 5,
+  });
+  const [statusNote, setStatusNote] = useState<string>("Last Saved: Just Now (Auto)");
+
+  const activeRegion = save.regions[save.activeRegionId];
+  const activeRegionRef = useRef(activeRegion);
+  activeRegionRef.current = activeRegion;
+
+  const quota = useMemo(() => refreshDailyQuota(save.quota), [save.quota]);
+  const canAskToday = canAskDilemmaToday(save);
+
+  const [dilemma, setDilemma] = useState<GeneratedDilemma>(() =>
+    buildFallbackDilemma(topicInput, save.governor, activeRegion)
+  );
+
+  const canvasHostRef = useRef<HTMLDivElement | null>(null);
+  const worldCtrlRef = useRef<CityWorldController | null>(null);
+  const previewTierRef = useRef<PreviewTierOption>(previewTier);
+  previewTierRef.current = previewTier;
+  const importInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    persistRealmSave(save);
+    setStatusNote("Last Saved: Just Now (Auto)");
+  }, [save]);
+
+  useEffect(() => {
+    const host = canvasHostRef.current;
+    if (!host) return;
+
+    const ctrl = createCityWorld(host, activeRegionRef.current, {
+      onSelectBlock: (row, col) => {
+        setSelectedBlock({ row, col });
+        const currentReg = activeRegionRef.current;
+        const blk =
+          currentReg.grid[row * 12 + col] ??
+          currentReg.grid.find((b) => b.row === row && b.col === col);
+        if (blk) {
+          setStatusNote(
+            `${QUARTER_LABELS[blk.quarter]} (${row + 1},${col + 1}) · Tier ${blk.blockTier}`
+          );
+        }
+      },
+    });
+    ctrl.setPreviewTier?.(previewTierRef.current);
+    worldCtrlRef.current = ctrl;
+
+    return () => {
+      ctrl.setPreviewTier?.("region");
+      ctrl.dispose();
+      worldCtrlRef.current = null;
+    };
+  }, [save.activeRegionId]);
+
+  useEffect(() => {
+    worldCtrlRef.current?.updateRegion(activeRegion);
+    worldCtrlRef.current?.setPreviewTier?.(previewTier);
+  }, [activeRegion, previewTier]);
+
+  const inspectedBlock = useMemo(() => {
+    return (
+      activeRegion.grid.find(
+        (b) => b.row === selectedBlock.row && b.col === selectedBlock.col
+      ) ?? activeRegion.grid[0]
+    );
+  }, [activeRegion.grid, selectedBlock]);
+
+  async function handleAskCouncil(e: React.FormEvent) {
+    e.preventDefault();
+    if (loadingDilemma) return;
+    if (!canAskToday) {
+      setStatusNote(
+        `Daily council quota reached (${quota.questionsUsed}/${quota.maxQuestionsPerDay})`
+      );
+      return;
+    }
+
+    setLoadingDilemma(true);
+    try {
+      const next = await generateCouncilDilemma(
+        topicInput,
+        save.governor,
+        activeRegion
+      );
+      setDilemma(next);
+      setCouncilOpen(true);
+    } finally {
+      setLoadingDilemma(false);
+    }
+  }
+
+  function handleResolveOption(option: DilemmaOption) {
+    if (!canAskToday) return;
+
+    const monument = option.erectsMonument
+      ? {
+          id: `mon_${Date.now()}`,
+          title: option.erectsMonument.title,
+          inscription: option.erectsMonument.inscription,
+          row: inspectedBlock.row,
+          col: inspectedBlock.col,
+        }
+      : undefined;
+
+    setSave((prev) =>
+      applyChronicleResolution(
+        prev,
+        {
+          question: dilemma.question,
+          chosenStance: `${option.id}: ${option.stanceLabel}`,
+          advisorPushback: option.advisorPushback,
+          consequenceSummary: option.consequenceSummary,
+          pillarDelta: option.pillarDelta,
+          factionDelta: option.factionDelta,
+          erectedMonument: monument,
+        },
+        !prev.judgeDemoMode
+      )
+    );
+    setCouncilOpen(false);
+  }
+
+  function handlePurchaseUpgrade(category: UpgradeCategory) {
+    const cost = getUpgradeCost(activeRegion, category);
+    const currentLevel = activeRegion.upgrades[category];
+    if (currentLevel >= 4 || activeRegion.metrics.cash < cost) return;
+
+    setSave((prev) => {
+      const reg = prev.regions[prev.activeRegionId];
+      const nextUpgrades = {
+        ...reg.upgrades,
+        [category]: reg.upgrades[category] + 1,
+      };
+      const nextMetrics = {
+        ...reg.metrics,
+        cash: reg.metrics.cash - cost,
+        momentum: Math.min(100, reg.metrics.momentum + 4),
+        stability: Math.min(100, reg.metrics.stability + 4),
+      };
+      const draftRegion = {
+        ...reg,
+        upgrades: nextUpgrades,
+        metrics: nextMetrics,
+      };
+      const nextTier = computeCityTier(draftRegion);
+      const nextGrid = applyTierAndUpgradesToGrid({
+        ...draftRegion,
+        tier: nextTier,
+      });
+
+      return {
+        ...prev,
+        regions: {
+          ...prev.regions,
+          [reg.id]: {
+            ...draftRegion,
+            tier: nextTier,
+            grid: nextGrid,
+          },
+        },
+        lastSavedAt: Date.now(),
+      };
+    });
+  }
+
+  function handleClaimContract(contractId: string) {
+    setSave((prev) => {
+      const reg = prev.regions[prev.activeRegionId];
+      const target = reg.contracts.find((c) => c.id === contractId);
+      if (!target || target.completed) return prev;
+
+      return {
+        ...prev,
+        regions: {
+          ...prev.regions,
+          [reg.id]: {
+            ...reg,
+            contracts: reg.contracts.map((c) =>
+              c.id === contractId ? { ...c, completed: true } : c
+            ),
+            metrics: {
+              ...reg.metrics,
+              cash: reg.metrics.cash + target.cashReward,
+              reputation: reg.metrics.reputation + target.reputationReward,
+              trust: Math.min(100, reg.metrics.trust + 3),
+            },
+          },
+        },
+        lastSavedAt: Date.now(),
+      };
+    });
+  }
+
+  function handleExportSave() {
+    const json = exportRealmSaveJson(save);
+    const blob = new Blob([json], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `living-realm-${save.activeRegionId}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  function handleImportFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const text = typeof reader.result === "string" ? reader.result : "";
+      const imported = importRealmSaveJson(text);
+      if (imported) setSave(imported);
+    };
+    reader.readAsText(file);
+    e.target.value = "";
+  }
+
+  function handleResetRealm() {
+    const fresh = createDefaultRealmSave(save.governor);
+    setSave(fresh);
+    setDilemma(buildFallbackDilemma(topicInput, fresh.governor, fresh.regions.sunlit_valley));
+  }
+
+  const activeResistances = (["guild", "commons", "directorate"] as FactionId[])
+    .map((id) => activeRegion.factions[id])
+    .filter((f) => f.resistance !== "none");
+
+  return (
+    <div className="relative w-screen h-screen overflow-hidden bg-stone-900 text-stone-100 select-none">
+      {/* Full-Bleed 3D Town Viewport */}
+      <div ref={canvasHostRef} className="w-full h-full" />
+
+      {/* Top-Left HUD Pill: Reputation / Momentum / Stability / Cash */}
+      <div className="absolute top-3 left-3 z-20 rounded-xl bg-slate-900/75 backdrop-blur-md border border-white/15 px-3.5 py-2 shadow-lg space-y-1">
+        <div className="flex flex-wrap items-center gap-3 text-[11px] font-bold tracking-wide uppercase">
+          <span className="text-amber-200">
+            REPUTATION: {activeRegion.metrics.reputation}
+          </span>
+          <span className="text-stone-200">
+            MOMENTUM: {activeRegion.metrics.momentum}%
+          </span>
+          <span className="text-sky-200">
+            STABILITY: {activeRegion.metrics.stability}%
+          </span>
+        </div>
+        <div className="text-xs font-semibold text-amber-100">
+          CASH: {activeRegion.metrics.cash.toLocaleString()}
+        </div>
+      </div>
+
+      {/* Top-Right HUD Pill: Auto-Save + Tier/Quota */}
+      <div className="absolute top-3 right-3 z-20 flex items-center gap-2">
+        <button
+          type="button"
+          onClick={() => setCouncilOpen((o) => !o)}
+          className="flex items-center gap-1.5 rounded-xl bg-slate-900/75 hover:bg-slate-800/85 backdrop-blur-md border border-amber-300/35 px-3 py-1.5 text-[11px] font-bold text-amber-200 shadow-lg transition"
+        >
+          <Sparkles className="w-3.5 h-3.5" />
+          <span>
+            Council ({save.judgeDemoMode ? "∞" : `${quota.questionsUsed}/${quota.maxQuestionsPerDay}`})
+          </span>
+        </button>
+
+        <div className="rounded-xl bg-slate-900/75 backdrop-blur-md border border-white/15 px-3 py-1.5 text-[11px] font-medium text-stone-200 shadow-lg">
+          SAVE: {statusNote}
+        </div>
+      </div>
+
+      {/* Dev-Only Spatial Prototype Tier Preview Bar */}
+      {import.meta.env.DEV && (
+        <div className="fixed bottom-3.5 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 rounded-xl bg-slate-900/90 backdrop-blur-md border border-white/20 px-2.5 py-1.5 text-[11px] font-semibold text-stone-100 shadow-2xl">
+          <span className="text-amber-300 mr-1">DEV PROTO TIER:</span>
+          {PREVIEW_TIER_OPTIONS.map((opt) => {
+            const active = previewTier === opt.value;
+            return (
+              <button
+                key={String(opt.value)}
+                type="button"
+                onClick={() => setPreviewTier(opt.value)}
+                className={`px-2.5 py-1 rounded-lg border transition cursor-pointer ${
+                  active
+                    ? "bg-emerald-600 border-emerald-400 text-white"
+                    : "bg-white/10 border-white/15 text-stone-200 hover:bg-white/15"
+                }`}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Floating Right MENU Panel (Matches 2/2 Stepper + Contracts + Controls) */}
+      {menuOpen && (
+        <aside className="absolute top-1/2 -translate-y-1/2 right-3 z-20 w-56 rounded-2xl bg-slate-900/72 backdrop-blur-md border border-white/15 shadow-2xl overflow-hidden text-xs">
+          <div className="flex items-center justify-between px-3 py-2 bg-slate-950/60 border-b border-white/10">
+            <span className="font-bold tracking-wider uppercase text-[11px] text-stone-100">
+              MENU
+            </span>
+            <button
+              type="button"
+              onClick={() => setMenuOpen(false)}
+              className="text-[10px] text-stone-400 hover:text-stone-200"
+            >
+              Hide
+            </button>
+          </div>
+
+          {/* Zoom & Page Stepper Row */}
+          <div className="flex items-center justify-between px-2.5 py-1.5 border-b border-white/10 text-stone-200">
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => worldCtrlRef.current?.adjustZoom(-10)}
+                className="p-1 rounded hover:bg-white/10"
+                title="Zoom In"
+              >
+                <Minus className="w-3 h-3" />
+              </button>
+              <button
+                type="button"
+                onClick={() => worldCtrlRef.current?.adjustZoom(10)}
+                className="p-1 rounded hover:bg-white/10"
+                title="Zoom Out"
+              >
+                <Plus className="w-3 h-3" />
+              </button>
+            </div>
+
+            <div className="flex items-center gap-1.5 font-semibold text-[11px]">
+              <button
+                type="button"
+                onClick={() => setMenuPage(1)}
+                className="p-0.5 rounded hover:bg-white/10"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" />
+              </button>
+              <span>{menuPage}/2</span>
+              <button
+                type="button"
+                onClick={() => setMenuPage(2)}
+                className="p-0.5 rounded hover:bg-white/10"
+              >
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+
+          {menuPage === 2 ? (
+            <div className="p-2 space-y-1.5">
+              {activeRegion.contracts.map((c, idx) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  disabled={c.completed}
+                  onClick={() => handleClaimContract(c.id)}
+                  className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl bg-white/5 hover:bg-white/12 disabled:opacity-45 border border-white/10 text-left transition"
+                >
+                  {idx === 0 ? (
+                    <Wrench className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                  ) : (
+                    <Sparkles className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+                  )}
+                  <span className="truncate font-medium text-stone-100">
+                    {c.completed ? `${c.title} ✓` : c.title}
+                  </span>
+                </button>
+              ))}
+
+              <div className="pt-1 border-t border-white/10 space-y-1">
+                {(["infrastructure", "transit", "workers"] as UpgradeCategory[]).map((cat) => {
+                  const lvl = activeRegion.upgrades[cat];
+                  const cost = getUpgradeCost(activeRegion, cat);
+                  return (
+                    <button
+                      key={cat}
+                      type="button"
+                      disabled={lvl >= 4 || activeRegion.metrics.cash < cost}
+                      onClick={() => handlePurchaseUpgrade(cat)}
+                      className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/12 disabled:opacity-40 text-[11px]"
+                    >
+                      <span className="capitalize">{cat}</span>
+                      <span className="text-amber-200 font-semibold">
+                        {lvl >= 4 ? "MAX" : `$${cost}`}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : (
+            <div className="p-2 space-y-2 text-[11px]">
+              <div className="space-y-1">
+                <div className="text-stone-400 font-semibold uppercase text-[10px]">
+                  Factions & Regions
+                </div>
+                {(["guild", "commons", "directorate"] as FactionId[]).map((fId) => (
+                  <div key={fId} className="flex justify-between text-stone-200">
+                    <span className="capitalize">{fId}</span>
+                    <span>{activeRegion.factions[fId].loyalty}%</span>
+                  </div>
+                ))}
+              </div>
+
+              <div className="space-y-1 pt-1 border-t border-white/10">
+                {REGION_ORDER.map((rId) => {
+                  const reg = save.regions[rId];
+                  const open = reg.unlocked || save.judgeDemoMode;
+                  return (
+                    <button
+                      key={rId}
+                      type="button"
+                      disabled={!open}
+                      onClick={() =>
+                        setSave((prev) => ({ ...prev, activeRegionId: rId }))
+                      }
+                      className={`w-full flex justify-between px-2 py-1 rounded text-left ${
+                        rId === save.activeRegionId
+                          ? "bg-amber-400/25 text-amber-200 font-bold"
+                          : "hover:bg-white/10 disabled:opacity-40"
+                      }`}
+                    >
+                      <span className="truncate">{reg.name}</span>
+                      <span>T{reg.tier}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex gap-1.5 pt-1 border-t border-white/10">
+                <button
+                  type="button"
+                  onClick={handleExportSave}
+                  className="flex-1 py-1 rounded bg-white/10 hover:bg-white/20 font-semibold"
+                >
+                  Export
+                </button>
+                <button
+                  type="button"
+                  onClick={() => importInputRef.current?.click()}
+                  className="flex-1 py-1 rounded bg-white/10 hover:bg-white/20 font-semibold"
+                >
+                  Import
+                </button>
+                <button
+                  type="button"
+                  onClick={handleResetRealm}
+                  className="px-2 py-1 rounded bg-rose-900/50 hover:bg-rose-800/60 text-rose-200 font-semibold"
+                >
+                  Reset
+                </button>
+                <input
+                  ref={importInputRef}
+                  type="file"
+                  accept="application/json"
+                  onChange={handleImportFile}
+                  className="hidden"
+                />
+              </div>
+            </div>
+          )}
+        </aside>
+      )}
+
+      {!menuOpen && (
+        <button
+          type="button"
+          onClick={() => setMenuOpen(true)}
+          className="absolute top-1/2 -translate-y-1/2 right-3 z-20 rounded-xl bg-slate-900/75 backdrop-blur-md border border-white/15 px-3 py-2 text-xs font-bold shadow-lg"
+        >
+          MENU
+        </button>
+      )}
+
+      {/* Council & Living Chronicle Modal Drawer (On Demand) */}
+      {councilOpen && (
+        <div className="absolute bottom-4 left-3 z-30 w-[min(460px,calc(100vw-24px))] rounded-2xl bg-slate-950/90 backdrop-blur-md border border-white/15 p-3.5 shadow-2xl space-y-2.5 text-xs">
+          <div className="flex items-center justify-between">
+            <span className="font-bold text-amber-200">
+              Council & Chronicle · {activeRegion.name} (Tier {activeRegion.tier})
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() =>
+                  setSave((prev) => ({ ...prev, judgeDemoMode: !prev.judgeDemoMode }))
+                }
+                className="px-2 py-0.5 rounded bg-white/10 text-[10px] font-semibold"
+              >
+                Demo: {save.judgeDemoMode ? "ON" : "OFF"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setCouncilOpen(false)}
+                className="text-stone-400 hover:text-white"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+
+          <form onSubmit={handleAskCouncil} className="flex gap-1.5">
+            <input
+              type="text"
+              value={topicInput}
+              onChange={(e) => setTopicInput(e.target.value)}
+              className="flex-1 rounded-lg bg-slate-900 border border-white/15 px-2.5 py-1.5 text-xs focus:outline-none focus:border-amber-300"
+            />
+            <button
+              type="submit"
+              disabled={loadingDilemma || !canAskToday}
+              className="px-3 py-1.5 rounded-lg bg-amber-400 text-slate-950 font-bold disabled:opacity-40"
+            >
+              {loadingDilemma ? "..." : "Ask"}
+            </button>
+          </form>
+
+          <div className="space-y-1.5 max-h-48 overflow-y-auto">
+            {dilemma.options.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                disabled={!canAskToday}
+                onClick={() => handleResolveOption(opt)}
+                className="w-full text-left p-2 rounded-xl bg-white/5 hover:bg-white/12 border border-white/10 disabled:opacity-40 space-y-0.5"
+              >
+                <div className="font-bold text-amber-200">
+                  {opt.id} · {opt.stanceLabel}
+                </div>
+                <div className="text-stone-200">{opt.summary}</div>
+                <div className="text-[11px] text-stone-400">{opt.consequenceSummary}</div>
+              </button>
+            ))}
+          </div>
+
+          {activeResistances.length > 0 && (
+            <div className="text-[11px] text-rose-300">
+              Active Resistance: {activeResistances.map((r) => r.resistance).join(", ")}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default App;

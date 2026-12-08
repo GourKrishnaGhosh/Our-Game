@@ -1,0 +1,215 @@
+--- a/src/world/CityWorldBuilder.ts
++++ b/src/world/CityWorldBuilder.ts
+@@ -1,5 +1,5 @@
+ import * as THREE from "three";
+-import type { CityRegionState } from "../types/city";
++import type { CityRegionState, CityTier } from "../types/city";
+ import {
+   BLOCK_SIZE,
+   buildPedestrian,
+@@ -11,13 +11,16 @@
+ } from "./AssetFactory";
+ import { createStylizedMaterialSet, type StylizedMaterialSet } from "./MaterialLibrary";
++import { buildSpatialPrototype, type SpatialPrototypeResult } from "./SpatialPrototype";
++import { createDevTierPreviewBar, type PreviewTierOption } from "./PrototypePreviewControl";
+ 
+ export interface CityWorldCallbacks {
+   onSelectBlock?: (row: number, col: number) => void;
+ }
+ 
+ export interface CityWorldController {
+   updateRegion: (region: CityRegionState) => void;
+   setMoveInput: (dx: number, dz: number, boost: boolean) => void;
+   adjustZoom: (delta: number) => void;
++  setPreviewTier?: (tier: PreviewTierOption) => void;
+   dispose: () => void;
+ }
+@@ -106,6 +109,64 @@
+   const townGroup = new THREE.Group();
+   scene.add(townGroup);
+   const blockHitMeshes: THREE.Object3D[] = [];
++  const townHitMeshes: THREE.Object3D[] = [];
++  const prototypeHitMeshes: THREE.Object3D[] = [];
++
++  const prototypeGroup = new THREE.Group();
++  prototypeGroup.visible = false;
++  scene.add(prototypeGroup);
++
++  let currentTier: CityTier = initialRegion.tier;
++  let currentRegionState: CityRegionState = initialRegion;
++  let previewTierOverride: CityTier | null = null;
++  let activePrototype: SpatialPrototypeResult | null = null;
++
++  interface TrafficActor {
++    mesh: THREE.Group;
++    axis: "x" | "z";
++    laneCoord: number;
++    dir: 1 | -1;
++    speed: number;
++    minKindTier: number;
++  }
++  const trafficActors: TrafficActor[] = [];
++
++  const shouldShowTrafficActor = (actor: TrafficActor) =>
++    previewTierOverride === null && currentTier >= actor.minKindTier;
++
++  const syncActiveHitMeshes = () => {
++    blockHitMeshes.length = 0;
++    if (previewTierOverride !== null) {
++      blockHitMeshes.push(...prototypeHitMeshes);
++    } else {
++      blockHitMeshes.push(...townHitMeshes);
++    }
++  };
++
++  const applyPreviewModeVisibility = () => {
++    const inPreviewMode = previewTierOverride !== null;
++    townGroup.visible = !inPreviewMode;
++    prototypeGroup.visible = inPreviewMode;
++    trafficActors.forEach((actor) => {
++      actor.mesh.visible = shouldShowTrafficActor(actor);
++    });
++    syncActiveHitMeshes();
++  };
++
++  const disposePrototypeInstance = () => {
++    while (prototypeGroup.children.length > 0) {
++      prototypeGroup.remove(prototypeGroup.children[0]);
++    }
++    prototypeHitMeshes.length = 0;
++    if (activePrototype) {
++      activePrototype.dispose();
++      activePrototype = null;
++    }
++  };
++
++  const rebuildPrototype = (region: CityRegionState) => {
++    disposePrototypeInstance();
++    if (previewTierOverride === null) {
++      syncActiveHitMeshes();
++      return;
++    }
++
++    const proto = buildSpatialPrototype(region, mats, previewTierOverride);
++    activePrototype = proto;
++    prototypeGroup.add(proto.group);
++    prototypeHitMeshes.push(...proto.hitMeshes);
++    syncActiveHitMeshes();
++  };
+@@ -156,7 +217,7 @@
+   const rebuildTown = (region: CityRegionState) => {
+     while (townGroup.children.length > 0) {
+       townGroup.remove(townGroup.children[0]);
+     }
+-    blockHitMeshes.length = 0;
++    townHitMeshes.length = 0;
+@@ -264,7 +325,7 @@
+       bGroup.traverse((child) => {
+         if (child instanceof THREE.Mesh) {
+           child.userData = { row, col };
+-          blockHitMeshes.push(child);
++          townHitMeshes.push(child);
+         }
+       });
+@@ -395,6 +456,10 @@
+     treeCoords.forEach(([tx, tz, sc], idx) => {
+       const tree = buildStylizedTree(mats, idx % 3 === 0 ? "metro" : "starter", sc, seed + 200 + idx);
+       tree.position.set(tx, 0, tz);
+       townGroup.add(tree);
+     });
++
++    if (previewTierOverride !== null) {
++      rebuildPrototype(region);
++    }
++    applyPreviewModeVisibility();
+   };
+@@ -413,14 +478,6 @@
+   const inspector = new THREE.Group();
+   inspector.position.set(0, 0, 16);
+   scene.add(inspector);
+ 
+-  interface TrafficActor {
+-    mesh: THREE.Group;
+-    axis: "x" | "z";
+-    laneCoord: number;
+-    dir: 1 | -1;
+-    speed: number;
+-    minKindTier: number;
+-  }
+-
+-  const trafficActors: TrafficActor[] = [];
+   const spawnTraffic = () => {
+@@ -455,8 +512,26 @@
+   spawnTraffic();
+ 
+-  let currentTier = initialRegion.tier;
+-  let currentRegionState = initialRegion;
+   rebuildTown(initialRegion);
++
++  const setPreviewTierInternal = (opt: PreviewTierOption) => {
++    if (!import.meta.env.DEV) {
++      previewTierOverride = null;
++      disposePrototypeInstance();
++      applyPreviewModeVisibility();
++      return;
++    }
++
++    const nextOverride: CityTier | null = opt === "region" ? null : opt;
++    const tierChanged = previewTierOverride !== nextOverride;
++    previewTierOverride = nextOverride;
++
++    if (previewTierOverride === null) {
++      disposePrototypeInstance();
++      applyPreviewModeVisibility();
++      return;
++    }
++
++    if (tierChanged || activePrototype === null) {
++      rebuildPrototype(currentRegionState);
++    }
++    applyPreviewModeVisibility();
++  };
++
++  const removePreviewBar = import.meta.env.DEV
++    ? createDevTierPreviewBar(setPreviewTierInternal)
++    : () => {};
+@@ -528,7 +603,7 @@
+     trafficActors.forEach((actor) => {
+-      actor.mesh.visible = currentTier >= actor.minKindTier;
++      actor.mesh.visible = shouldShowTrafficActor(actor);
+       if (!actor.mesh.visible) return;
+@@ -554,14 +629,23 @@
+   return {
+     updateRegion: (nextRegion: CityRegionState) => {
+       currentRegionState = nextRegion;
+       currentTier = nextRegion.tier;
+       applyTierAtmosphere(nextRegion.tier);
+       rebuildTown(nextRegion);
+     },
+     setMoveInput: (dx: number, dz: number, boost: boolean) => {
+       extMove = { dx, dz, boost };
+     },
+     adjustZoom: (delta: number) => {
+       zoomDistance = Math.max(40, Math.min(180, zoomDistance + delta));
+     },
++    setPreviewTier: (opt: PreviewTierOption) => {
++      setPreviewTierInternal(opt);
++    },
+     dispose: () => {
+       cancelAnimationFrame(rafId);
++      removePreviewBar();
+       window.removeEventListener("keydown", onKeyDown);
+       window.removeEventListener("keyup", onKeyUp);
+       window.removeEventListener("resize", onResize);
+       renderer.domElement.removeEventListener("pointerdown", onPointerDown);
+       renderer.domElement.removeEventListener("wheel", onWheel);
++
++      disposePrototypeInstance();
++      townHitMeshes.length = 0;
++      blockHitMeshes.length = 0;
++      scene.remove(prototypeGroup);
++
+       renderer.dispose();
+       mats.dispose();
+     },
+   };
