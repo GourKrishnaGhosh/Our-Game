@@ -615,7 +615,7 @@ export function App() {
               <button
                 key={opt.id}
                 type="button"
-                disabled={!canAskToday}
+                disabled={!canAskToday && !hasPendingDilemma}
                 onClick={() => handleResolveOption(opt)}
                 className="w-full text-left p-2 rounded-xl bg-white/5 hover:bg-white/12 border border-white/10 disabled:opacity-40 space-y-0.5"
               >
