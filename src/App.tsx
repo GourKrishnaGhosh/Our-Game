@@ -158,6 +158,23 @@ export function App() {
       );
       setDilemma(next);
       setCouncilOpen(true);
+
+      // Count the question when it is generated, not only when an option is resolved.
+      // This prevents repeatedly requesting new dilemmas without using the daily quota.
+      setSave((prev) => {
+        if (prev.judgeDemoMode) return prev;
+        const freshQuota = refreshDailyQuota(prev.quota);
+        return {
+          ...prev,
+          quota: {
+            ...freshQuota,
+            questionsUsed: Math.min(
+              freshQuota.maxQuestionsPerDay,
+              freshQuota.questionsUsed + 1
+            ),
+          },
+        };
+      });
     } finally {
       setLoadingDilemma(false);
     }
@@ -188,7 +205,7 @@ export function App() {
           factionDelta: option.factionDelta,
           erectedMonument: monument,
         },
-        !prev.judgeDemoMode
+        false
       )
     );
     setCouncilOpen(false);
