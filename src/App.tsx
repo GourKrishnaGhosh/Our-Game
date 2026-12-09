@@ -86,6 +86,7 @@ export function App() {
   const [dilemma, setDilemma] = useState<GeneratedDilemma>(() =>
     buildFallbackDilemma(topicInput, save.governor, activeRegion)
   );
+  const [hasPendingDilemma, setHasPendingDilemma] = useState<boolean>(false);
 
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
   const worldCtrlRef = useRef<CityWorldController | null>(null);
@@ -157,6 +158,7 @@ export function App() {
         activeRegion
       );
       setDilemma(next);
+      setHasPendingDilemma(true);
       setCouncilOpen(true);
 
       // Count the question when it is generated, not only when an option is resolved.
@@ -181,7 +183,8 @@ export function App() {
   }
 
   function handleResolveOption(option: DilemmaOption) {
-    if (!canAskToday) return;
+    // A generated question can still be resolved even if it used the final daily slot.
+    if (!canAskToday && !hasPendingDilemma) return;
 
     const monument = option.erectsMonument
       ? {
@@ -209,6 +212,7 @@ export function App() {
       )
     );
     setCouncilOpen(false);
+    setHasPendingDilemma(false);
   }
 
   function handlePurchaseUpgrade(category: UpgradeCategory) {
