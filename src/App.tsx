@@ -86,6 +86,7 @@ export function App() {
   const [dilemma, setDilemma] = useState<GeneratedDilemma>(() =>
     buildFallbackDilemma(topicInput, save.governor, activeRegion)
   );
+  const [hasPendingDilemma, setHasPendingDilemma] = useState<boolean>(false);
 
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
   const worldCtrlRef = useRef<CityWorldController | null>(null);
@@ -157,14 +158,33 @@ export function App() {
         activeRegion
       );
       setDilemma(next);
+      setHasPendingDilemma(true);
       setCouncilOpen(true);
+
+      // Count the question when it is generated, not only when an option is resolved.
+      // This prevents repeatedly requesting new dilemmas without using the daily quota.
+      setSave((prev) => {
+        if (prev.judgeDemoMode) return prev;
+        const freshQuota = refreshDailyQuota(prev.quota);
+        return {
+          ...prev,
+          quota: {
+            ...freshQuota,
+            questionsUsed: Math.min(
+              freshQuota.maxQuestionsPerDay,
+              freshQuota.questionsUsed + 1
+            ),
+          },
+        };
+      });
     } finally {
       setLoadingDilemma(false);
     }
   }
 
   function handleResolveOption(option: DilemmaOption) {
-    if (!canAskToday) return;
+    // A generated question can still be resolved even if it used the final daily slot.
+    if (!canAskToday && !hasPendingDilemma) return;
 
     const monument = option.erectsMonument
       ? {
@@ -188,10 +208,11 @@ export function App() {
           factionDelta: option.factionDelta,
           erectedMonument: monument,
         },
-        !prev.judgeDemoMode
+        false
       )
     );
     setCouncilOpen(false);
+    setHasPendingDilemma(false);
   }
 
   function handlePurchaseUpgrade(category: UpgradeCategory) {
@@ -594,7 +615,7 @@ export function App() {
               <button
                 key={opt.id}
                 type="button"
-                disabled={!canAskToday}
+                disabled={!canAskToday && !hasPendingDilemma}
                 onClick={() => handleResolveOption(opt)}
                 className="w-full text-left p-2 rounded-xl bg-white/5 hover:bg-white/12 border border-white/10 disabled:opacity-40 space-y-0.5"
               >

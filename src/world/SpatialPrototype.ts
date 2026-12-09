@@ -44,8 +44,8 @@ export function buildSpatialPrototype(
   // Provisional central square reference footprint (50 x 38)
   const sqW = 50;
   const sqD = 38;
-  const sqCenterX = 0;
-  const sqCenterZ = 0;
+  const sqCenterX = -3;
+  const sqCenterZ = -10;
 
   const squareBounds = {
     left: sqCenterX - sqW * 0.5,
