@@ -479,6 +479,12 @@ export function App() {
                 {(["infrastructure", "transit", "workers"] as UpgradeCategory[]).map((cat) => {
                   const lvl = activeRegion.upgrades[cat];
                   const cost = getUpgradeCost(activeRegion, cat);
+                  const nextEffect =
+                    cat === "infrastructure"
+                      ? ["Streetlights", "Solar panels", "Utility cabinets", "Crossings & benches"][lvl]
+                      : cat === "transit"
+                        ? ["Bus shelter", "Bus service", "Tram line", "Transit hub"][lvl]
+                        : ["More pedestrians", "Construction site", "Market stalls", "Works depot"][lvl];
                   return (
                     <button
                       key={cat}
@@ -487,9 +493,14 @@ export function App() {
                       onClick={() => handlePurchaseUpgrade(cat)}
                       className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/12 disabled:opacity-40 text-[11px]"
                     >
-                      <span className="capitalize">{cat}</span>
+                      <span className="flex min-w-0 flex-col items-start">
+                        <span className="capitalize">{cat} · L{lvl}/4</span>
+                        {lvl < 4 && (
+                          <span className="text-[9px] text-stone-400">{nextEffect}</span>
+                        )}
+                      </span>
                       <span className="text-amber-200 font-semibold">
-                        {lvl >= 4 ? "MAX" : `$${cost}`}
+                        {lvl >= 4 ? "MAX" : `${cost}`}
                       </span>
                     </button>
                   );
