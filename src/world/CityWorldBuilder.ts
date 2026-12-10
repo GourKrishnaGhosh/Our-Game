@@ -648,6 +648,74 @@ export function createCityWorld(
       townGroup.add(tree);
     });
 
+    // Upgrade-driven town dressing. These props are derived from saved upgrade
+    // levels, so rebuilding the region (including after reload) reproduces them.
+    const infrastructureLevel = Math.max(0, Math.min(4, region.upgrades.infrastructure));
+    const transitLevel = Math.max(0, Math.min(4, region.upgrades.transit));
+    const workersLevel = Math.max(0, Math.min(4, region.upgrades.workers));
+
+    const upgradeLampSpots: Array<[number, number]> = [
+      [-48, sqBottom + 7], [-20, sqBottom + 7], [18, sqBottom + 7],
+      [48, sqBottom + 7], [southInterX - 5, southInterZ + 28],
+      [southInterX + 7, southInterZ + 58],
+    ];
+    upgradeLampSpots.slice(0, infrastructureLevel * 2).forEach(([x, z]) => {
+      const lamp = buildStreetLamp(mats);
+      lamp.position.set(x, 0, z);
+      townGroup.add(lamp);
+    });
+
+    // Simple roadside shelters provide a visible transport milestone before
+    // the higher-level tram network is unlocked.
+    const stopSpots: Array<[number, number]> = [
+      [sqCenterX - 25, sqBottom + 9],
+      [sqCenterX + 28, sqBottom + 9],
+      [southInterX + 7, southInterZ + 38],
+      [sqCenterX + 65, sqBottom + 8],
+    ];
+    stopSpots.slice(0, transitLevel).forEach(([x, z]) => {
+      const stop = new THREE.Group();
+      const roof = new THREE.Mesh(
+        new THREE.BoxGeometry(4.8, 0.22, 2.0),
+        mats.metalSteel
+      );
+      roof.position.y = 2.5;
+      stop.add(roof);
+      [-2.0, 2.0].forEach((px) => {
+        const post = new THREE.Mesh(
+          new THREE.BoxGeometry(0.12, 2.4, 0.12),
+          mats.metalSteel
+        );
+        post.position.set(px, 1.2, 0);
+        stop.add(post);
+      });
+      const backPanel = new THREE.Mesh(
+        new THREE.BoxGeometry(4.0, 1.5, 0.1),
+        mats.glassWindow
+      );
+      backPanel.position.set(0, 1.25, -0.85);
+      stop.add(backPanel);
+      const bench = new THREE.Mesh(
+        new THREE.BoxGeometry(2.2, 0.16, 0.55),
+        mats.woodTimber
+      );
+      bench.position.set(0, 0.65, 0.35);
+      stop.add(bench);
+      stop.position.set(x, 0, z);
+      townGroup.add(stop);
+    });
+
+    const workerSpots: Array<[number, number]> = [
+      [-32, sqBottom + 10], [0, sqBottom + 11], [34, sqBottom + 10],
+      [-southInterX - 5, southInterZ + 17], [southInterX + 12, southInterZ + 19],
+      [-58, sqTop - 18], [58, sqTop - 18], [southInterX - 12, southInterZ + 42],
+    ];
+    workerSpots.slice(0, workersLevel * 2).forEach(([x, z], index) => {
+      const pedestrian = buildPedestrian(mats, seed + 900 + index * 17);
+      pedestrian.position.set(x, 0, z);
+      townGroup.add(pedestrian);
+    });
+
     if (previewTierOverride !== null) {
       rebuildPrototype(region);
     }
