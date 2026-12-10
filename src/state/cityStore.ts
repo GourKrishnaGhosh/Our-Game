@@ -421,8 +421,20 @@ export function applyChronicleResolution(
     trust: clamp(region.metrics.trust + (entry.pillarDelta.trust ?? 0)),
   };
 
+  // Upgrades provide persistent benefits whenever a council decision is resolved:
+  // transit improves commerce, while a trained workforce increases productivity.
+  nextMetrics.cash += region.upgrades.transit * 10;
+  nextMetrics.momentum = clamp(
+    nextMetrics.momentum + region.upgrades.workers
+  );
+
+  // Infrastructure investment reduces the cost of maintenance resistance.
   if (region.factions.directorate.resistance === "maintenance_decay") {
-    nextMetrics.cash = Math.max(0, nextMetrics.cash - 60);
+    const maintenancePenalty = Math.max(
+      0,
+      60 - region.upgrades.infrastructure * 10
+    );
+    nextMetrics.cash = Math.max(0, nextMetrics.cash - maintenancePenalty);
   }
 
   const rawFactions: Record<FactionId, FactionStanding> = {
