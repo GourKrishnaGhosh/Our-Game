@@ -252,6 +252,7 @@ export function createDefaultRealmSave(
       ),
     },
     lastSavedAt: Date.now(),
+    testStartingCashApplied: true,
   };
 }
 
@@ -531,6 +532,24 @@ export function loadRealmSave(): LivingRealmSave {
     if (parsed?.version !== 2 || !parsed.regions?.sunlit_valley) {
       return createDefaultRealmSave();
     }
+    if (!parsed.testStartingCashApplied) {
+      const activeRegion = parsed.regions[parsed.activeRegionId];
+      const testSave: LivingRealmSave = {
+        ...parsed,
+        regions: {
+          ...parsed.regions,
+          [parsed.activeRegionId]: {
+            ...activeRegion,
+            metrics: { ...activeRegion.metrics, cash: 10000 },
+          },
+        },
+        testStartingCashApplied: true,
+        quota: refreshDailyQuota(parsed.quota),
+        lastSavedAt: Date.now(),
+      };
+      persistRealmSave(testSave);
+      return testSave;
+    }
     return {
       ...parsed,
       quota: refreshDailyQuota(parsed.quota),
@@ -565,6 +584,7 @@ export function importRealmSaveJson(rawJson: string): LivingRealmSave | null {
       ...parsed,
       quota: refreshDailyQuota(parsed.quota),
       lastSavedAt: Date.now(),
+      testStartingCashApplied: true,
     };
     persistRealmSave(hydrated);
     return hydrated;
