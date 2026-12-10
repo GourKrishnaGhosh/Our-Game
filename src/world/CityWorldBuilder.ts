@@ -147,12 +147,15 @@ export function createCityWorld(
     dir: 1 | -1;
     speed: number;
     minKindTier: number;
+    minTransitLevel?: number;
   }
 
   const trafficActors: TrafficActor[] = [];
 
   const shouldShowTrafficActor = (actor: TrafficActor) =>
-    previewTierOverride === null && currentTier >= actor.minKindTier;
+    previewTierOverride === null &&
+    currentTier >= actor.minKindTier &&
+    currentRegionState.upgrades.transit >= (actor.minTransitLevel ?? 0);
 
   const syncActiveHitMeshes = () => {
     blockHitMeshes.length = 0;
@@ -648,16 +651,18 @@ export function createCityWorld(
       townGroup.add(tree);
     });
 
-    // Upgrade-driven town dressing. These props are derived from saved upgrade
-    // levels, so rebuilding the region (including after reload) reproduces them.
+    // Upgrade-driven town development. Every milestone is derived from the
+    // persisted upgrade level, so it survives region rebuilds and reloads.
     const infrastructureLevel = Math.max(0, Math.min(4, region.upgrades.infrastructure));
     const transitLevel = Math.max(0, Math.min(4, region.upgrades.transit));
     const workersLevel = Math.max(0, Math.min(4, region.upgrades.workers));
 
+    // INFRASTRUCTURE
     const upgradeLampSpots: Array<[number, number]> = [
       [-48, sqBottom + 7], [-20, sqBottom + 7], [18, sqBottom + 7],
       [48, sqBottom + 7], [southInterX - 5, southInterZ + 28],
-      [southInterX + 7, southInterZ + 58],
+      [southInterX + 7, southInterZ + 58], [-58, sqTop - 24],
+      [58, sqTop - 24],
     ];
     upgradeLampSpots.slice(0, infrastructureLevel * 2).forEach(([x, z]) => {
       const lamp = buildStreetLamp(mats);
@@ -665,8 +670,78 @@ export function createCityWorld(
       townGroup.add(lamp);
     });
 
-    // Simple roadside shelters provide a visible transport milestone before
-    // the higher-level tram network is unlocked.
+    // Level 2: solar arrays appear on selected rooftops.
+    if (infrastructureLevel >= 2) {
+      const solarRoofSpots: Array<[number, number, number]> = [
+        [-26.5, northRowZ + 0.8, 5.2],
+        [33, northRowZ + 0.6, 5.0],
+        [eastColX + 0.2, -12.5, 4.6],
+        [westColX - 0.2, -13.5, 4.5],
+      ];
+      solarRoofSpots.slice(0, (infrastructureLevel - 1) * 2).forEach(([x, z, y]) => {
+        const panel = new THREE.Group();
+        const plate = new THREE.Mesh(
+          new THREE.BoxGeometry(2.5, 0.12, 1.5),
+          mats.glassWindow
+        );
+        plate.position.y = 0.16;
+        plate.rotation.x = -0.12;
+        panel.add(plate);
+        const frame = new THREE.Mesh(
+          new THREE.BoxGeometry(2.65, 0.1, 1.65),
+          mats.metalSteel
+        );
+        frame.position.y = 0.08;
+        panel.add(frame);
+        panel.position.set(x, y, z);
+        townGroup.add(panel);
+      });
+    }
+
+    // Level 3: roadside utility cabinets mark upgraded public infrastructure.
+    if (infrastructureLevel >= 3) {
+      const cabinetSpots: Array<[number, number]> = [
+        [-42, sqBottom + 5.5], [42, sqBottom + 5.5], [southInterX + 8, southInterZ + 22],
+        [-68, sqTop - 5],
+      ];
+      cabinetSpots.slice(0, infrastructureLevel - 1).forEach(([x, z]) => {
+        const cabinet = new THREE.Mesh(
+          new THREE.BoxGeometry(0.9, 1.25, 0.65),
+          mats.metalSteel
+        );
+        cabinet.position.set(x, 0.63, z);
+        cabinet.castShadow = true;
+        townGroup.add(cabinet);
+      });
+    }
+
+    // Level 4: formal pedestrian crossings and public benches at the main junction.
+    if (infrastructureLevel >= 4) {
+      for (let i = 0; i < 7; i++) {
+        const stripe = new THREE.Mesh(
+          new THREE.BoxGeometry(0.85, 0.11, 4.2),
+          mats.stuccoCream
+        );
+        stripe.position.set(southInterX - 5.1 + i * 1.7, 0.09, southInterZ - 5.4);
+        townGroup.add(stripe);
+      }
+      [-1, 1].forEach((side) => {
+        const bench = new THREE.Mesh(
+          new THREE.BoxGeometry(2.8, 0.18, 0.65),
+          mats.woodTimber
+        );
+        bench.position.set(sqCenterX + side * 19, 0.62, sqBottom + 3.5);
+        townGroup.add(bench);
+        const legs = new THREE.Mesh(
+          new THREE.BoxGeometry(2.4, 0.55, 0.16),
+          mats.metalSteel
+        );
+        legs.position.set(sqCenterX + side * 19, 0.3, sqBottom + 3.5);
+        townGroup.add(legs);
+      });
+    }
+
+    // TRANSIT
     const stopSpots: Array<[number, number]> = [
       [sqCenterX - 25, sqBottom + 9],
       [sqCenterX + 28, sqBottom + 9],
@@ -705,6 +780,52 @@ export function createCityWorld(
       townGroup.add(stop);
     });
 
+    // Level 3: dedicated tram guideway along the northern town road.
+    if (transitLevel >= 3) {
+      [-1.0, 1.0].forEach((offset) => {
+        const rail = new THREE.Mesh(
+          new THREE.BoxGeometry(220, 0.12, 0.16),
+          mats.metalSteel
+        );
+        rail.position.set(0, 0.14, sqTop - 47 + offset);
+        townGroup.add(rail);
+      });
+      for (let x = -100; x <= 100; x += 12) {
+        const sleeper = new THREE.Mesh(
+          new THREE.BoxGeometry(0.35, 0.12, 3.0),
+          mats.woodTimber
+        );
+        sleeper.position.set(x, 0.08, sqTop - 47);
+        townGroup.add(sleeper);
+      }
+    }
+
+    // Level 4: a small interchange building connects the bus and tram routes.
+    if (transitLevel >= 4) {
+      const hub = new THREE.Group();
+      const base = new THREE.Mesh(
+        new THREE.BoxGeometry(9, 2.8, 5.5),
+        mats.stuccoSand
+      );
+      base.position.y = 1.4;
+      hub.add(base);
+      const canopy = new THREE.Mesh(
+        new THREE.BoxGeometry(11, 0.35, 7),
+        mats.metalSteel
+      );
+      canopy.position.y = 3.0;
+      hub.add(canopy);
+      const sign = new THREE.Mesh(
+        new THREE.BoxGeometry(3.2, 0.7, 0.18),
+        mats.stuccoCream
+      );
+      sign.position.set(0, 2.35, 2.85);
+      hub.add(sign);
+      hub.position.set(sqCenterX + 70, 0, sqBottom + 18);
+      townGroup.add(hub);
+    }
+
+    // WORKERS & LOCAL ECONOMY
     const workerSpots: Array<[number, number]> = [
       [-32, sqBottom + 10], [0, sqBottom + 11], [34, sqBottom + 10],
       [-southInterX - 5, southInterZ + 17], [southInterX + 12, southInterZ + 19],
@@ -715,6 +836,84 @@ export function createCityWorld(
       pedestrian.position.set(x, 0, z);
       townGroup.add(pedestrian);
     });
+
+    // Level 2: a small active worksite shows that the workforce is expanding.
+    if (workersLevel >= 2) {
+      const site = new THREE.Group();
+      const frameMaterial = mats.metalSteel;
+      for (const x of [-2.1, 2.1]) {
+        for (const z of [-1.5, 1.5]) {
+          const post = new THREE.Mesh(
+            new THREE.BoxGeometry(0.16, 3.8, 0.16),
+            frameMaterial
+          );
+          post.position.set(x, 1.9, z);
+          site.add(post);
+        }
+      }
+      const beam = new THREE.Mesh(
+        new THREE.BoxGeometry(4.5, 0.18, 0.18),
+        frameMaterial
+      );
+      beam.position.y = 3.8;
+      site.add(beam);
+      const barrier = new THREE.Mesh(
+        new THREE.BoxGeometry(5.5, 0.85, 0.22),
+        mats.brickTerracotta
+      );
+      barrier.position.set(0, 0.42, 2.0);
+      site.add(barrier);
+      site.position.set(southInterX - 48, 0, southInterZ + 18);
+      townGroup.add(site);
+    }
+
+    // Level 3: market stalls bring more visible commercial activity.
+    if (workersLevel >= 3) {
+      [-1, 1].forEach((side) => {
+        const stall = new THREE.Group();
+        const counter = new THREE.Mesh(
+          new THREE.BoxGeometry(3.0, 1.0, 1.8),
+          mats.woodTimber
+        );
+        counter.position.y = 0.5;
+        stall.add(counter);
+        const canopy = new THREE.Mesh(
+          new THREE.BoxGeometry(3.4, 0.18, 2.2),
+          side < 0 ? mats.brickTerracotta : mats.stuccoCream
+        );
+        canopy.position.y = 2.4;
+        stall.add(canopy);
+        [-1.3, 1.3].forEach((x) => {
+          const post = new THREE.Mesh(
+            new THREE.BoxGeometry(0.12, 2.3, 0.12),
+            mats.metalSteel
+          );
+          post.position.set(x, 1.15, 0);
+          stall.add(post);
+        });
+        stall.position.set(sqCenterX + side * 32, 0, sqBottom + 14);
+        townGroup.add(stall);
+      });
+    }
+
+    // Level 4: a staffed civic works depot completes the workforce district.
+    if (workersLevel >= 4) {
+      const depot = new THREE.Group();
+      const building = new THREE.Mesh(
+        new THREE.BoxGeometry(8, 4.2, 6),
+        mats.brickWarm
+      );
+      building.position.y = 2.1;
+      depot.add(building);
+      const roof = new THREE.Mesh(
+        new THREE.BoxGeometry(8.6, 0.35, 6.6),
+        mats.stuccoSand
+      );
+      roof.position.y = 4.35;
+      depot.add(roof);
+      depot.position.set(sqCenterX - 72, 0, southInterZ + 24);
+      townGroup.add(depot);
+    }
 
     if (previewTierOverride !== null) {
       rebuildPrototype(region);
@@ -740,6 +939,7 @@ export function createCityWorld(
     const pickup2 = buildVehicle(mats, "pickup");
     const scooter = buildVehicle(mats, "scooter");
     const bus = buildVehicle(mats, "bus");
+    const tram = buildVehicle(mats, "tram");
 
     const southSquareRoadZ = 14;
     const southMainRoadZ = 33;
@@ -752,12 +952,14 @@ export function createCityWorld(
       dir: 1 | -1;
       speed: number;
       minKindTier: number;
+      minTransitLevel?: number;
       startPos: number;
     }> = [
       { mesh: pickup1, axis: "x", laneCoord: southSquareRoadZ + 1.4, dir: 1, speed: 10, minKindTier: 1, startPos: -28 },
       { mesh: pickup2, axis: "z", laneCoord: southInterX + 1.4, dir: -1, speed: 9.5, minKindTier: 1, startPos: 32 },
       { mesh: scooter, axis: "x", laneCoord: southMainRoadZ - 1.4, dir: -1, speed: 12, minKindTier: 1, startPos: 18 },
-      { mesh: bus, axis: "x", laneCoord: -34, dir: 1, speed: 14, minKindTier: 2, startPos: -40 },
+      { mesh: bus, axis: "x", laneCoord: -34, dir: 1, speed: 14, minKindTier: 1, minTransitLevel: 2, startPos: -40 },
+      { mesh: tram, axis: "x", laneCoord: -75, dir: 1, speed: 9, minKindTier: 1, minTransitLevel: 3, startPos: -90 },
     ];
 
     configs.forEach((cfg) => {
@@ -776,6 +978,7 @@ export function createCityWorld(
         dir: cfg.dir,
         speed: cfg.speed,
         minKindTier: cfg.minKindTier,
+        minTransitLevel: cfg.minTransitLevel,
       });
     });
   };
