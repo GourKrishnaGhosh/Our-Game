@@ -229,8 +229,21 @@ export function App() {
       const nextMetrics = {
         ...reg.metrics,
         cash: reg.metrics.cash - cost,
-        momentum: Math.min(100, reg.metrics.momentum + 4),
-        stability: Math.min(100, reg.metrics.stability + 4),
+        momentum: Math.min(
+          100,
+          reg.metrics.momentum + (category === "workers" ? 6 : 2)
+        ),
+        stability: Math.min(
+          100,
+          reg.metrics.stability + (category === "infrastructure" ? 6 : 2)
+        ),
+        trust: Math.min(
+          100,
+          reg.metrics.trust + (category === "transit" ? 6 : 2)
+        ),
+        reputation:
+          reg.metrics.reputation +
+          (category === "workers" ? 2 : category === "transit" ? 1 : 0),
       };
       const draftRegion = {
         ...reg,
