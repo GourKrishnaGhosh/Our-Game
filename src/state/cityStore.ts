@@ -189,7 +189,7 @@ function createRegionState(
     tier: 1,
     dayCount: 1,
     metrics: {
-      cash: unlocked ? 650 : 500,
+      cash: 10000,
       reputation: unlocked ? 15 : 0,
       momentum: 52,
       stability: 58,
