@@ -129,4 +129,6 @@ export interface LivingRealmSave {
   judgeDemoMode: boolean;
   regions: Record<RegionId, CityRegionState>;
   lastSavedAt: number;
+  /** One-time test-build starting-cash grant. */
+  testStartingCashApplied?: boolean;
 }
