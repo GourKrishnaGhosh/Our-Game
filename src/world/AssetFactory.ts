@@ -176,16 +176,27 @@ export function buildPedestrian(mats: StylizedMaterialSet, seed: number): THREE.
   head.position.y = 1.39;
   g.add(head);
 
+  const arms: THREE.Mesh[] = [];
+  const legs: THREE.Mesh[] = [];
   for (const side of [-1, 1]) {
     const arm = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.5, 0.16), shirtMat);
     arm.position.set(side * 0.29, 0.96, 0);
     arm.rotation.z = side * -0.08;
     g.add(arm);
+    arms.push(arm);
 
     const leg = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.58, 0.19), trouserMat);
     leg.position.set(side * 0.11, 0.29, 0);
     g.add(leg);
+    legs.push(leg);
   }
+
+  g.userData.walkCycle = {
+    leftArm: arms[0],
+    rightArm: arms[1],
+    leftLeg: legs[0],
+    rightLeg: legs[1],
+  };
 
   // Slight variation prevents the crowd from looking like identical clones.
   g.rotation.y = (rand() - 0.5) * 0.8;
