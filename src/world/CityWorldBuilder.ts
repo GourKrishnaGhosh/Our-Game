@@ -152,6 +152,35 @@ export function createCityWorld(
 
   const trafficActors: TrafficActor[] = [];
 
+  interface PedestrianActor {
+    mesh: THREE.Group;
+    waypoints: THREE.Vector3[];
+    waypointIndex: number;
+    walkPhase: number;
+    speed: number;
+  }
+
+  const pedestrianActors: PedestrianActor[] = [];
+
+  const registerPedestrian = (mesh: THREE.Group, seedOffset = 0) => {
+    const x = mesh.position.x;
+    const z = mesh.position.z;
+    const phase = Math.abs(seedOffset) % 4;
+    const waypoints = [
+      new THREE.Vector3(x, 0, z),
+      new THREE.Vector3(x + (phase % 2 === 0 ? 4.5 : -4.5), 0, z + 1.5),
+      new THREE.Vector3(x + (phase % 2 === 0 ? 3 : -3), 0, z + 5),
+      new THREE.Vector3(x - (phase % 2 === 0 ? 1.5 : -1.5), 0, z + 3.5),
+    ];
+    pedestrianActors.push({
+      mesh,
+      waypoints,
+      waypointIndex: 1,
+      walkPhase: phase * 1.7,
+      speed: 0.9 + (phase % 3) * 0.18,
+    });
+  };
+
   const shouldShowTrafficActor = (actor: TrafficActor) =>
     previewTierOverride === null &&
     currentTier >= actor.minKindTier &&
@@ -262,6 +291,7 @@ export function createCityWorld(
   };
 
   const rebuildTown = (region: CityRegionState) => {
+    pedestrianActors.length = 0;
     while (townGroup.children.length > 0) {
       townGroup.remove(townGroup.children[0]);
     }
@@ -495,6 +525,7 @@ export function createCityWorld(
         const ped = buildPedestrian(mats, seed + blockIdx * 91);
         ped.position.set(3.5 * scaleMult, 0, 4.8 * scaleMult);
         bGroup.add(ped);
+        registerPedestrian(ped, blockIdx);
       }
 
       const fallbackBlock = region.grid[blockIdx % Math.max(1, region.grid.length)];
@@ -838,6 +869,7 @@ export function createCityWorld(
       const pedestrian = buildPedestrian(mats, seed + 900 + index * 17);
       pedestrian.position.set(x, 0, z);
       townGroup.add(pedestrian);
+      registerPedestrian(pedestrian, index);
     });
 
     // Level 2: a small active worksite shows that the workforce is expanding.
@@ -943,6 +975,11 @@ export function createCityWorld(
     const scooter = buildVehicle(mats, "scooter");
     const bus = buildVehicle(mats, "bus");
     const tram = buildVehicle(mats, "tram");
+    const pickup1Opposite = buildVehicle(mats, "pickup");
+    const pickup2Opposite = buildVehicle(mats, "pickup");
+    const scooterOpposite = buildVehicle(mats, "scooter");
+    const busOpposite = buildVehicle(mats, "bus");
+    const tramOpposite = buildVehicle(mats, "tram");
 
     const southSquareRoadZ = 14;
     const southMainRoadZ = 33;
@@ -963,6 +1000,12 @@ export function createCityWorld(
       { mesh: scooter, axis: "x", laneCoord: southMainRoadZ - 1.4, dir: -1, speed: 12, minKindTier: 1, startPos: 18 },
       { mesh: bus, axis: "x", laneCoord: -34, dir: 1, speed: 14, minKindTier: 1, minTransitLevel: 2, startPos: -40 },
       { mesh: tram, axis: "x", laneCoord: -76, dir: 1, speed: 9, minKindTier: 1, minTransitLevel: 3, startPos: -90 },
+      // Opposing traffic uses the parallel lane and travels in the reverse direction.
+      { mesh: pickup1Opposite, axis: "x", laneCoord: southSquareRoadZ - 1.4, dir: -1, speed: 9.2, minKindTier: 1, startPos: 112 },
+      { mesh: pickup2Opposite, axis: "z", laneCoord: southInterX - 1.4, dir: 1, speed: 8.8, minKindTier: 1, startPos: -112 },
+      { mesh: scooterOpposite, axis: "x", laneCoord: southMainRoadZ + 1.4, dir: 1, speed: 11, minKindTier: 1, startPos: -112 },
+      { mesh: busOpposite, axis: "x", laneCoord: -36.8, dir: -1, speed: 12.5, minKindTier: 1, minTransitLevel: 2, startPos: 112 },
+      { mesh: tramOpposite, axis: "x", laneCoord: -78.4, dir: -1, speed: 8.5, minKindTier: 1, minTransitLevel: 3, startPos: 112 },
     ];
 
     configs.forEach((cfg) => {
@@ -1093,6 +1136,33 @@ export function createCityWorld(
 
     const protestSlowdown =
       currentRegionState.factions.commons.resistance === "plaza_protest" ? 0.55 : 1.0;
+
+    pedestrianActors.forEach((actor) => {
+      const target = actor.waypoints[actor.waypointIndex];
+      const dx = target.x - actor.mesh.position.x;
+      const dz = target.z - actor.mesh.position.z;
+      const distance = Math.hypot(dx, dz);
+
+      if (distance < 0.35) {
+        actor.waypointIndex = (actor.waypointIndex + 1) % actor.waypoints.length;
+      } else {
+        const step = Math.min(distance, actor.speed * dt);
+        actor.mesh.position.x += (dx / distance) * step;
+        actor.mesh.position.z += (dz / distance) * step;
+        actor.mesh.rotation.y = Math.atan2(dx, dz);
+        actor.walkPhase += dt * actor.speed * 5;
+        const cycle = actor.mesh.userData.walkCycle as
+          | { leftArm: THREE.Object3D; rightArm: THREE.Object3D; leftLeg: THREE.Object3D; rightLeg: THREE.Object3D }
+          | undefined;
+        if (cycle) {
+          const swing = Math.sin(actor.walkPhase) * 0.42;
+          cycle.leftArm.rotation.x = swing;
+          cycle.rightArm.rotation.x = -swing;
+          cycle.leftLeg.rotation.x = -swing;
+          cycle.rightLeg.rotation.x = swing;
+        }
+      }
+    });
 
     trafficActors.forEach((actor) => {
       actor.mesh.visible = shouldShowTrafficActor(actor);
