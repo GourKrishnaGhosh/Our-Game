@@ -1170,17 +1170,17 @@ export function createCityWorld(
 
       if (actor.axis === "x") {
         actor.mesh.position.x += actor.dir * actor.speed * protestSlowdown * dt;
-        if (actor.mesh.position.x > 130) {
-          actor.mesh.position.x = -130;
-        } else if (actor.mesh.position.x < -130) {
-          actor.mesh.position.x = 130;
+        if (actor.mesh.position.x >= 126 || actor.mesh.position.x <= -126) {
+          actor.mesh.position.x = THREE.MathUtils.clamp(actor.mesh.position.x, -126, 126);
+          actor.dir = actor.dir === 1 ? -1 : 1;
+          actor.mesh.rotation.y = actor.dir > 0 ? Math.PI / 2 : -Math.PI / 2;
         }
       } else {
         actor.mesh.position.z += actor.dir * actor.speed * protestSlowdown * dt;
-        if (actor.mesh.position.z > 130) {
-          actor.mesh.position.z = -130;
-        } else if (actor.mesh.position.z < -130) {
-          actor.mesh.position.z = 130;
+        if (actor.mesh.position.z >= 126 || actor.mesh.position.z <= -126) {
+          actor.mesh.position.z = THREE.MathUtils.clamp(actor.mesh.position.z, -126, 126);
+          actor.dir = actor.dir === 1 ? -1 : 1;
+          actor.mesh.rotation.y = actor.dir > 0 ? 0 : Math.PI;
         }
       }
     });
