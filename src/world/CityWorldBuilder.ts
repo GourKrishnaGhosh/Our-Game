@@ -240,6 +240,40 @@ export function createCityWorld(
   // Road centerlines are also used as placement constraints for buildings.
   const roadCorridors: Array<{ points: THREE.Vector3[]; width: number }> = [];
 
+  // Return a point on the nearest road's verge, never on its carriageway.
+  // sideHint alternates furniture between the two sides when the source point
+  // lies directly on a road centerline.
+  const getRoadsidePlacement = (x: number, z: number, sideHint = 1, extraOffset = 2.0) => {
+    let best: { x: number; z: number; dx: number; dz: number; width: number; distanceSq: number } | null = null;
+    for (const corridor of roadCorridors) {
+      for (let i = 0; i < corridor.points.length - 1; i++) {
+        const a = corridor.points[i];
+        const b = corridor.points[i + 1];
+        const dx = b.x - a.x;
+        const dz = b.z - a.z;
+        const lengthSq = dx * dx + dz * dz;
+        if (lengthSq < 0.001) continue;
+        const t = THREE.MathUtils.clamp(((x - a.x) * dx + (z - a.z) * dz) / lengthSq, 0, 1);
+        const px = a.x + dx * t;
+        const pz = a.z + dz * t;
+        const distanceSq = (x - px) ** 2 + (z - pz) ** 2;
+        if (!best || distanceSq < best.distanceSq) best = { x: px, z: pz, dx, dz, width: corridor.width, distanceSq };
+      }
+    }
+    if (!best) return { x, z, yaw: 0 };
+    const length = Math.hypot(best.dx, best.dz) || 1;
+    const nx = -best.dz / length;
+    const nz = best.dx / length;
+    const signedSide = (best.dx * (z - best.z) - best.dz * (x - best.x));
+    const side = Math.abs(signedSide) > 0.05 ? Math.sign(signedSide) : (sideHint >= 0 ? 1 : -1);
+    const offset = best.width * 0.5 + 0.9 + extraOffset;
+    return {
+      x: best.x + nx * offset * side,
+      z: best.z + nz * offset * side,
+      yaw: Math.atan2(best.dx, best.dz),
+    };
+  };
+
   // Smooth curve/polyline road helper so streets don't look like rigid rulers
   const addCurvedRoad = (
     points: Array<[number, number]>,
@@ -521,7 +555,8 @@ export function createCityWorld(
       // handle locations close to two intersecting streets.
       let safeX = x;
       let safeZ = z;
-      const buildingClearance = 5.6 * scaleMult;
+      // Account for the building footprint, not just its origin, when clearing roads.
+      const buildingClearance = 8.0 * scaleMult;
       for (let pass = 0; pass < 8; pass++) {
         let moved = false;
         for (const corridor of roadCorridors) {
@@ -572,7 +607,7 @@ export function createCityWorld(
 
       if (withLamp) {
         const lamp = buildStreetLamp(mats);
-        lamp.position.set(4.1 * scaleMult, 0, 3.5 * scaleMult);
+        lamp.position.set(7.0 * scaleMult, 0, 6.0 * scaleMult);
         bGroup.add(lamp);
       }
 
@@ -750,9 +785,11 @@ export function createCityWorld(
       [southInterX + 7, southInterZ + 58], [-58, sqTop - 24],
       [58, sqTop - 24],
     ];
-    upgradeLampSpots.slice(0, infrastructureLevel * 2).forEach(([x, z]) => {
+    upgradeLampSpots.slice(0, infrastructureLevel * 2).forEach(([x, z], index) => {
       const lamp = buildStreetLamp(mats);
-      lamp.position.set(x, 0, z);
+      const placement = getRoadsidePlacement(x, z, index % 2 === 0 ? 1 : -1, 2.2);
+      lamp.position.set(placement.x, 0, placement.z);
+      lamp.rotation.y = placement.yaw;
       townGroup.add(lamp);
     });
 
@@ -790,12 +827,13 @@ export function createCityWorld(
         [-42, sqBottom + 5.5], [42, sqBottom + 5.5], [southInterX + 8, southInterZ + 22],
         [-68, sqTop - 5],
       ];
-      cabinetSpots.slice(0, infrastructureLevel - 1).forEach(([x, z]) => {
+      cabinetSpots.slice(0, infrastructureLevel - 1).forEach(([x, z], index) => {
         const cabinet = new THREE.Mesh(
           new THREE.BoxGeometry(0.9, 1.25, 0.65),
           mats.metalSteel
         );
-        cabinet.position.set(x, 0.63, z);
+        const placement = getRoadsidePlacement(x, z, index % 2 === 0 ? -1 : 1, 1.5);
+        cabinet.position.set(placement.x, 0.63, placement.z);
         cabinet.castShadow = true;
         townGroup.add(cabinet);
       });
@@ -803,12 +841,13 @@ export function createCityWorld(
 
     // Level 4: formal pedestrian crossings and public benches at the main junction.
     if (infrastructureLevel >= 4) {
-      for (let i = 0; i < 7; i++) {
+      // Zebra crossing spans the carriageway only; stripes are perpendicular to traffic.
+      for (let i = 0; i < 5; i++) {
         const stripe = new THREE.Mesh(
-          new THREE.BoxGeometry(0.85, 0.11, 4.2),
+          new THREE.BoxGeometry(0.82, 0.11, 7.0),
           mats.stuccoCream
         );
-        stripe.position.set(southInterX - 5.1 + i * 1.7, 0.09, southInterZ - 5.4);
+        stripe.position.set(southInterX - 3.0 + i * 1.5, 0.09, southInterZ);
         townGroup.add(stripe);
       }
       [-1, 1].forEach((side) => {
@@ -834,7 +873,7 @@ export function createCityWorld(
       [southInterX + 7, southInterZ + 38],
       [sqCenterX + 65, sqBottom + 8],
     ];
-    stopSpots.slice(0, transitLevel).forEach(([x, z]) => {
+    stopSpots.slice(0, transitLevel).forEach(([x, z], index) => {
       const stop = new THREE.Group();
       const roof = new THREE.Mesh(
         new THREE.BoxGeometry(4.8, 0.22, 2.0),
@@ -862,7 +901,9 @@ export function createCityWorld(
       );
       bench.position.set(0, 0.65, 0.35);
       stop.add(bench);
-      stop.position.set(x, 0, z);
+      const placement = getRoadsidePlacement(x, z, index % 2 === 0 ? 1 : -1, 2.8);
+      stop.position.set(placement.x, 0, placement.z);
+      stop.rotation.y = placement.yaw;
       townGroup.add(stop);
     });
 
