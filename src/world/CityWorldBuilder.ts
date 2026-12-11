@@ -901,9 +901,10 @@ export function createCityWorld(
       );
       bench.position.set(0, 0.65, 0.35);
       stop.add(bench);
-      const placement = getRoadsidePlacement(x, z, index % 2 === 0 ? 1 : -1, 2.8);
+      const placement = getRoadsidePlacement(x, z, index % 2 === 0 ? 1 : -1, 0.5);
       stop.position.set(placement.x, 0, placement.z);
-      stop.rotation.y = placement.yaw;
+      // Put the shelter's long side parallel to the road, with its footprint on the verge.
+      stop.rotation.y = placement.yaw + Math.PI / 2;
       townGroup.add(stop);
     });
 
