@@ -219,11 +219,8 @@ export function App() {
   }
 
   function handleAdvanceDay() {
-    setSave((prev) => {
-      const result = advanceCityDay(prev);
-      setBudgetReport(result.report);
-      return result.save;
-    });
+    setBudgetReport(calculateDailyBudget(activeRegion));
+    setSave((prev) => advanceCityDay(prev).save);
     setStatusNote("New city day started · Budget settled");
   }
 
