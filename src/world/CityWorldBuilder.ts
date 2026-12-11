@@ -1025,90 +1025,75 @@ export function createCityWorld(
   scene.add(inspector);
 
   const spawnTraffic = () => {
-    const southSquareRoad = [
-      [-125, 14.5], [-45, 13.5], [2, 14], [58, 15.5], [130, 13.5],
-    ] as Array<[number, number]>;
-    const southAvenue = [
-      [2, 14], [0.5, 30], [1.5, 60], [4, 105],
-    ] as Array<[number, number]>;
-    const southCrossStreet = [
-      [-125, 30], [-40, 32.5], [2, 30], [48, 28.5], [125, 31.5],
-    ] as Array<[number, number]>;
-    const northVillageRoad = [
-      [-110, -75.5], [-20, -78.5], [35, -73.5], [110, -76.5],
-    ] as Array<[number, number]>;
-
-    const createLaneCurve = (points: Array<[number, number]>, offset: number) => {
+    // Build traffic lanes from the exact sampled centerlines used to render roads.
+    // This prevents vehicles from drifting onto hand-written paths that only
+    // approximately match the visible street geometry.
+    roadCorridors.forEach((road, roadIndex) => {
       const center = new THREE.CatmullRomCurve3(
-        points.map(([x, z]) => new THREE.Vector3(x, 0.1, z)),
+        road.points.map((point) => point.clone().setY(0.12)),
         false,
-        "catmullrom",
-        0.35
+        "centripetal"
       );
-      const lanePoints: THREE.Vector3[] = [];
-      for (let i = 0; i <= 80; i++) {
-        const t = i / 80;
-        const p = center.getPointAt(t);
-        const tangent = center.getTangentAt(t);
-        const normal = new THREE.Vector3(tangent.z, 0, -tangent.x).normalize();
-        lanePoints.push(p.addScaledVector(normal, offset));
-      }
-      const lane = new THREE.CatmullRomCurve3(lanePoints, false, "centripetal");
-      lane.arcLengthDivisions = 300;
-      return lane;
-    };
+      center.arcLengthDivisions = 400;
 
-    const configs: Array<{
-      kind: "pickup" | "scooter" | "bus" | "tram";
-      routeId: string;
-      points: Array<[number, number]>;
-      laneOffset: number;
-      direction: 1 | -1;
-      speed: number;
-      start: number;
-      minTransitLevel?: number;
-    }> = [
-      { kind: "pickup", routeId: "south-square-a", points: southSquareRoad, laneOffset: 2.0, direction: 1, speed: 9.5, start: 0.12 },
-      { kind: "pickup", routeId: "south-square-b", points: southSquareRoad, laneOffset: -2.0, direction: -1, speed: 8.8, start: 0.82 },
-      { kind: "scooter", routeId: "south-avenue-a", points: southAvenue, laneOffset: 1.8, direction: 1, speed: 10.5, start: 0.18 },
-      { kind: "scooter", routeId: "south-avenue-b", points: southAvenue, laneOffset: -1.8, direction: -1, speed: 9.4, start: 0.78 },
-      { kind: "pickup", routeId: "cross-street-a", points: southCrossStreet, laneOffset: 1.8, direction: 1, speed: 8.7, start: 0.2 },
-      { kind: "pickup", routeId: "cross-street-b", points: southCrossStreet, laneOffset: -1.8, direction: -1, speed: 9.1, start: 0.8 },
-      { kind: "bus", routeId: "south-square-a", points: southSquareRoad, laneOffset: 2.0, direction: 1, speed: 7.2, start: 0.58, minTransitLevel: 2 },
-      { kind: "bus", routeId: "south-square-b", points: southSquareRoad, laneOffset: -2.0, direction: -1, speed: 7.0, start: 0.38, minTransitLevel: 2 },
-      { kind: "tram", routeId: "north-tram-a", points: northVillageRoad, laneOffset: 0.9, direction: 1, speed: 8.2, start: 0.18, minTransitLevel: 3 },
-      { kind: "tram", routeId: "north-tram-b", points: northVillageRoad, laneOffset: -0.9, direction: -1, speed: 7.8, start: 0.78, minTransitLevel: 3 },
-    ];
+      const laneOffset = Math.min(2.0, road.width * 0.23);
+      const createLaneCurve = (offset: number) => {
+        const lanePoints: THREE.Vector3[] = [];
+        for (let i = 0; i <= 100; i++) {
+          const t = i / 100;
+          const point = center.getPointAt(t);
+          const tangent = center.getTangentAt(t);
+          const normal = new THREE.Vector3(tangent.z, 0, -tangent.x).normalize();
+          lanePoints.push(point.addScaledVector(normal, offset));
+        }
+        const lane = new THREE.CatmullRomCurve3(lanePoints, false, "centripetal");
+        lane.arcLengthDivisions = 400;
+        return lane;
+      };
 
-    configs.forEach((cfg) => {
-      const mesh = buildVehicle(mats, cfg.kind);
-      const curve = createLaneCurve(cfg.points, cfg.laneOffset);
-      const routeLength = curve.getLength();
-      const distance = routeLength * cfg.start;
-      const point = curve.getPointAt(cfg.start);
-      const tangent = curve.getTangentAt(cfg.start);
-      mesh.position.copy(point);
-      mesh.rotation.y = Math.atan2(
-        tangent.x * cfg.direction,
-        tangent.z * cfg.direction
-      );
-      scene.add(mesh);
-      trafficActors.push({
-        mesh,
-        routeId: cfg.routeId,
-        curve,
-        routeLength,
-        distance,
-        direction: cfg.direction,
-        speed: cfg.speed,
-        minKindTier: 1,
-        minTransitLevel: cfg.minTransitLevel,
+      ([
+        { direction: 1 as const, offset: laneOffset, start: 0.18 + (roadIndex % 3) * 0.17 },
+        { direction: -1 as const, offset: -laneOffset, start: 0.82 - (roadIndex % 3) * 0.17 },
+      ]).forEach((laneConfig, laneIndex) => {
+        const isMainStreet = roadIndex <= 2;
+        const isTransitRoute = roadIndex === 6;
+        const kind: "pickup" | "scooter" | "bus" | "tram" =
+          isTransitRoute && laneIndex === 0
+            ? "tram"
+            : isMainStreet && roadIndex === 0 && laneIndex === 0
+              ? "bus"
+              : (roadIndex + laneIndex) % 2 === 0
+                ? "pickup"
+                : "scooter";
+        const curve = createLaneCurve(laneConfig.offset);
+        const routeLength = curve.getLength();
+        const distance = routeLength * laneConfig.start;
+        const point = curve.getPointAt(laneConfig.start);
+        const tangent = curve.getTangentAt(laneConfig.start);
+        const mesh = buildVehicle(mats, kind);
+        mesh.position.copy(point);
+        mesh.rotation.y = Math.atan2(
+          tangent.x * laneConfig.direction,
+          tangent.z * laneConfig.direction
+        );
+        scene.add(mesh);
+        trafficActors.push({
+          mesh,
+          routeId: `road-${roadIndex}`,
+          curve,
+          routeLength,
+          distance,
+          direction: laneConfig.direction,
+          speed: kind === "tram" ? 7.8 : kind === "bus" ? 7.0 : kind === "scooter" ? 10.0 : 8.8,
+          minKindTier: 1,
+          minTransitLevel: kind === "tram" ? 3 : kind === "bus" ? 2 : 0,
+        });
       });
     });
   };
-  spawnTraffic();
 
   rebuildTown(initialRegion);
+  spawnTraffic();
 
   const setPreviewTierInternal = (opt: PreviewTierOption) => {
     if (!import.meta.env.DEV) {
@@ -1214,33 +1199,6 @@ export function createCityWorld(
 
     const protestSlowdown =
       currentRegionState.factions.commons.resistance === "plaza_protest" ? 0.55 : 1.0;
-
-    pedestrianActors.forEach((actor) => {
-      const target = actor.waypoints[actor.waypointIndex];
-      const dx = target.x - actor.mesh.position.x;
-      const dz = target.z - actor.mesh.position.z;
-      const distance = Math.hypot(dx, dz);
-
-      if (distance < 0.35) {
-        actor.waypointIndex = (actor.waypointIndex + 1) % actor.waypoints.length;
-      } else {
-        const step = Math.min(distance, actor.speed * dt);
-        actor.mesh.position.x += (dx / distance) * step;
-        actor.mesh.position.z += (dz / distance) * step;
-        actor.mesh.rotation.y = Math.atan2(dx, dz);
-        actor.walkPhase += dt * actor.speed * 5;
-        const cycle = actor.mesh.userData.walkCycle as
-          | { leftArm: THREE.Object3D; rightArm: THREE.Object3D; leftLeg: THREE.Object3D; rightLeg: THREE.Object3D }
-          | undefined;
-        if (cycle) {
-          const swing = Math.sin(actor.walkPhase) * 0.42;
-          cycle.leftArm.rotation.x = swing;
-          cycle.rightArm.rotation.x = -swing;
-          cycle.leftLeg.rotation.x = -swing;
-          cycle.rightLeg.rotation.x = swing;
-        }
-      }
-    });
 
     pedestrianActors.forEach((actor) => {
       if (actor.pauseTimer > 0) {
