@@ -826,10 +826,13 @@ export function createCityWorld(
     }
 
     // WORKERS & LOCAL ECONOMY
+    // Place the workforce in the open plaza and along its visible approaches,
+    // rather than scattering small figures behind distant buildings.
     const workerSpots: Array<[number, number]> = [
-      [-32, sqBottom + 10], [0, sqBottom + 11], [34, sqBottom + 10],
-      [-southInterX - 5, southInterZ + 17], [southInterX + 12, southInterZ + 19],
-      [-58, sqTop - 18], [58, sqTop - 18], [southInterX - 12, southInterZ + 42],
+      [-18, sqCenterZ - 9], [12, sqCenterZ - 8],
+      [-17, sqCenterZ + 7], [13, sqCenterZ + 7],
+      [-24, sqBottom + 5], [18, sqBottom + 5],
+      [-southInterX - 7, southInterZ + 5], [southInterX + 10, southInterZ + 7],
     ];
     workerSpots.slice(0, workersLevel * 2).forEach(([x, z], index) => {
       const pedestrian = buildPedestrian(mats, seed + 900 + index * 17);
