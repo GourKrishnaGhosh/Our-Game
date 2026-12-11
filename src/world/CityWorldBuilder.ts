@@ -1074,8 +1074,8 @@ export function createCityWorld(
       { kind: "scooter", routeId: "south-avenue-b", points: southAvenue, laneOffset: -1.8, direction: -1, speed: 9.4, start: 0.78 },
       { kind: "pickup", routeId: "cross-street-a", points: southCrossStreet, laneOffset: 1.8, direction: 1, speed: 8.7, start: 0.2 },
       { kind: "pickup", routeId: "cross-street-b", points: southCrossStreet, laneOffset: -1.8, direction: -1, speed: 9.1, start: 0.8 },
-      { kind: "bus", routeId: "south-square-bus", points: southSquareRoad, laneOffset: 2.0, direction: 1, speed: 7.2, start: 0.58, minTransitLevel: 2 },
-      { kind: "bus", routeId: "south-square-bus-return", points: southSquareRoad, laneOffset: -2.0, direction: -1, speed: 7.0, start: 0.38, minTransitLevel: 2 },
+      { kind: "bus", routeId: "south-square-a", points: southSquareRoad, laneOffset: 2.0, direction: 1, speed: 7.2, start: 0.58, minTransitLevel: 2 },
+      { kind: "bus", routeId: "south-square-b", points: southSquareRoad, laneOffset: -2.0, direction: -1, speed: 7.0, start: 0.38, minTransitLevel: 2 },
       { kind: "tram", routeId: "north-tram-a", points: northVillageRoad, laneOffset: 0.9, direction: 1, speed: 8.2, start: 0.18, minTransitLevel: 3 },
       { kind: "tram", routeId: "north-tram-b", points: northVillageRoad, laneOffset: -0.9, direction: -1, speed: 7.8, start: 0.78, minTransitLevel: 3 },
     ];
