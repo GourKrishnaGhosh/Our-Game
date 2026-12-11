@@ -962,7 +962,7 @@ export function createCityWorld(
       { mesh: pickup2, axis: "z", laneCoord: southInterX + 1.4, dir: -1, speed: 9.5, minKindTier: 1, startPos: 32 },
       { mesh: scooter, axis: "x", laneCoord: southMainRoadZ - 1.4, dir: -1, speed: 12, minKindTier: 1, startPos: 18 },
       { mesh: bus, axis: "x", laneCoord: -34, dir: 1, speed: 14, minKindTier: 1, minTransitLevel: 2, startPos: -40 },
-      { mesh: tram, axis: "x", laneCoord: -75, dir: 1, speed: 9, minKindTier: 1, minTransitLevel: 3, startPos: -90 },
+      { mesh: tram, axis: "x", laneCoord: -76, dir: 1, speed: 9, minKindTier: 1, minTransitLevel: 3, startPos: -90 },
     ];
 
     configs.forEach((cfg) => {
