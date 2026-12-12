@@ -180,12 +180,6 @@ export function App() {
           },
         };
       });
-    } catch {
-      const fallback = buildFallbackDilemma(topicInput, save.governor, activeRegion);
-      setDilemma(fallback);
-      setHasPendingDilemma(true);
-      setCouncilOpen(true);
-      setStatusNote("Council AI unavailable · Using local fallback dilemma");
     } finally {
       setLoadingDilemma(false);
     }
@@ -225,9 +219,8 @@ export function App() {
   }
 
   function handleAdvanceDay() {
-    const result = advanceCityDay(save);
-    setBudgetReport(result.report);
-    setSave(result.save);
+    setBudgetReport(calculateDailyBudget(activeRegion));
+    setSave((prev) => advanceCityDay(prev).save);
     setStatusNote("New city day started · Budget settled");
   }
 
@@ -288,12 +281,6 @@ export function App() {
   }
 
   function handleClaimContract(contractId: string) {
-    const selectedContract = activeRegion.contracts.find((c) => c.id === contractId);
-    if (!selectedContract || selectedContract.completed) return;
-    if (selectedBlock.row !== selectedContract.row || selectedBlock.col !== selectedContract.col) {
-      setStatusNote(`Visit contract site (${selectedContract.row + 1}, ${selectedContract.col + 1}) before claiming`);
-      return;
-    }
     setSave((prev) => {
       const reg = prev.regions[prev.activeRegionId];
       const target = reg.contracts.find((c) => c.id === contractId);
@@ -382,17 +369,31 @@ export function App() {
         <div className="rounded-xl bg-slate-900/80 backdrop-blur-md border border-white/15 px-3 py-2 text-[11px] text-stone-200 shadow-lg">
           DAY {activeRegion.dayCount}
         </div>
-        <button type="button" onClick={handleAdvanceDay} className="rounded-xl bg-emerald-500 hover:bg-emerald-400 px-3 py-2 text-[11px] font-bold text-slate-950 shadow-lg transition">END DAY →</button>
+        <button
+          type="button"
+          onClick={handleAdvanceDay}
+          className="rounded-xl bg-emerald-500 hover:bg-emerald-400 px-3 py-2 text-[11px] font-bold text-slate-950 shadow-lg transition"
+        >
+          END DAY →
+        </button>
       </div>
 
       {budgetReport && (
         <div className="absolute top-1/2 left-3 z-30 w-64 -translate-y-1/2 rounded-2xl bg-slate-950/95 backdrop-blur-md border border-emerald-300/30 p-3.5 shadow-2xl space-y-2 text-xs">
-          <div className="flex items-center justify-between"><span className="font-bold text-emerald-200">Daily Budget · Settled</span><button type="button" onClick={() => setBudgetReport(null)} className="text-stone-400 hover:text-white">Close</button></div>
+          <div className="flex items-center justify-between">
+            <span className="font-bold text-emerald-200">Daily Budget · Settled</span>
+            <button type="button" onClick={() => setBudgetReport(null)} className="text-stone-400 hover:text-white">Close</button>
+          </div>
           <div className="flex justify-between"><span>Tax income</span><span className="text-emerald-200">+{budgetReport.taxIncome.toLocaleString()}</span></div>
           <div className="flex justify-between"><span>Trade income</span><span className="text-emerald-200">+{budgetReport.tradeIncome.toLocaleString()}</span></div>
           <div className="flex justify-between"><span>Operating costs</span><span className="text-rose-200">−{budgetReport.operatingCosts.toLocaleString()}</span></div>
           <div className="flex justify-between"><span>Maintenance</span><span className="text-rose-200">−{budgetReport.maintenanceCosts.toLocaleString()}</span></div>
-          <div className="border-t border-white/15 pt-2 flex justify-between font-bold"><span>Net balance</span><span className={budgetReport.netBalance >= 0 ? "text-emerald-200" : "text-rose-200"}>{budgetReport.netBalance >= 0 ? "+" : ""}{budgetReport.netBalance.toLocaleString()}</span></div>
+          <div className="border-t border-white/15 pt-2 flex justify-between font-bold">
+            <span>Net balance</span>
+            <span className={budgetReport.netBalance >= 0 ? "text-emerald-200" : "text-rose-200"}>
+              {budgetReport.netBalance >= 0 ? "+" : ""}{budgetReport.netBalance.toLocaleString()}
+            </span>
+          </div>
         </div>
       )}
 
