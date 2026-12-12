@@ -540,6 +540,16 @@ export function createCityWorld(
       false
     );
 
+    // OUTER TOWN EXPANSION
+    // The playable town is intentionally larger than the four 12x12 prototype previews.
+    // These connected district streets extend the settlement beyond its starter core.
+    addCurvedRoad([[-205, -148], [-90, -151], [25, -147], [135, -150], [205, -146]], 7.2, true, true);
+    addCurvedRoad([[-205, 148], [-95, 145], [20, 150], [125, 146], [205, 151]], 7.2, true, true);
+    addCurvedRoad([[-174, -150], [-171, -65], [-175, 25], [-170, 95], [-174, 150]], 7.0, true, false);
+    addCurvedRoad([[174, -150], [171, -65], [176, 25], [170, 95], [174, 150]], 7.0, true, false);
+    addCurvedRoad([[-174, -92], [-80, -89], [20, -94], [105, -90], [174, -92]], 6.4, true, false);
+    addCurvedRoad([[-174, 88], [-80, 91], [20, 86], [105, 90], [174, 88]], 6.4, true, false);
+
     const placeClusterBuilding = (
       x: number,
       z: number,
@@ -751,6 +761,44 @@ export function createCityWorld(
         false,
         false
       );
+    }
+
+    // SECONDARY DISTRICTS: mixed residential streets, local shops and mid-rise blocks.
+    // Lots are placed against the new road network and passed through the same road-clearance solver.
+    const outerArchetypes: TownBuildingArchetype[] = [
+      "house_brick", "house_stucco", "shop_awning", "flat_block", "house_brick", "brick_tall",
+    ];
+    for (let i = 0; i < 9; i++) {
+      const x = -145 + i * 36;
+      const arch = outerArchetypes[(i + 1) % outerArchetypes.length];
+      placeClusterBuilding(x, -164 + (rand() - 0.5) * 3, (rand() - 0.5) * 0.12, arch, 0.92 + rand() * 0.12, 80 + i, i % 3 === 0, i % 4 === 0, false);
+      placeClusterBuilding(x + 5, 164 + (rand() - 0.5) * 3, (rand() - 0.5) * 0.12, outerArchetypes[(i + 3) % outerArchetypes.length], 0.9 + rand() * 0.14, 100 + i, i % 3 === 1, i % 4 === 2, false);
+    }
+    for (let i = 0; i < 5; i++) {
+      const z = -115 + i * 55;
+      placeClusterBuilding(-190 + (rand() - 0.5) * 3, z, Math.PI * 0.5 + (rand() - 0.5) * 0.1, outerArchetypes[(i + 2) % outerArchetypes.length], 0.9 + rand() * 0.12, 120 + i, i % 2 === 0, false, false);
+      placeClusterBuilding(190 + (rand() - 0.5) * 3, z + 8, -Math.PI * 0.5 + (rand() - 0.5) * 0.1, outerArchetypes[(i + 4) % outerArchetypes.length], 0.92 + rand() * 0.1, 130 + i, i % 2 === 1, false, false);
+    }
+
+    // Tree-lined avenues and small green pockets make the expansion read as a town,
+    // rather than a bare road grid. Keep these beyond the outer carriageways.
+    for (let i = 0; i < 11; i++) {
+      const x = -160 + i * 32;
+      const northTree = buildStylizedTree(mats, i % 3 === 0 ? "metro" : "starter", 0.95 + rand() * 0.32, seed + 500 + i);
+      northTree.position.set(x, 0, -185 - rand() * 4);
+      townGroup.add(northTree);
+      const southTree = buildStylizedTree(mats, i % 4 === 0 ? "metro" : "starter", 0.9 + rand() * 0.35, seed + 540 + i);
+      southTree.position.set(x + 8, 0, 185 + rand() * 4);
+      townGroup.add(southTree);
+    }
+    for (let i = 0; i < 6; i++) {
+      const z = -125 + i * 48;
+      const westTree = buildStylizedTree(mats, "starter", 0.9 + rand() * 0.3, seed + 580 + i);
+      westTree.position.set(-205 - rand() * 4, 0, z);
+      townGroup.add(westTree);
+      const eastTree = buildStylizedTree(mats, "metro", 0.9 + rand() * 0.3, seed + 600 + i);
+      eastTree.position.set(205 + rand() * 4, 0, z + 8);
+      townGroup.add(eastTree);
     }
 
     // Fuller stylized trees around outskirts & park edges
