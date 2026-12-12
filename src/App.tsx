@@ -14,12 +14,7 @@ import {
   type GeneratedDilemma,
 } from "./ai/dilemmaEngine";
 import {
-  advanceCityDay,
-  applyChronicleResolution,
-  applyTierAndUpgradesToGrid,
-  calculateDailyBudget,
   canAskDilemmaToday,
-  computeCityTier,
   createDefaultRealmSave,
   exportRealmSaveJson,
   getUpgradeCost,
@@ -28,6 +23,13 @@ import {
   persistRealmSave,
   refreshDailyQuota,
 } from "./state/cityStore";
+import {
+  advanceSimulationDay,
+  claimContract,
+  previewDailyBudget,
+  purchaseUpgrade,
+  resolveCouncilDecision,
+} from "./simulation/SimulationEngine";
 import type {
   FactionId,
   LivingRealmSave,
@@ -200,111 +202,41 @@ export function App() {
       : undefined;
 
     setSave((prev) =>
-      applyChronicleResolution(
-        prev,
-        {
-          question: dilemma.question,
-          chosenStance: `${option.id}: ${option.stanceLabel}`,
-          advisorPushback: option.advisorPushback,
-          consequenceSummary: option.consequenceSummary,
-          pillarDelta: option.pillarDelta,
-          factionDelta: option.factionDelta,
-          erectedMonument: monument,
-        },
-        false
-      )
+      resolveCouncilDecision(prev, {
+        question: dilemma.question,
+        chosenStance: `${option.id}: ${option.stanceLabel}`,
+        advisorPushback: option.advisorPushback,
+        consequenceSummary: option.consequenceSummary,
+        pillarDelta: option.pillarDelta,
+        factionDelta: option.factionDelta,
+        erectedMonument: monument,
+      })
     );
     setCouncilOpen(false);
     setHasPendingDilemma(false);
   }
 
   function handleAdvanceDay() {
-    setBudgetReport(calculateDailyBudget(activeRegion));
-    setSave((prev) => advanceCityDay(prev).save);
+    const result = advanceSimulationDay(save);
+    setBudgetReport(result.report);
+    setSave(result.save);
     setStatusNote("New city day started · Budget settled");
   }
 
   function handlePurchaseUpgrade(category: UpgradeCategory) {
-    const cost = getUpgradeCost(activeRegion, category);
-    const currentLevel = activeRegion.upgrades[category];
-    if (currentLevel >= 4 || activeRegion.metrics.cash < cost) return;
-
     setSave((prev) => {
-      const reg = prev.regions[prev.activeRegionId];
-      const nextUpgrades = {
-        ...reg.upgrades,
-        [category]: reg.upgrades[category] + 1,
-      };
-      const nextMetrics = {
-        ...reg.metrics,
-        cash: reg.metrics.cash - cost,
-        momentum: Math.min(
-          100,
-          reg.metrics.momentum + (category === "workers" ? 6 : 2)
-        ),
-        stability: Math.min(
-          100,
-          reg.metrics.stability + (category === "infrastructure" ? 6 : 2)
-        ),
-        trust: Math.min(
-          100,
-          reg.metrics.trust + (category === "transit" ? 6 : 2)
-        ),
-        reputation:
-          reg.metrics.reputation +
-          (category === "workers" ? 2 : category === "transit" ? 1 : 0),
-      };
-      const draftRegion = {
-        ...reg,
-        upgrades: nextUpgrades,
-        metrics: nextMetrics,
-      };
-      const nextTier = computeCityTier(draftRegion);
-      const nextGrid = applyTierAndUpgradesToGrid({
-        ...draftRegion,
-        tier: nextTier,
-      });
-
-      return {
-        ...prev,
-        regions: {
-          ...prev.regions,
-          [reg.id]: {
-            ...draftRegion,
-            tier: nextTier,
-            grid: nextGrid,
-          },
-        },
-        lastSavedAt: Date.now(),
-      };
+      const result = purchaseUpgrade(prev, category);
+      if (!result.ok) setStatusNote(result.message);
+      else setStatusNote(result.message);
+      return result.save;
     });
   }
 
   function handleClaimContract(contractId: string) {
     setSave((prev) => {
-      const reg = prev.regions[prev.activeRegionId];
-      const target = reg.contracts.find((c) => c.id === contractId);
-      if (!target || target.completed) return prev;
-
-      return {
-        ...prev,
-        regions: {
-          ...prev.regions,
-          [reg.id]: {
-            ...reg,
-            contracts: reg.contracts.map((c) =>
-              c.id === contractId ? { ...c, completed: true } : c
-            ),
-            metrics: {
-              ...reg.metrics,
-              cash: reg.metrics.cash + target.cashReward,
-              reputation: reg.metrics.reputation + target.reputationReward,
-              trust: Math.min(100, reg.metrics.trust + 3),
-            },
-          },
-        },
-        lastSavedAt: Date.now(),
-      };
+      const result = claimContract(prev, contractId, selectedBlock);
+      setStatusNote(result.message);
+      return result.save;
     });
   }
 
