@@ -1,4 +1,4 @@
-import type { LivingRealmSave, UpgradeCategory } from "../types/city";
+import type { ChronicleEntry, CityRegionState, LivingRealmSave, UpgradeCategory } from "../types/city";
 import {
   advanceCityDay,
   applyChronicleResolution,
@@ -7,13 +7,13 @@ import {
   computeCityTier,
   getUpgradeCost,
 } from "../state/cityStore";
-import type { ChronicleEntry, DailyBudgetReport } from "../types/city";
+import type { DailyBudgetReport } from "../state/cityStore";
 
 export type SimulationResult =
   | { ok: true; save: LivingRealmSave; message: string; report?: DailyBudgetReport }
   | { ok: false; save: LivingRealmSave; message: string };
 
-function replaceActiveRegion(save: LivingRealmSave, region: LivingRealmSave["regions"][keyof LivingRealmSave["regions"]]): LivingRealmSave {
+function replaceActiveRegion(save: LivingRealmSave, region: CityRegionState): LivingRealmSave {
   return {
     ...save,
     regions: { ...save.regions, [region.id]: region },
