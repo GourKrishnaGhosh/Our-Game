@@ -48,12 +48,12 @@ export function purchaseUpgrade(save: LivingRealmSave, category: UpgradeCategory
 export function claimContract(
   save: LivingRealmSave,
   contractId: string,
-  selected: { row: number; col: number }
+  selected: { row: number; col: number } | null
 ): SimulationResult {
   const region = save.regions[save.activeRegionId];
   const contract = region.contracts.find((item) => item.id === contractId);
   if (!contract || contract.completed) return { ok: false, save, message: "Contract is unavailable or already completed." };
-  if (contract.row !== selected.row || contract.col !== selected.col) {
+  if (!selected || contract.row !== selected.row || contract.col !== selected.col) {
     return { ok: false, save, message: `Inspect the contract site at block ${contract.row + 1}, ${contract.col + 1} before claiming this contract.` };
   }
   const block = region.grid.find((item) => item.row === contract.row && item.col === contract.col);
