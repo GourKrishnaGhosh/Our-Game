@@ -85,9 +85,10 @@ const dilemmaSchema: Schema = {
   required: ["question", "councilContext", "options"],
 };
 
-function getApiKey(): string | undefined {
-  const env = import.meta.env as Record<string, string | undefined>;
-  return env.VITE_GEMINI_API_KEY || env.GEMINI_API_KEY;
+// Browser bundles are public: never read a provider secret from Vite env here.
+// AI generation stays on the deterministic fallback until a server-side proxy is added.
+function getApiKey(): undefined {
+  return undefined;
 }
 
 function buildChronicleMemorySummary(chronicle: ChronicleEntry[]): string {
