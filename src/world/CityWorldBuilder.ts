@@ -98,7 +98,8 @@ export function createCityWorld(
   sunLight.shadow.bias = -0.0005;
   scene.add(sunLight);
 
-  const worldSpan = BLOCK_SIZE * 12;
+  // Navigation bounds now cover the expanded outer districts, not just the starter core.
+  const worldSpan = BLOCK_SIZE * 18;
   const groundMesh = new THREE.Mesh(
     new THREE.BoxGeometry(worldSpan + 750, 6, worldSpan + 750),
     mats.groundGrass
