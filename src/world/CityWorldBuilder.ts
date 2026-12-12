@@ -178,16 +178,32 @@ export function createCityWorld(
     const seed = Math.abs(seedOffset * 7919 + Math.round(x * 17 + z * 31));
     const phase = (seed % 997) / 997 * Math.PI * 2;
     const span = spanOverride ?? (4.0 + (seed % 5) * 0.32);
+    // Use a compact four-point walking loop instead of a two-point shuttle.
+    // Plaza workers get a wider loop; building-side pedestrians stay within
+    // their local frontage so they do not wander through walls or road lanes.
+    const crossSpan = spanOverride
+      ? Math.min(2.6, span * 0.34)
+      : Math.min(1.5, span * 0.38);
     const waypoints = axis === "x"
-      ? [new THREE.Vector3(x - span, 0, z), new THREE.Vector3(x + span, 0, z)]
-      : [new THREE.Vector3(x, 0, z - span), new THREE.Vector3(x, 0, z + span)];
+      ? [
+          new THREE.Vector3(x - span, 0, z - crossSpan),
+          new THREE.Vector3(x + span, 0, z - crossSpan),
+          new THREE.Vector3(x + span, 0, z + crossSpan),
+          new THREE.Vector3(x - span, 0, z + crossSpan),
+        ]
+      : [
+          new THREE.Vector3(x - crossSpan, 0, z - span),
+          new THREE.Vector3(x - crossSpan, 0, z + span),
+          new THREE.Vector3(x + crossSpan, 0, z + span),
+          new THREE.Vector3(x + crossSpan, 0, z - span),
+        ];
     pedestrianActors.push({
       mesh,
       waypoints,
-      waypointIndex: seed % 2,
+      waypointIndex: seed % waypoints.length,
       walkPhase: phase,
-      speed: 0.55 + ((seed * 13) % 100) / 100 * 0.48,
-      pauseTimer: ((seed * 7) % 100) / 100 * 1.8,
+      speed: 0.72 + ((seed * 13) % 100) / 100 * 0.62,
+      pauseTimer: ((seed * 7) % 100) / 100 * 1.4,
     });
   };
 
@@ -270,9 +286,50 @@ export function createCityWorld(
     const signedSide = (best.dx * (z - best.z) - best.dz * (x - best.x));
     const side = Math.abs(signedSide) > 0.05 ? Math.sign(signedSide) : (sideHint >= 0 ? 1 : -1);
     const offset = best.width * 0.5 + 0.9 + extraOffset;
+    let placedX = best.x + nx * offset * side;
+    let placedZ = best.z + nz * offset * side;
+
+    // At junctions, clearing the nearest road alone can still leave a bench,
+    // cabinet or shelter on a crossing street. Push the candidate clear of
+    // every road/sidewalk corridor before returning it.
+    for (let pass = 0; pass < 20; pass++) {
+      let moved = false;
+      for (const corridor of roadCorridors) {
+        for (let i = 0; i < corridor.points.length - 1; i++) {
+          const a = corridor.points[i];
+          const b = corridor.points[i + 1];
+          const dx = b.x - a.x;
+          const dz = b.z - a.z;
+          const lengthSq = dx * dx + dz * dz;
+          if (lengthSq < 0.001) continue;
+          const t = THREE.MathUtils.clamp(
+            ((placedX - a.x) * dx + (placedZ - a.z) * dz) / lengthSq,
+            0,
+            1
+          );
+          const px = a.x + dx * t;
+          const pz = a.z + dz * t;
+          const awayX = placedX - px;
+          const awayZ = placedZ - pz;
+          const distance = Math.hypot(awayX, awayZ);
+          const required = corridor.width * 0.5 + 1.8 + 1.5;
+          if (distance < required) {
+            const length = Math.sqrt(lengthSq);
+            const pushX = distance > 0.001 ? awayX / distance : (-dz / length) * side;
+            const pushZ = distance > 0.001 ? awayZ / distance : (dx / length) * side;
+            const push = required - distance + 0.25;
+            placedX += pushX * push;
+            placedZ += pushZ * push;
+            moved = true;
+          }
+        }
+      }
+      if (!moved) break;
+    }
+
     return {
-      x: best.x + nx * offset * side,
-      z: best.z + nz * offset * side,
+      x: placedX,
+      z: placedZ,
       yaw: Math.atan2(best.dx, best.dz),
     };
   };
@@ -943,14 +1000,15 @@ export function createCityWorld(
           mats.woodTimber
         );
         bench.position.set(placement.x, 0.62, placement.z);
-        bench.rotation.y = placement.yaw;
+        // The bench's long axis is local X; rotate it parallel to the road.
+        bench.rotation.y = placement.yaw + Math.PI / 2;
         townGroup.add(bench);
         const legs = new THREE.Mesh(
           new THREE.BoxGeometry(2.4, 0.55, 0.16),
           mats.metalSteel
         );
         legs.position.set(placement.x, 0.3, placement.z);
-        legs.rotation.y = placement.yaw;
+        legs.rotation.y = placement.yaw + Math.PI / 2;
         townGroup.add(legs);
       });
     }
@@ -1367,8 +1425,8 @@ export function createCityWorld(
       const distance = Math.hypot(dx, dz);
 
       if (distance < 0.18) {
-        actor.waypointIndex = actor.waypointIndex === 0 ? 1 : 0;
-        actor.pauseTimer = 0.25 + (Math.sin(actor.walkPhase * 2.3) + 1) * 0.45;
+        actor.waypointIndex = (actor.waypointIndex + 1) % actor.waypoints.length;
+        actor.pauseTimer = 0.3 + (Math.sin(actor.walkPhase * 2.3 + actor.waypointIndex) + 1) * 0.55;
       } else {
         const step = Math.min(distance, actor.speed * dt);
         actor.mesh.position.x += (dx / distance) * step;
