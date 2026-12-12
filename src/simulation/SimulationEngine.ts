@@ -1,0 +1,90 @@
+import type { LivingRealmSave, UpgradeCategory } from "../types/city";
+import {
+  advanceCityDay,
+  applyChronicleResolution,
+  applyTierAndUpgradesToGrid,
+  calculateDailyBudget,
+  computeCityTier,
+  getUpgradeCost,
+} from "../state/cityStore";
+import type { ChronicleEntry, DailyBudgetReport } from "../types/city";
+
+export type SimulationResult =
+  | { ok: true; save: LivingRealmSave; message: string; report?: DailyBudgetReport }
+  | { ok: false; save: LivingRealmSave; message: string };
+
+function replaceActiveRegion(save: LivingRealmSave, region: LivingRealmSave["regions"][keyof LivingRealmSave["regions"]]): LivingRealmSave {
+  return {
+    ...save,
+    regions: { ...save.regions, [region.id]: region },
+    lastSavedAt: Date.now(),
+  };
+}
+
+/** The domain command for purchasing an upgrade. UI components must not mutate economy state directly. */
+export function purchaseUpgrade(save: LivingRealmSave, category: UpgradeCategory): SimulationResult {
+  const region = save.regions[save.activeRegionId];
+  const level = region.upgrades[category];
+  if (level >= 4) return { ok: false, save, message: "This upgrade is already at maximum level." };
+  const cost = getUpgradeCost(region, category);
+  if (region.metrics.cash < cost) return { ok: false, save, message: "Not enough cash for this upgrade." };
+
+  const upgrades = { ...region.upgrades, [category]: level + 1 };
+  const metrics = {
+    ...region.metrics,
+    cash: region.metrics.cash - cost,
+    momentum: Math.min(100, region.metrics.momentum + (category === "workers" ? 6 : 2)),
+    stability: Math.min(100, region.metrics.stability + (category === "infrastructure" ? 6 : 2)),
+    trust: Math.min(100, region.metrics.trust + (category === "transit" ? 6 : 2)),
+    reputation: region.metrics.reputation + (category === "workers" ? 2 : category === "transit" ? 1 : 0),
+  };
+  const draft = { ...region, upgrades, metrics };
+  const tier = computeCityTier(draft);
+  const nextRegion = { ...draft, tier, grid: applyTierAndUpgradesToGrid({ ...draft, tier }) };
+  return { ok: true, save: replaceActiveRegion(save, nextRegion), message: `${category} upgraded to level ${level + 1}.` };
+}
+
+/** A contract is claimable only after the player selects its actual target block. */
+export function claimContract(
+  save: LivingRealmSave,
+  contractId: string,
+  selected: { row: number; col: number }
+): SimulationResult {
+  const region = save.regions[save.activeRegionId];
+  const contract = region.contracts.find((item) => item.id === contractId);
+  if (!contract || contract.completed) return { ok: false, save, message: "Contract is unavailable or already completed." };
+  if (contract.row !== selected.row || contract.col !== selected.col) {
+    return { ok: false, save, message: `Inspect the contract site at block ${contract.row + 1}, ${contract.col + 1} before claiming this contract.` };
+  }
+  const block = region.grid.find((item) => item.row === contract.row && item.col === contract.col);
+  if (!block?.unlocked) return { ok: false, save, message: "The contract site is not unlocked yet." };
+
+  const nextRegion = {
+    ...region,
+    contracts: region.contracts.map((item) => item.id === contractId ? { ...item, completed: true } : item),
+    metrics: {
+      ...region.metrics,
+      cash: region.metrics.cash + contract.cashReward,
+      reputation: region.metrics.reputation + contract.reputationReward,
+      trust: Math.min(100, region.metrics.trust + 3),
+    },
+  };
+  return { ok: true, save: replaceActiveRegion(save, nextRegion), message: `Contract completed: +$${contract.cashReward} and +${contract.reputationReward} reputation.` };
+}
+
+/** Council options are proposals; only this command applies their deltas to authoritative state. */
+export function resolveCouncilDecision(
+  save: LivingRealmSave,
+  entry: Omit<ChronicleEntry, "id" | "day" | "timestamp" | "regionId">
+): LivingRealmSave {
+  return applyChronicleResolution(save, entry, false);
+}
+
+/** Resolve the daily economy exactly once and return the report from the same state transition. */
+export function advanceSimulationDay(save: LivingRealmSave): { save: LivingRealmSave; report: DailyBudgetReport } {
+  return advanceCityDay(save);
+}
+
+export function previewDailyBudget(save: LivingRealmSave): DailyBudgetReport {
+  return calculateDailyBudget(save.regions[save.activeRegionId]);
+}
