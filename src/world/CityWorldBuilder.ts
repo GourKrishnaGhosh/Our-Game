@@ -176,7 +176,7 @@ export function createCityWorld(
     const z = mesh.position.z;
     const seed = Math.abs(seedOffset * 7919 + Math.round(x * 17 + z * 31));
     const phase = (seed % 997) / 997 * Math.PI * 2;
-    const span = 2.0 + (seed % 5) * 0.22;
+    const span = 4.0 + (seed % 5) * 0.32;
     const waypoints = axis === "x"
       ? [new THREE.Vector3(x - span, 0, z), new THREE.Vector3(x + span, 0, z)]
       : [new THREE.Vector3(x, 0, z - span), new THREE.Vector3(x, 0, z + span)];
@@ -568,8 +568,8 @@ export function createCityWorld(
       let safeX = x;
       let safeZ = z;
       // Account for the building footprint, not just its origin, when clearing roads.
-      const buildingClearance = 8.0 * scaleMult;
-      for (let pass = 0; pass < 8; pass++) {
+      const buildingClearance = 9.5 * scaleMult;
+      for (let pass = 0; pass < 18; pass++) {
         let moved = false;
         for (const corridor of roadCorridors) {
           for (let i = 0; i < corridor.points.length - 1; i++) {
@@ -1065,12 +1065,12 @@ export function createCityWorld(
     // Place the workforce in the open plaza and along its visible approaches,
     // rather than scattering small figures behind distant buildings.
     const workerSpots: Array<[number, number, "x" | "z"]> = [
-      [-21, sqCenterZ + 0.5, "x"], [16, sqCenterZ + 0.5, "x"],
+      [-20, sqCenterZ + 0.5, "x"], [15, sqCenterZ + 0.5, "x"],
       [sqCenterX + 1.5, sqTop + 5, "z"], [sqCenterX + 1.5, sqBottom - 5, "z"],
-      [-12, sqCenterZ + 0.5, "x"], [8, sqCenterZ + 0.5, "x"],
-      [sqCenterX + 1.5, sqCenterZ - 14, "z"], [sqCenterX + 1.5, sqCenterZ + 14, "z"],
-      [-31, sqCenterZ + 0.5, "x"], [25, sqCenterZ + 0.5, "x"],
-      [sqCenterX + 1.5, sqTop + 10, "z"], [sqCenterX + 1.5, sqBottom - 10, "z"],
+      [-11, sqCenterZ + 0.5, "x"], [7, sqCenterZ + 0.5, "x"],
+      [sqCenterX + 1.5, sqCenterZ - 12, "z"], [sqCenterX + 1.5, sqCenterZ + 12, "z"],
+      [-17, sqCenterZ + 0.5, "x"], [12, sqCenterZ + 0.5, "x"],
+      [sqCenterX + 1.5, sqTop + 11, "z"], [sqCenterX + 1.5, sqBottom - 11, "z"],
     ];
     // Higher worker levels add people to the public square, not just more copies
     // of the same two short loops.
