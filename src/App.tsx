@@ -14,8 +14,10 @@ import {
   type GeneratedDilemma,
 } from "./ai/dilemmaEngine";
 import {
+  advanceCityDay,
   applyChronicleResolution,
   applyTierAndUpgradesToGrid,
+  calculateDailyBudget,
   canAskDilemmaToday,
   computeCityTier,
   createDefaultRealmSave,
@@ -75,6 +77,7 @@ export function App() {
     col: 5,
   });
   const [statusNote, setStatusNote] = useState<string>("Last Saved: Just Now (Auto)");
+  const [budgetReport, setBudgetReport] = useState<ReturnType<typeof calculateDailyBudget> | null>(null);
 
   const activeRegion = save.regions[save.activeRegionId];
   const activeRegionRef = useRef(activeRegion);
@@ -213,6 +216,13 @@ export function App() {
     );
     setCouncilOpen(false);
     setHasPendingDilemma(false);
+  }
+
+  function handleAdvanceDay() {
+    const result = advanceCityDay(save);
+    setBudgetReport(result.report);
+    setSave(result.save);
+    setStatusNote("New city day started · Budget settled");
   }
 
   function handlePurchaseUpgrade(category: UpgradeCategory) {
@@ -355,6 +365,24 @@ export function App() {
           CASH: {activeRegion.metrics.cash.toLocaleString()}
         </div>
       </div>
+
+      <div className="absolute top-[5.6rem] left-3 z-20 flex items-center gap-2">
+        <div className="rounded-xl bg-slate-900/80 backdrop-blur-md border border-white/15 px-3 py-2 text-[11px] text-stone-200 shadow-lg">
+          DAY {activeRegion.dayCount}
+        </div>
+        <button type="button" onClick={handleAdvanceDay} className="rounded-xl bg-emerald-500 hover:bg-emerald-400 px-3 py-2 text-[11px] font-bold text-slate-950 shadow-lg transition">END DAY →</button>
+      </div>
+
+      {budgetReport && (
+        <div className="absolute top-1/2 left-3 z-30 w-64 -translate-y-1/2 rounded-2xl bg-slate-950/95 backdrop-blur-md border border-emerald-300/30 p-3.5 shadow-2xl space-y-2 text-xs">
+          <div className="flex items-center justify-between"><span className="font-bold text-emerald-200">Daily Budget · Settled</span><button type="button" onClick={() => setBudgetReport(null)} className="text-stone-400 hover:text-white">Close</button></div>
+          <div className="flex justify-between"><span>Tax income</span><span className="text-emerald-200">+{budgetReport.taxIncome.toLocaleString()}</span></div>
+          <div className="flex justify-between"><span>Trade income</span><span className="text-emerald-200">+{budgetReport.tradeIncome.toLocaleString()}</span></div>
+          <div className="flex justify-between"><span>Operating costs</span><span className="text-rose-200">−{budgetReport.operatingCosts.toLocaleString()}</span></div>
+          <div className="flex justify-between"><span>Maintenance</span><span className="text-rose-200">−{budgetReport.maintenanceCosts.toLocaleString()}</span></div>
+          <div className="border-t border-white/15 pt-2 flex justify-between font-bold"><span>Net balance</span><span className={budgetReport.netBalance >= 0 ? "text-emerald-200" : "text-rose-200"}>{budgetReport.netBalance >= 0 ? "+" : ""}{budgetReport.netBalance.toLocaleString()}</span></div>
+        </div>
+      )}
 
       {/* Top-Right HUD Pill: Auto-Save + Tier/Quota */}
       <div className="absolute top-3 right-3 z-20 flex items-center gap-2">
