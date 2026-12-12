@@ -74,6 +74,7 @@ export function App() {
   const [menuOpen, setMenuOpen] = useState<boolean>(true);
   const [councilOpen, setCouncilOpen] = useState<boolean>(false);
   const [previewTier, setPreviewTier] = useState<PreviewTierOption>("region");
+  const [hasInspectedBlock, setHasInspectedBlock] = useState<boolean>(false);
   const [selectedBlock, setSelectedBlock] = useState<{ row: number; col: number }>({
     row: 5,
     col: 5,
@@ -111,6 +112,7 @@ export function App() {
     const ctrl = createCityWorld(host, activeRegionRef.current, {
       onSelectBlock: (row, col) => {
         setSelectedBlock({ row, col });
+        setHasInspectedBlock(true);
         const currentReg = activeRegionRef.current;
         const blk =
           currentReg.grid[row * 12 + col] ??
@@ -234,7 +236,7 @@ export function App() {
 
   function handleClaimContract(contractId: string) {
     setSave((prev) => {
-      const result = claimContract(prev, contractId, selectedBlock);
+      const result = claimContract(prev, contractId, hasInspectedBlock ? selectedBlock : null);
       setStatusNote(result.message);
       return result.save;
     });
