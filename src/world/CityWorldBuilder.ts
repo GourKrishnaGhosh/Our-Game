@@ -803,6 +803,40 @@ export function createCityWorld(
       townGroup.add(eastTree);
     }
 
+    // Four neighbourhood pocket parks break up the outer residential blocks.
+    const pocketParkCenters: Array<[number, number]> = [
+      [-125, -120], [125, -120], [-125, 120], [125, 120],
+    ];
+    pocketParkCenters.forEach(([px, pz], index) => {
+      const park = new THREE.Mesh(
+        new THREE.BoxGeometry(22, 0.12, 16),
+        mats.foliageOlive
+      );
+      park.position.set(px, 0.06, pz);
+      park.receiveShadow = true;
+      townGroup.add(park);
+      const path = new THREE.Mesh(
+        new THREE.BoxGeometry(17, 0.13, 1.35),
+        mats.plazaStone
+      );
+      path.position.set(px, 0.12, pz);
+      townGroup.add(path);
+      [-7, 7].forEach((offset, treeIndex) => {
+        const tree = buildStylizedTree(mats, (index + treeIndex) % 2 ? "metro" : "starter", 0.95 + rand() * 0.2, seed + 700 + index * 10 + treeIndex);
+        tree.position.set(px + offset, 0.12, pz + (treeIndex === 0 ? -5 : 5));
+        townGroup.add(tree);
+      });
+      for (let shrubIndex = 0; shrubIndex < 3; shrubIndex++) {
+        const shrub = new THREE.Mesh(
+          new THREE.DodecahedronGeometry(0.65 + rand() * 0.2, 1),
+          shrubIndex % 2 ? mats.foliageLush : mats.foliageGold
+        );
+        shrub.position.set(px - 4 + shrubIndex * 4, 0.55, pz + 5.5);
+        shrub.castShadow = true;
+        townGroup.add(shrub);
+      }
+    });
+
     // Fuller stylized trees around outskirts & park edges
     const treeCoords: Array<[number, number, number]> = [
       [-58, sqBottom + 12, 1.15],
