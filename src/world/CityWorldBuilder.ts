@@ -89,7 +89,8 @@ export function createCityWorld(
   sunLight.shadow.mapSize.set(2048, 2048);
   sunLight.shadow.camera.near = 20;
   sunLight.shadow.camera.far = 560;
-  const bound = 180;
+  // Cover the expanded outer districts so their buildings and avenue trees cast shadows.
+  const bound = 260;
   sunLight.shadow.camera.left = -bound;
   sunLight.shadow.camera.right = bound;
   sunLight.shadow.camera.top = bound;
