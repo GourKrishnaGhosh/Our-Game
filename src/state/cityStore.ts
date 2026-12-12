@@ -401,6 +401,63 @@ export function applyTierAndUpgradesToGrid(
   });
 }
 
+export interface DailyBudgetReport {
+  taxIncome: number;
+  tradeIncome: number;
+  operatingCosts: number;
+  maintenanceCosts: number;
+  netBalance: number;
+}
+
+export function calculateDailyBudget(region: CityRegionState): DailyBudgetReport {
+  const commercialBlocks = region.grid.filter(
+    (block) => block.unlocked && block.quarter === "commercial_nw"
+  ).length;
+  const residentialBlocks = region.grid.filter(
+    (block) => block.unlocked && block.quarter === "residential_ne"
+  ).length;
+  const taxIncome = 180 + residentialBlocks * 18 + region.upgrades.workers * 40;
+  const tradeIncome = commercialBlocks * 35 + region.upgrades.transit * 65;
+  const operatingCosts = 140 + region.upgrades.workers * 55 + region.upgrades.transit * 35;
+  const maintenanceCosts = 35 + region.upgrades.infrastructure * 45;
+  return {
+    taxIncome,
+    tradeIncome,
+    operatingCosts,
+    maintenanceCosts,
+    netBalance: taxIncome + tradeIncome - operatingCosts - maintenanceCosts,
+  };
+}
+
+export function advanceCityDay(save: LivingRealmSave): {
+  save: LivingRealmSave;
+  report: DailyBudgetReport;
+} {
+  const region = save.regions[save.activeRegionId];
+  const report = calculateDailyBudget(region);
+  const canCoverCosts = region.metrics.cash + report.netBalance >= 0;
+  const nextMetrics: CoreMetrics = {
+    ...region.metrics,
+    cash: Math.max(0, region.metrics.cash + report.netBalance),
+    stability: clamp(region.metrics.stability + (canCoverCosts ? 1 : -2)),
+    trust: clamp(region.metrics.trust + (canCoverCosts ? 1 : -2)),
+  };
+  const updatedRegion: CityRegionState = {
+    ...region,
+    dayCount: region.dayCount + 1,
+    metrics: nextMetrics,
+    contracts: createDailyContracts(region.id),
+  };
+  return {
+    report,
+    save: {
+      ...save,
+      regions: { ...save.regions, [region.id]: updatedRegion },
+      lastSavedAt: Date.now(),
+    },
+  };
+}
+
 export function applyChronicleResolution(
   save: LivingRealmSave,
   entry: Omit<ChronicleEntry, "id" | "day" | "timestamp" | "regionId">,
