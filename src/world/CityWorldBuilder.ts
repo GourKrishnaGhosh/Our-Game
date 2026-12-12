@@ -99,7 +99,7 @@ export function createCityWorld(
   scene.add(sunLight);
 
   // Navigation bounds now cover the expanded outer districts, not just the starter core.
-  const worldSpan = BLOCK_SIZE * 18;
+  const worldSpan = Math.max(BLOCK_SIZE * 32, 460);
   const groundMesh = new THREE.Mesh(
     new THREE.BoxGeometry(worldSpan + 750, 6, worldSpan + 750),
     mats.groundGrass
@@ -170,13 +170,14 @@ export function createCityWorld(
   const registerPedestrian = (
     mesh: THREE.Group,
     seedOffset = 0,
-    axis: "x" | "z" = "x"
+    axis: "x" | "z" = "x",
+    spanOverride?: number
   ) => {
     const x = mesh.position.x;
     const z = mesh.position.z;
     const seed = Math.abs(seedOffset * 7919 + Math.round(x * 17 + z * 31));
     const phase = (seed % 997) / 997 * Math.PI * 2;
-    const span = 4.0 + (seed % 5) * 0.32;
+    const span = spanOverride ?? (4.0 + (seed % 5) * 0.32);
     const waypoints = axis === "x"
       ? [new THREE.Vector3(x - span, 0, z), new THREE.Vector3(x + span, 0, z)]
       : [new THREE.Vector3(x, 0, z - span), new THREE.Vector3(x, 0, z + span)];
@@ -568,8 +569,8 @@ export function createCityWorld(
       let safeX = x;
       let safeZ = z;
       // Account for the building footprint, not just its origin, when clearing roads.
-      const buildingClearance = 9.5 * scaleMult;
-      for (let pass = 0; pass < 18; pass++) {
+      const buildingClearance = 10.5 * scaleMult;
+      for (let pass = 0; pass < 32; pass++) {
         let moved = false;
         for (const corridor of roadCorridors) {
           for (let i = 0; i < corridor.points.length - 1; i++) {
@@ -871,7 +872,7 @@ export function createCityWorld(
     ];
     upgradeLampSpots.slice(0, infrastructureLevel * 2).forEach(([x, z], index) => {
       const lamp = buildStreetLamp(mats);
-      const placement = getRoadsidePlacement(x, z, index % 2 === 0 ? 1 : -1, 2.2);
+      const placement = getRoadsidePlacement(x, z, index % 2 === 0 ? 1 : -1, 3.4);
       lamp.position.set(placement.x, 0, placement.z);
       lamp.rotation.y = placement.yaw;
       townGroup.add(lamp);
@@ -916,7 +917,7 @@ export function createCityWorld(
           new THREE.BoxGeometry(0.9, 1.25, 0.65),
           mats.metalSteel
         );
-        const placement = getRoadsidePlacement(x, z, index % 2 === 0 ? -1 : 1, 1.5);
+        const placement = getRoadsidePlacement(x, z, index % 2 === 0 ? -1 : 1, 3.0);
         cabinet.position.set(placement.x, 0.63, placement.z);
         cabinet.castShadow = true;
         townGroup.add(cabinet);
@@ -936,7 +937,7 @@ export function createCityWorld(
       }
       [-1, 1].forEach((side) => {
         const sourceX = sqCenterX + side * 19;
-        const placement = getRoadsidePlacement(sourceX, sqBottom + 3.5, side, 2.4);
+        const placement = getRoadsidePlacement(sourceX, sqBottom + 3.5, side, 3.8);
         const bench = new THREE.Mesh(
           new THREE.BoxGeometry(2.8, 0.18, 0.65),
           mats.woodTimber
@@ -989,7 +990,7 @@ export function createCityWorld(
       );
       bench.position.set(0, 0.65, 0.35);
       stop.add(bench);
-      const placement = getRoadsidePlacement(x, z, index % 2 === 0 ? 1 : -1, 2.0);
+      const placement = getRoadsidePlacement(x, z, index % 2 === 0 ? 1 : -1, 3.8);
       stop.position.set(placement.x, 0, placement.z);
       // Put the shelter's long side parallel to the road, with its footprint on the verge.
       stop.rotation.y = placement.yaw + Math.PI / 2;
@@ -1002,7 +1003,7 @@ export function createCityWorld(
     if (transitLevel >= 3) {
       const tramCorridor = roadCorridors[6];
       if (tramCorridor) {
-        const railOffset = 1.0;
+        const railOffset = Math.min(1.0, tramCorridor.width * 0.22);
         const points = tramCorridor.points;
         for (let i = 0; i < points.length - 1; i++) {
           const a = points[i];
@@ -1078,7 +1079,7 @@ export function createCityWorld(
       const pedestrian = buildPedestrian(mats, seed + 900 + index * 17);
       pedestrian.position.set(x, 0, z);
       townGroup.add(pedestrian);
-      registerPedestrian(pedestrian, seed + index * 101, axis);
+      registerPedestrian(pedestrian, seed + index * 101, axis, 7.5);
     });
 
     // Level 2: a small active worksite shows that the workforce is expanding.
