@@ -14,6 +14,7 @@ import {
   type GeneratedDilemma,
 } from "./ai/dilemmaEngine";
 import {
+  calculateDailyBudget,
   canAskDilemmaToday,
   createDefaultRealmSave,
   exportRealmSaveJson,
@@ -26,7 +27,6 @@ import {
 import {
   advanceSimulationDay,
   claimContract,
-  previewDailyBudget,
   purchaseUpgrade,
   resolveCouncilDecision,
 } from "./simulation/SimulationEngine";
