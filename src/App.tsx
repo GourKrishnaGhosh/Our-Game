@@ -180,6 +180,12 @@ export function App() {
           },
         };
       });
+    } catch {
+      const fallback = buildFallbackDilemma(topicInput, save.governor, activeRegion);
+      setDilemma(fallback);
+      setHasPendingDilemma(true);
+      setCouncilOpen(true);
+      setStatusNote("Council AI unavailable · Using local fallback dilemma");
     } finally {
       setLoadingDilemma(false);
     }
@@ -282,6 +288,12 @@ export function App() {
   }
 
   function handleClaimContract(contractId: string) {
+    const selectedContract = activeRegion.contracts.find((c) => c.id === contractId);
+    if (!selectedContract || selectedContract.completed) return;
+    if (selectedBlock.row !== selectedContract.row || selectedBlock.col !== selectedContract.col) {
+      setStatusNote(`Visit contract site (${selectedContract.row + 1}, ${selectedContract.col + 1}) before claiming`);
+      return;
+    }
     setSave((prev) => {
       const reg = prev.regions[prev.activeRegionId];
       const target = reg.contracts.find((c) => c.id === contractId);
