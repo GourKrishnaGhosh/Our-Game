@@ -935,17 +935,21 @@ export function createCityWorld(
         townGroup.add(stripe);
       }
       [-1, 1].forEach((side) => {
+        const sourceX = sqCenterX + side * 19;
+        const placement = getRoadsidePlacement(sourceX, sqBottom + 3.5, side, 2.4);
         const bench = new THREE.Mesh(
           new THREE.BoxGeometry(2.8, 0.18, 0.65),
           mats.woodTimber
         );
-        bench.position.set(sqCenterX + side * 19, 0.62, sqBottom + 3.5);
+        bench.position.set(placement.x, 0.62, placement.z);
+        bench.rotation.y = placement.yaw;
         townGroup.add(bench);
         const legs = new THREE.Mesh(
           new THREE.BoxGeometry(2.4, 0.55, 0.16),
           mats.metalSteel
         );
-        legs.position.set(sqCenterX + side * 19, 0.3, sqBottom + 3.5);
+        legs.position.set(placement.x, 0.3, placement.z);
+        legs.rotation.y = placement.yaw;
         townGroup.add(legs);
       });
     }
@@ -985,30 +989,50 @@ export function createCityWorld(
       );
       bench.position.set(0, 0.65, 0.35);
       stop.add(bench);
-      const placement = getRoadsidePlacement(x, z, index % 2 === 0 ? 1 : -1, 0.5);
+      const placement = getRoadsidePlacement(x, z, index % 2 === 0 ? 1 : -1, 2.0);
       stop.position.set(placement.x, 0, placement.z);
       // Put the shelter's long side parallel to the road, with its footprint on the verge.
       stop.rotation.y = placement.yaw + Math.PI / 2;
       townGroup.add(stop);
     });
 
-    // Level 3: dedicated tram guideway along the northern town road.
+    // Level 3: tram rails follow the actual curved northern road corridor.
+    // Segment construction keeps the guideway inside the road instead of extending
+    // as a straight 220-unit strip beyond the town's road endpoints.
     if (transitLevel >= 3) {
-      [-1.0, 1.0].forEach((offset) => {
-        const rail = new THREE.Mesh(
-          new THREE.BoxGeometry(220, 0.12, 0.16),
-          mats.metalSteel
-        );
-        rail.position.set(0, 0.14, sqTop - 47 + offset);
-        townGroup.add(rail);
-      });
-      for (let x = -100; x <= 100; x += 12) {
-        const sleeper = new THREE.Mesh(
-          new THREE.BoxGeometry(0.35, 0.12, 3.0),
-          mats.woodTimber
-        );
-        sleeper.position.set(x, 0.08, sqTop - 47);
-        townGroup.add(sleeper);
+      const tramCorridor = roadCorridors[6];
+      if (tramCorridor) {
+        const railOffset = 1.0;
+        const points = tramCorridor.points;
+        for (let i = 0; i < points.length - 1; i++) {
+          const a = points[i];
+          const b = points[i + 1];
+          const dx = b.x - a.x;
+          const dz = b.z - a.z;
+          const length = Math.hypot(dx, dz);
+          if (length < 0.1) continue;
+          const nx = dz / length;
+          const nz = -dx / length;
+          const angle = Math.atan2(dx, dz);
+          for (const side of [-1, 1]) {
+            const rail = new THREE.Mesh(
+              new THREE.BoxGeometry(0.16, 0.12, length + 0.08),
+              mats.metalSteel
+            );
+            rail.position.set((a.x + b.x) * 0.5 + nx * railOffset * side, 0.14, (a.z + b.z) * 0.5 + nz * railOffset * side);
+            rail.rotation.y = angle;
+            townGroup.add(rail);
+          }
+          if (i % 3 === 0) {
+            const sleeper = new THREE.Mesh(
+              new THREE.BoxGeometry(2.8, 0.12, 0.34),
+              mats.woodTimber
+            );
+            sleeper.position.set((a.x + b.x) * 0.5, 0.08, (a.z + b.z) * 0.5);
+            sleeper.rotation.y = angle;
+            townGroup.add(sleeper);
+          }
+        }
       }
     }
 
@@ -1045,8 +1069,12 @@ export function createCityWorld(
       [sqCenterX + 1.5, sqTop + 5, "z"], [sqCenterX + 1.5, sqBottom - 5, "z"],
       [-12, sqCenterZ + 0.5, "x"], [8, sqCenterZ + 0.5, "x"],
       [sqCenterX + 1.5, sqCenterZ - 14, "z"], [sqCenterX + 1.5, sqCenterZ + 14, "z"],
+      [-31, sqCenterZ + 0.5, "x"], [25, sqCenterZ + 0.5, "x"],
+      [sqCenterX + 1.5, sqTop + 10, "z"], [sqCenterX + 1.5, sqBottom - 10, "z"],
     ];
-    workerSpots.slice(0, workersLevel * 2).forEach(([x, z, axis], index) => {
+    // Higher worker levels add people to the public square, not just more copies
+    // of the same two short loops.
+    workerSpots.slice(0, workersLevel * 3).forEach(([x, z, axis], index) => {
       const pedestrian = buildPedestrian(mats, seed + 900 + index * 17);
       pedestrian.position.set(x, 0, z);
       townGroup.add(pedestrian);
