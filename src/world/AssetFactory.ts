@@ -550,9 +550,13 @@ function addFacadeTrim(
 export type TownBuildingArchetype =
   | "house_stucco"
   | "house_brick"
+  | "house_cottage"
+  | "house_modern"
   | "brick_tall"
   | "flat_block"
+  | "apartment_midrise"
   | "shop_awning"
+  | "shop_corner"
   | "civic_hall";
 
 export function buildTownBuilding(
@@ -567,40 +571,64 @@ export function buildTownBuilding(
 
   const isTallBrick = archetype === "brick_tall";
   const isFlatBlock = archetype === "flat_block";
-  const isShop = archetype === "shop_awning";
+  const isApartment = archetype === "apartment_midrise";
+  const isShop = archetype === "shop_awning" || archetype === "shop_corner";
+  const isCornerShop = archetype === "shop_corner";
+  const isCottage = archetype === "house_cottage";
+  const isModernHouse = archetype === "house_modern";
   const isCivic = archetype === "civic_hall";
 
   const w =
-    (isCivic
+    (isCivic || isApartment
       ? 11.4
       : isTallBrick
         ? 9.6
         : isFlatBlock
           ? 9.2
-          : 7.4 + rand() * 1.8) * scaleMult;
+          : isCornerShop
+            ? 8.8
+            : isCottage
+              ? 6.6 + rand() * 0.7
+              : isModernHouse
+                ? 8.2 + rand() * 0.8
+                : 7.4 + rand() * 1.8) * scaleMult;
   const d =
-    (isCivic
+    (isCivic || isApartment
       ? 9.4
       : isTallBrick
         ? 8.6
         : isFlatBlock
           ? 8.0
-          : 6.8 + rand() * 1.5) * scaleMult;
+          : isCornerShop
+            ? 8.2
+            : isCottage
+              ? 6.0 + rand() * 0.6
+              : isModernHouse
+                ? 7.2 + rand() * 0.8
+                : 6.8 + rand() * 1.5) * scaleMult;
   const h =
     (isCivic
-      ? 7.8 + rand() * 2.0
-      : isTallBrick
-        ? 9.0 + rand() * 2.6
-        : isFlatBlock
-          ? 3.9 + rand() * 1.8
-          : 3.7 + rand() * 2.0) * scaleMult;
+      ? 7.8 + rand() * 1.2
+      : isApartment
+        ? 11.2 + rand() * 2.0
+        : isTallBrick
+          ? 9.0 + rand() * 2.0
+          : isFlatBlock
+            ? 4.2 + rand() * 1.2
+            : isCornerShop
+              ? 4.6 + rand() * 0.5
+              : isCottage
+                ? 3.2 + rand() * 0.6
+                : isModernHouse
+                  ? 4.0 + rand() * 0.7
+                  : 3.7 + rand() * 1.5) * scaleMult;
 
   const wallMat =
-    archetype === "house_brick" || isTallBrick
+    archetype === "house_brick" || isTallBrick || isApartment
       ? mats.brickWarm
-      : isCivic
+      : isCivic || isCornerShop
         ? mats.stuccoSand
-        : isFlatBlock
+        : isFlatBlock || isModernHouse
           ? rand() > 0.45
             ? mats.stuccoSand
             : mats.sidewalkConcrete
@@ -614,6 +642,90 @@ export function buildTownBuilding(
   fallback.add(body);
 
   addFacadeTrim(fallback, w, d, h, mats, isShop);
+
+  if (isApartment) {
+    // Repeated projecting balconies give the mid-rise a recognisable residential silhouette.
+    const balconyFloors = Math.max(2, Math.floor((h - 2.4) / 3.0));
+    for (let floor = 1; floor <= balconyFloors; floor++) {
+      const y = 1.0 + floor * 2.85;
+      if (y > h - 0.7) continue;
+      for (const x of [-w * 0.29, 0, w * 0.29]) {
+        const balcony = new THREE.Mesh(
+          new THREE.BoxGeometry(w * 0.22, 0.13, 0.72),
+          mats.sidewalkConcrete
+        );
+        balcony.position.set(x, y - 0.38, d / 2 + 0.36);
+        fallback.add(balcony);
+
+        const rail = new THREE.Mesh(
+          new THREE.BoxGeometry(w * 0.22, 0.12, 0.08),
+          mats.metalSteel
+        );
+        rail.position.set(x, y - 0.02, d / 2 + 0.69);
+        fallback.add(rail);
+
+        for (const side of [-1, 1]) {
+          const post = new THREE.Mesh(
+            new THREE.BoxGeometry(0.07, 0.34, 0.07),
+            mats.metalSteel
+          );
+          post.position.set(x + side * (w * 0.105 - 0.04), y - 0.18, d / 2 + 0.69);
+          fallback.add(post);
+        }
+      }
+    }
+  }
+
+  if (isModernHouse) {
+    // Broad horizontal glazing and a slim canopy distinguish contemporary homes.
+    const ribbon = new THREE.Mesh(
+      new THREE.BoxGeometry(w * 0.58, 0.72, 0.14),
+      mats.glassTower
+    );
+    ribbon.position.set(-w * 0.08, Math.min(h - 1.1, 2.55), d / 2 + 0.11);
+    fallback.add(ribbon);
+
+    const canopy = new THREE.Mesh(
+      new THREE.BoxGeometry(w * 0.72, 0.12, 0.9),
+      mats.sidewalkConcrete
+    );
+    canopy.position.set(0, h * 0.52, d / 2 + 0.43);
+    fallback.add(canopy);
+  }
+
+  if (isCottage) {
+    // A compact bay window and offset chimney create a smaller cottage profile.
+    const bay = new THREE.Mesh(
+      new THREE.BoxGeometry(1.65, 1.05, 0.42),
+      mats.stuccoSand
+    );
+    bay.position.set(-w * 0.2, 1.12, d / 2 + 0.18);
+    fallback.add(bay);
+
+    const bayGlass = new THREE.Mesh(
+      new THREE.BoxGeometry(1.35, 0.72, 0.08),
+      mats.glassWindow
+    );
+    bayGlass.position.set(-w * 0.2, 1.16, d / 2 + 0.41);
+    fallback.add(bayGlass);
+  }
+
+  if (isCornerShop) {
+    // Side-facing display glazing makes corner retail legible from either street.
+    const sideDisplay = new THREE.Mesh(
+      new THREE.BoxGeometry(0.12, 1.42, d * 0.52),
+      mats.glassWindow
+    );
+    sideDisplay.position.set(w / 2 + 0.07, 1.12, -d * 0.12);
+    fallback.add(sideDisplay);
+
+    const sideCanopy = new THREE.Mesh(
+      new THREE.BoxGeometry(0.78, 0.14, d * 0.66),
+      mats.brickTerracotta
+    );
+    sideCanopy.position.set(w / 2 + 0.38, 1.9, -d * 0.12);
+    fallback.add(sideCanopy);
+  }
 
   if (isCivic) {
     // Civic entrance portico and roofline marker distinguish public buildings.
@@ -659,13 +771,23 @@ export function buildTownBuilding(
     });
   }
 
-  if (isFlatBlock) {
+  if (isFlatBlock || isApartment || isModernHouse || isCivic) {
     const parapet = new THREE.Mesh(
       new THREE.BoxGeometry(w + 0.28, 0.3, d + 0.28),
       mats.sidewalkConcrete
     );
     parapet.position.y = h + 0.15;
     fallback.add(parapet);
+
+    if (isModernHouse) {
+      const roofPanel = new THREE.Mesh(
+        new THREE.BoxGeometry(w * 0.3, 0.08, d * 0.28),
+        mats.solarPanel
+      );
+      roofPanel.position.set(w * 0.22, h + 0.22, -d * 0.18);
+      roofPanel.rotation.x = -0.12;
+      fallback.add(roofPanel);
+    }
   } else {
     addPitchedRoof(fallback, w + 0.36, d + 0.36, roofSlopeH, h, roofMat);
   }
@@ -682,24 +804,31 @@ export function buildTownBuilding(
 
   group.add(fallback);
 
+  // Only use a GLB when the repository contains a matching model. New
+  // archetypes keep their own procedural silhouette instead of being replaced
+  // by an unrelated generic model after loading.
   const glbUrl =
-    archetype === "brick_tall" || isCivic
+    archetype === "brick_tall"
       ? "/models/town_brick_tall.glb"
       : isFlatBlock
         ? "/models/town_flat_block.glb"
-        : isShop
+        : archetype === "shop_awning"
           ? "/models/town_shop_awning.glb"
           : archetype === "house_brick"
             ? "/models/town_house_brick.glb"
-            : "/models/town_house_stucco.glb";
+            : archetype === "house_stucco"
+              ? "/models/town_house_stucco.glb"
+              : null;
 
-  attachGlbModel(
-    group,
-    fallback,
-    glbUrl,
-    h + (isFlatBlock ? 0.3 : roofSlopeH),
-    w + 0.36
-  );
+  if (glbUrl) {
+    attachGlbModel(
+      group,
+      fallback,
+      glbUrl,
+      h + (isFlatBlock ? 0.3 : roofSlopeH),
+      w + 0.36
+    );
+  }
 
   return shadowMesh(group);
 }
@@ -711,18 +840,27 @@ export function buildBuildingForBlock(
 ): THREE.Group {
   const cellSeed = seed + block.row * 97 + block.col * 31;
   const rand = seededRand(cellSeed);
-  const arch: TownBuildingArchetype =
-    block.blockTier >= 2 && rand() > 0.78
-      ? rand() > 0.5
-        ? "brick_tall"
-        : "civic_hall"
-      : rand() > 0.56
-        ? "flat_block"
-        : block.kind === "commercial" || rand() > 0.35
-          ? "shop_awning"
-          : rand() > 0.5
-            ? "house_stucco"
-            : "house_brick";
+  let arch: TownBuildingArchetype;
+
+  if (block.kind === "commercial") {
+    arch = rand() > 0.5 ? "shop_awning" : "shop_corner";
+  } else if (block.blockTier >= 3 && rand() > 0.76) {
+    arch = "apartment_midrise";
+  } else if (block.blockTier >= 2 && rand() > 0.84) {
+    arch = rand() > 0.5 ? "brick_tall" : "civic_hall";
+  } else {
+    const style = rand();
+    arch =
+      style < 0.2
+        ? "house_cottage"
+        : style < 0.43
+          ? "house_stucco"
+          : style < 0.64
+            ? "house_brick"
+            : style < 0.82
+              ? "house_modern"
+              : "flat_block";
+  }
   const b = buildTownBuilding(arch, mats, cellSeed, 1);
   b.rotation.y = ((block.row + block.col) % 4) * (Math.PI / 2);
   return b;
