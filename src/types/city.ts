@@ -1,4 +1,4 @@
-﻿export type CityTier = 1 | 2 | 3 | 4;
+export type CityTier = 1 | 2 | 3 | 4;
 
 export type RegionId =
   | "sunlit_valley"
@@ -55,6 +55,32 @@ export interface CityBlock {
   monumentId?: string;
 }
 
+export type CityWeather = "clear" | "cloudy" | "rain" | "storm" | "heatwave" | "smog";
+
+export interface CityEnvironment {
+  weather: CityWeather;
+  weatherDaysRemaining: number;
+  pollution: number;
+  waterSecurity: number;
+  greenery: number;
+  cleanliness: number;
+  energySecurity: number;
+  floodRisk: number;
+  publicHealth: number;
+}
+
+export interface WorldEffectDelta {
+  weather?: CityWeather;
+  weatherDays?: number;
+  pollution?: number;
+  waterSecurity?: number;
+  greenery?: number;
+  cleanliness?: number;
+  energySecurity?: number;
+  floodRisk?: number;
+  publicHealth?: number;
+}
+
 export interface ChronicleEntry {
   id: string;
   day: number;
@@ -65,7 +91,7 @@ export interface ChronicleEntry {
   advisorPushback: string;
   consequenceSummary: string;
   pillarDelta: Partial<CoreMetrics>;
-  factionDelta: Partial<Record<FactionId, number>>;
+  factionDelta: Partial<Record<FactionId, number>>;\n  worldEffects?: WorldEffectDelta;
   erectedMonument?: {
     id: string;
     title: string;
@@ -111,7 +137,7 @@ export interface CityRegionState {
   upgrades: DistrictUpgrades;
   grid: CityBlock[];
   contracts: CivicContract[];
-  chronicle: ChronicleEntry[];
+  chronicle: ChronicleEntry[];\n  environment?: CityEnvironment;
 }
 
 export interface GovernorProfile {
