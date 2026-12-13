@@ -238,6 +238,10 @@ export function loadRealmSave(): LivingRealmSave {
         ...parsed,
         regions: {
           ...parsed.regions,
+          sunlit_valley: { ...parsed.regions.sunlit_valley, environment: parsed.regions.sunlit_valley.environment ?? createInitialEnvironment("sunlit_valley") },
+          coastal_harbor: { ...parsed.regions.coastal_harbor, environment: parsed.regions.coastal_harbor.environment ?? createInitialEnvironment("coastal_harbor") },
+          alpine_hub: { ...parsed.regions.alpine_hub, environment: parsed.regions.alpine_hub.environment ?? createInitialEnvironment("alpine_hub") },
+          arid_oasis: { ...parsed.regions.arid_oasis, environment: parsed.regions.arid_oasis.environment ?? createInitialEnvironment("arid_oasis") },
           [parsed.activeRegionId]: {
             ...activeRegion,
             metrics: { ...activeRegion.metrics, cash: 10000 },
