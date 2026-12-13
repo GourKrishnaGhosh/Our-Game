@@ -823,6 +823,34 @@ export function App() {
                 </div>
                 <div className="text-stone-200">{opt.summary}</div>
                 <div className="text-[11px] text-stone-400">{opt.consequenceSummary}</div>
+                <div className="mt-1 rounded-lg border border-white/10 bg-slate-950/45 px-2 py-1.5">
+                  <div className="mb-1 text-[9px] font-bold uppercase tracking-wider text-slate-400">
+                    Expected faction impact
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {([
+                      ["guild", "Guild"],
+                      ["commons", "Commons"],
+                      ["directorate", "Directorate"],
+                    ] as const).map(([factionId, label]) => {
+                      const delta = opt.factionDelta?.[factionId] ?? 0;
+                      return (
+                        <span
+                          key={factionId}
+                          className={`rounded-md border px-1.5 py-0.5 text-[9px] font-semibold ${
+                            delta > 0
+                              ? "border-emerald-300/20 bg-emerald-400/10 text-emerald-200"
+                              : delta < 0
+                                ? "border-rose-300/20 bg-rose-400/10 text-rose-200"
+                                : "border-white/10 bg-white/5 text-slate-400"
+                          }`}
+                        >
+                          {label} {delta > 0 ? "+" : ""}{delta}
+                        </span>
+                      );
+                    })}
+                  </div>
+                </div>
               </button>
             ))}
           </div>
