@@ -26,7 +26,7 @@ export function projectRegionToWorld(region: CityRegionState): WorldProjection {
     infrastructureLevel: clampUpgradeLevel(region.upgrades.infrastructure),
     transitLevel: clampUpgradeLevel(region.upgrades.transit),
     workersLevel: clampUpgradeLevel(region.upgrades.workers),
-    environment: normalizeEnvironment(region.environment),
+    environment: normalizeEnvironment(region.environment, region.id),
     blocks: region.grid.map((block) => ({
       row: block.row,
       col: block.col,
