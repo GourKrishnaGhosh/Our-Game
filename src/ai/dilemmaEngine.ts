@@ -14,7 +14,8 @@ export interface DilemmaOption {
   advisorPushback: string;
   consequenceSummary: string;
   pillarDelta: Partial<CoreMetrics>;
-  factionDelta: Partial<Record<FactionId, number>>;\n  worldEffects?: WorldEffectDelta;
+  factionDelta: Partial<Record<FactionId, number>>;
+  worldEffects?: WorldEffectDelta;
   erectsMonument?: {
     title: string;
     inscription: string;
