@@ -1,13 +1,12 @@
 import react from "@vitejs/plugin-react";
-import type { Connect } from "vite";
-import { defineConfig } from "vite";
+import { defineConfig, loadEnv, type Plugin } from "vite";
 import worldDirector from "./api/world-director";
 
-function localWorldDirector() {
+function localWorldDirector(): Plugin {
   return {
     name: "local-world-director",
-    configureServer(server: { middlewares: { use: (path: string, handler: Connect.NextHandleFunction) => void } }) {
-      server.middlewares.use("/api/world-director", async (req, res, next) => {
+    configureServer(server) {
+      server.middlewares.use("/api/world-director", async (req, res) => {
         if (req.method !== "POST") {
           res.statusCode = 405;
           res.end(JSON.stringify({ error: "Method not allowed" }));
@@ -43,6 +42,12 @@ function localWorldDirector() {
   };
 }
 
-export default defineConfig({
-  plugins: [react(), localWorldDirector()],
+export default defineConfig(({ mode }) => {
+  const env = loadEnv(mode, process.cwd(), "");
+  if (!process.env.GEMINI_API_KEY && env.GEMINI_API_KEY) {
+    process.env.GEMINI_API_KEY = env.GEMINI_API_KEY;
+  }
+  return {
+    plugins: [react(), localWorldDirector()],
+  };
 });
