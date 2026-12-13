@@ -399,7 +399,7 @@ export function App() {
 
       {/* Floating Right MENU Panel (Matches 2/2 Stepper + Contracts + Controls) */}
       {menuOpen && (
-        <aside className="absolute top-1/2 -translate-y-1/2 right-3 z-20 w-56 rounded-2xl bg-slate-900/72 backdrop-blur-md border border-white/15 shadow-2xl overflow-hidden text-xs">
+        <aside className="absolute top-1/2 -translate-y-1/2 right-3 z-20 w-72 max-w-[calc(100vw-1.5rem)] max-h-[calc(100vh-2rem)] rounded-2xl bg-slate-950/90 backdrop-blur-xl border border-white/20 shadow-2xl overflow-y-auto overscroll-contain text-xs">
           <div className="flex items-center justify-between px-3 py-2 bg-slate-950/60 border-b border-white/10">
             <span className="font-bold tracking-wider uppercase text-[11px] text-stone-100">
               MENU
@@ -461,25 +461,41 @@ export function App() {
                   type="button"
                   disabled={c.completed}
                   onClick={() => handleClaimContract(c.id)}
-                  className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl bg-white/5 hover:bg-white/12 disabled:opacity-45 border border-white/10 text-left transition"
+                  title={c.completed ? "Contract completed" : "Inspect the target in the city, then click here to claim its reward"}
+                  className="w-full min-w-0 flex items-center gap-2.5 px-3 py-3 rounded-xl bg-slate-800/75 hover:bg-slate-700/90 active:scale-[0.99] disabled:opacity-50 disabled:cursor-default border border-white/10 hover:border-sky-300/30 text-left transition-colors"
                 >
                   {idx === 0 ? (
-                    <Wrench className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                    <Wrench className="w-4 h-4 text-amber-300 shrink-0" />
                   ) : (
-                    <Sparkles className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+                    <Sparkles className="w-4 h-4 text-sky-300 shrink-0" />
                   )}
-                  <span className="flex min-w-0 flex-col items-start gap-0.5">
-                    <span className="truncate font-medium text-stone-100">
+                  <span className="flex min-w-0 flex-1 flex-col items-start gap-1">
+                    <span className="w-full truncate font-semibold text-[11px] text-stone-100">
                       {c.completed ? `${c.title} ✓` : c.title}
                     </span>
-                    <span className="text-[9px] leading-tight text-stone-400">
-                      {c.id.endsWith("_c1")
-                        ? inspectedLandmarks.includes("central_fountain")
-                          ? "Fountain inspected · Claim reward"
-                          : "Mission: click the central fountain in the town"
-                        : `Inspect block ${c.row + 1}, ${c.col + 1} · Claim reward`}
+                    <span className="w-full whitespace-normal break-words text-[10px] leading-snug text-stone-300">
+                      {c.completed
+                        ? "Completed · Reward collected"
+                        : c.id.endsWith("_c1")
+                          ? inspectedLandmarks.includes("central_fountain")
+                            ? "Objective inspected · Click to claim reward"
+                            : "Step 1: Inspect the central fountain in the city"
+                          : hasInspectedBlock && selectedBlock.row === c.row && selectedBlock.col === c.col
+                            ? "Site inspected · Click to claim reward"
+                            : `Step 1: Inspect city block ${c.row + 1}, ${c.col + 1}`}
                     </span>
                   </span>
+                  {!c.completed && (
+                    <span className="shrink-0 rounded-lg bg-sky-400/15 px-2 py-1 text-[9px] font-bold uppercase tracking-wide text-sky-200">
+                      {c.id.endsWith("_c1")
+                        ? inspectedLandmarks.includes("central_fountain")
+                          ? "Claim"
+                          : "Inspect"
+                        : hasInspectedBlock && selectedBlock.row === c.row && selectedBlock.col === c.col
+                          ? "Claim"
+                          : "Inspect"}
+                    </span>
+                  )}
                 </button>
               ))}
 
@@ -514,16 +530,27 @@ export function App() {
                       type="button"
                       disabled={lvl >= 4 || activeRegion.metrics.cash < cost}
                       onClick={() => handlePurchaseUpgrade(cat)}
-                      className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/12 disabled:opacity-40 text-[11px]"
+                      title={lvl >= 4 ? "Maximum level reached" : activeRegion.metrics.cash < cost ? `Need ${(cost - activeRegion.metrics.cash).toLocaleString()} more cash` : `Purchase ${cat} upgrade for ${cost.toLocaleString()}`}
+                      className="w-full min-w-0 flex items-center justify-between gap-3 px-3 py-3 rounded-xl border border-white/10 bg-slate-800/70 hover:bg-slate-700/90 hover:border-emerald-300/30 active:scale-[0.99] disabled:opacity-50 disabled:cursor-not-allowed transition-all text-left"
                     >
-                      <span className="flex min-w-0 flex-col items-start">
-                        <span className="capitalize">{cat} · L{lvl}/4</span>
+                      <span className="flex min-w-0 flex-1 flex-col items-start gap-1">
+                        <span className="capitalize font-semibold text-[11px] text-stone-100">{cat} · Level {lvl}/4</span>
                         {lvl < 4 && (
-                          <span className="text-[9px] text-stone-400">{nextEffect}</span>
+                          <span className="w-full whitespace-normal break-words text-[10px] leading-snug text-stone-300">{nextEffect}</span>
+                        )}
+                        {lvl < 4 && activeRegion.metrics.cash < cost && (
+                          <span className="text-[9px] text-rose-300">Need {(cost - activeRegion.metrics.cash).toLocaleString()} more cash</span>
                         )}
                       </span>
-                      <span className="text-amber-200 font-semibold">
-                        {lvl >= 4 ? "MAX" : `${cost}`}
+                      <span className="shrink-0 flex flex-col items-end gap-1">
+                        <span className="text-amber-200 font-bold tabular-nums">
+                          {lvl >= 4 ? "MAX" : cost.toLocaleString()}
+                        </span>
+                        {lvl < 4 && (
+                          <span className="rounded-md bg-emerald-400/15 px-2 py-1 text-[9px] font-bold uppercase tracking-wide text-emerald-200">
+                            Upgrade
+                          </span>
+                        )}
                       </span>
                     </button>
                   );
