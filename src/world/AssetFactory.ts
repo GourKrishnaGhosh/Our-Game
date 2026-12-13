@@ -425,49 +425,126 @@ function addFacadeTrim(
   mats: StylizedMaterialSet,
   isShop: boolean
 ) {
-  // Corner pilasters for crisp building edge structure
-  const pilasterGeo = new THREE.BoxGeometry(0.22, h, 0.22);
+  // A restrained foundation and corner structure make the building sit
+  // convincingly on the street instead of reading as a plain box.
+  const plinth = new THREE.Mesh(
+    new THREE.BoxGeometry(w + 0.18, 0.28, d + 0.18),
+    mats.sidewalkConcrete
+  );
+  plinth.position.y = 0.14;
+  target.add(plinth);
+
+  const pilasterGeo = new THREE.BoxGeometry(0.18, h - 0.35, 0.2);
   [
-    [-w / 2 + 0.08, -d / 2 + 0.08],
-    [w / 2 - 0.08, -d / 2 + 0.08],
-    [-w / 2 + 0.08, d / 2 - 0.08],
-    [w / 2 - 0.08, d / 2 - 0.08],
+    [-w / 2 + 0.1, -d / 2 + 0.1],
+    [w / 2 - 0.1, -d / 2 + 0.1],
+    [-w / 2 + 0.1, d / 2 - 0.1],
+    [w / 2 - 0.1, d / 2 - 0.1],
   ].forEach(([px, pz]) => {
     const p = new THREE.Mesh(pilasterGeo, mats.stuccoCream);
-    p.position.set(px, h / 2, pz);
+    p.position.set(px, (h - 0.35) / 2 + 0.28, pz);
     target.add(p);
   });
 
-  // Front recessed window frames & door
-  const cols = Math.max(2, Math.floor(w / 2.6));
-  const spacing = (w - 2.2) / Math.max(1, cols - 1);
-  for (let i = 0; i < cols; i++) {
-    const wx = -w / 2 + 1.1 + i * spacing;
-    const frame = new THREE.Mesh(new THREE.BoxGeometry(0.86, 1.05, 0.14), mats.stuccoCream);
-    frame.position.set(wx, Math.min(h - 1.2, 2.25), d / 2 + 0.05);
-    target.add(frame);
+  const frontZ = d / 2 + 0.075;
+  const floors = Math.max(1, Math.floor((h - 0.45) / 3.05));
+  const windowWidth = Math.min(0.92, w / 7);
+  const windowHeight = isShop ? 1.55 : 1.12;
+  const columns = Math.max(2, Math.floor(w / 2.35));
+  const spacing = (w - 2.0) / Math.max(1, columns - 1);
 
-    const glass = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.82, 0.16), mats.glassWindow);
-    glass.position.set(wx, Math.min(h - 1.2, 2.25), d / 2 + 0.06);
-    target.add(glass);
+  // Upper-storey windows are arranged in a clear, repeatable rhythm.
+  for (let floor = 0; floor < floors; floor++) {
+    if (isShop && floor === 0) continue;
+    const y = 1.05 + floor * 2.65 + (isShop ? 0.25 : 0);
+    if (y + windowHeight / 2 > h - 0.35) continue;
 
-    if (h >= 7.2) {
-      const upperFrame = new THREE.Mesh(new THREE.BoxGeometry(0.86, 1.05, 0.14), mats.stuccoCream);
-      upperFrame.position.set(wx, h - 2.1, d / 2 + 0.05);
-      target.add(upperFrame);
+    for (let i = 0; i < columns; i++) {
+      const x = -w / 2 + 1.0 + i * spacing;
+      const frame = new THREE.Mesh(
+        new THREE.BoxGeometry(windowWidth + 0.2, windowHeight + 0.2, 0.12),
+        mats.stuccoCream
+      );
+      frame.position.set(x, y, frontZ);
+      target.add(frame);
 
-      const upperGlass = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.82, 0.16), mats.glassWindow);
-      upperGlass.position.set(wx, h - 2.1, d / 2 + 0.06);
-      target.add(upperGlass);
+      const glass = new THREE.Mesh(
+        new THREE.BoxGeometry(windowWidth, windowHeight, 0.14),
+        mats.glassWindow
+      );
+      glass.position.set(x, y, frontZ + 0.025);
+      target.add(glass);
+
+      // A subtle sill gives the facade depth and catches light.
+      const sill = new THREE.Mesh(
+        new THREE.BoxGeometry(windowWidth + 0.28, 0.09, 0.22),
+        mats.sidewalkConcrete
+      );
+      sill.position.set(x, y - windowHeight / 2 - 0.06, frontZ + 0.035);
+      target.add(sill);
     }
   }
 
-  const door = new THREE.Mesh(
-    new THREE.BoxGeometry(isShop ? 1.5 : 0.95, 1.9, 0.16),
-    mats.woodTimber
-  );
-  door.position.set(0, 0.95, d / 2 + 0.06);
-  target.add(door);
+  if (isShop) {
+    // Ground-floor shopfront: broad display glazing, a separate entrance,
+    // and a sign band so commercial buildings read as businesses.
+    const shopWidth = w * 0.68;
+    const shopGlass = new THREE.Mesh(
+      new THREE.BoxGeometry(shopWidth, 1.45, 0.1),
+      mats.glassWindow
+    );
+    shopGlass.position.set(-w * 0.035, 1.12, frontZ + 0.025);
+    target.add(shopGlass);
+
+    const shopFrame = new THREE.Mesh(
+      new THREE.BoxGeometry(shopWidth + 0.18, 1.62, 0.12),
+      mats.stuccoCream
+    );
+    shopFrame.position.set(-w * 0.035, 1.12, frontZ);
+    target.add(shopFrame);
+
+    const sign = new THREE.Mesh(
+      new THREE.BoxGeometry(w * 0.72, 0.38, 0.16),
+      mats.woodTimber
+    );
+    sign.position.set(0, 2.12, frontZ + 0.04);
+    target.add(sign);
+
+    const door = new THREE.Mesh(
+      new THREE.BoxGeometry(0.72, 1.82, 0.16),
+      mats.brickTerracotta
+    );
+    door.position.set(w * 0.39, 0.91, frontZ + 0.04);
+    target.add(door);
+  } else {
+    const door = new THREE.Mesh(
+      new THREE.BoxGeometry(0.86, 1.9, 0.16),
+      mats.woodTimber
+    );
+    door.position.set(0, 0.95, frontZ + 0.025);
+    target.add(door);
+
+    const canopy = new THREE.Mesh(
+      new THREE.BoxGeometry(1.45, 0.12, 0.72),
+      mats.brickTerracotta
+    );
+    canopy.position.set(0, 2.0, d / 2 + 0.38);
+    target.add(canopy);
+  }
+
+  // Side windows prevent buildings looking unfinished when viewed at an angle.
+  const sideWindowCount = Math.max(1, Math.floor(d / 3.2));
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < sideWindowCount; i++) {
+      const z = -d / 2 + ((i + 1) * d) / (sideWindowCount + 1);
+      const sideWindow = new THREE.Mesh(
+        new THREE.BoxGeometry(0.12, 0.9, 0.72),
+        mats.glassWindow
+      );
+      sideWindow.position.set(side * (w / 2 + 0.055), Math.min(h - 1, 2.15), z);
+      target.add(sideWindow);
+    }
+  }
 }
 
 export type TownBuildingArchetype =
@@ -537,6 +614,50 @@ export function buildTownBuilding(
   fallback.add(body);
 
   addFacadeTrim(fallback, w, d, h, mats, isShop);
+
+  if (isCivic) {
+    // Civic entrance portico and roofline marker distinguish public buildings.
+    const steps = new THREE.Mesh(
+      new THREE.BoxGeometry(4.2, 0.22, 1.25),
+      mats.plazaStone
+    );
+    steps.position.set(0, 0.12, d / 2 + 0.68);
+    fallback.add(steps);
+
+    for (const x of [-1.65, -0.55, 0.55, 1.65]) {
+      const column = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.17, 0.2, Math.min(2.8, h * 0.48), 12),
+        mats.stuccoCream
+      );
+      column.position.set(x, Math.min(2.8, h * 0.48) / 2 + 0.28, d / 2 + 0.62);
+      fallback.add(column);
+    }
+
+    const portico = new THREE.Mesh(
+      new THREE.BoxGeometry(4.5, 0.24, 1.45),
+      mats.sidewalkConcrete
+    );
+    portico.position.set(0, Math.min(2.8, h * 0.48) + 0.42, d / 2 + 0.62);
+    fallback.add(portico);
+  } else if (!isShop && !isFlatBlock) {
+    // Small chimney and porch details add a domestic silhouette to houses.
+    const chimney = new THREE.Mesh(
+      new THREE.BoxGeometry(0.62, 1.15, 0.62),
+      mats.brickWarm
+    );
+    chimney.position.set(w * 0.28, h + roofSlopeH * 0.58, -d * 0.18);
+    fallback.add(chimney);
+
+    const porchPosts = [-0.72, 0.72];
+    porchPosts.forEach((x) => {
+      const post = new THREE.Mesh(
+        new THREE.BoxGeometry(0.12, 1.75, 0.12),
+        mats.stuccoCream
+      );
+      post.position.set(x, 0.98, d / 2 + 0.58);
+      fallback.add(post);
+    });
+  }
 
   if (isFlatBlock) {
     const parapet = new THREE.Mesh(
