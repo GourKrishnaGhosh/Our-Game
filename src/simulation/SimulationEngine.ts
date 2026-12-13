@@ -117,8 +117,13 @@ export function switchActiveRegion(save: LivingRealmSave, regionId: RegionId): S
 
 /** Demo access is an explicit save-state transition, never a UI-only bypass. */
 export function setDemoMode(save: LivingRealmSave, enabled: boolean): LivingRealmSave {
+  const activeRegion = save.regions[save.activeRegionId];
+  const activeRegionId = !enabled && !activeRegion.unlocked
+    ? "sunlit_valley"
+    : save.activeRegionId;
   return {
     ...save,
+    activeRegionId,
     judgeDemoMode: enabled,
     lastSavedAt: Date.now(),
   };
