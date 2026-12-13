@@ -404,20 +404,10 @@ export function App() {
           </div>
           {previewPanelOpen && (
             <>
-          <div className="mb-2 mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-            <div className="flex items-center gap-2">
-              <span className="rounded-md bg-amber-400/15 px-2 py-1 text-[9px] font-extrabold tracking-widest text-amber-200">
-                DEVELOPER TOOL
-              </span>
-              <span className="text-[11px] font-bold tracking-wide text-white">
-                WORLD SIZE PREVIEW
-              </span>
-            </div>
-            <span className="text-[10px] text-slate-300">
-              {previewTier === "region"
-                ? "Showing your actual region"
-                : `Previewing Tier ${previewTier} map size`}
-            </span>
+          <div className="mb-2 mt-2 text-right text-[10px] text-slate-300">
+            {previewTier === "region"
+              ? "Showing your actual region"
+              : `Previewing Tier ${previewTier} map size`}
           </div>
           <div className="grid grid-cols-5 gap-1.5">
             {PREVIEW_TIER_OPTIONS.map((opt) => {
