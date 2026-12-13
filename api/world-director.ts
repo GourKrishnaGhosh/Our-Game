@@ -10,6 +10,30 @@ interface ApiResponse {
   status(code: number): ApiResponse;
   json(value: unknown): void;
 }
+const RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000;
+const RATE_LIMIT_MAX = 20;
+const requestTimes = new Map<string, number[]>();
+
+function getClientIp(req: ApiRequest): string {
+  const forwarded = req.headers?.["x-forwarded-for"];
+  if (typeof forwarded === "string" && forwarded.length > 0) {
+    return forwarded.split(",")[0].trim();
+  }
+  return req.socket?.remoteAddress ?? "unknown";
+}
+
+function isRateLimited(ip: string): boolean {
+  const now = Date.now();
+  const recent = (requestTimes.get(ip) ?? []).filter((time) => now - time < RATE_LIMIT_WINDOW_MS);
+  if (recent.length >= RATE_LIMIT_MAX) {
+    requestTimes.set(ip, recent);
+    return true;
+  }
+  recent.push(now);
+  requestTimes.set(ip, recent);
+  return false;
+}
+
 const weatherValues = ["clear", "cloudy", "rain", "storm", "heatwave", "smog"] as const;
 const clamp = (value: unknown, min: number, max: number, fallback = 0) =>
   typeof value === "number" && Number.isFinite(value)
@@ -118,6 +142,9 @@ function fallback(body: any) {
 
 export default async function handler(req: ApiRequest, res: ApiResponse) {
   if (req.method !== "POST") return res.status(405).json({ error: "Method not allowed" });
+  if (isRateLimited(getClientIp(req))) {
+    return res.status(429).json({ error: "Too many World Director requests. Please wait before trying again." });
+  }
   const body = req.body && typeof req.body === "object" ? req.body as Record<string, any> : {};
   if (typeof body.topicPrompt !== "string" || !body.topicPrompt.trim()) {
     return res.status(400).json({ error: "A town decision or question is required." });
