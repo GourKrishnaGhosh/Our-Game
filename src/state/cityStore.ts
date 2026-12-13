@@ -448,11 +448,19 @@ export function advanceCityDay(save: LivingRealmSave): {
     metrics: nextMetrics,
     contracts: createDailyContracts(region.id),
   };
+  // Daily economic effects can move the region across a tier threshold.
+  // Recompute progression and derived block features in the same state transition.
+  const nextTier = computeCityTier(updatedRegion);
+  const progressedRegion: CityRegionState = {
+    ...updatedRegion,
+    tier: nextTier,
+    grid: applyTierAndUpgradesToGrid({ ...updatedRegion, tier: nextTier }),
+  };
   return {
     report,
     save: {
       ...save,
-      regions: { ...save.regions, [region.id]: updatedRegion },
+      regions: { ...save.regions, [region.id]: progressedRegion },
       lastSavedAt: Date.now(),
     },
   };
