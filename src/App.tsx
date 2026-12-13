@@ -78,6 +78,7 @@ export function App() {
   const [councilOpen, setCouncilOpen] = useState<boolean>(false);
   const [previewTier, setPreviewTier] = useState<PreviewTierOption>("region");
   const [hasInspectedBlock, setHasInspectedBlock] = useState<boolean>(false);
+  const [inspectedLandmarks, setInspectedLandmarks] = useState<string[]>([]);
   const [selectedBlock, setSelectedBlock] = useState<{ row: number; col: number }>({
     row: 5,
     col: 5,
@@ -130,6 +131,21 @@ export function App() {
           setStatusNote(
             `${QUARTER_LABELS[blk.quarter]} (${row + 1},${col + 1}) · Tier ${blk.blockTier}`
           );
+        }
+      },
+      onInspectLandmark: (landmarkId) => {
+        setInspectedLandmarks((current) =>
+          current.includes(landmarkId) ? current : [...current, landmarkId]
+        );
+        if (landmarkId === "central_fountain") {
+          const fountainContract = activeRegionRef.current.contracts.find((item) =>
+            item.id.endsWith("_c1")
+          );
+          if (fountainContract) {
+            setSelectedBlock({ row: fountainContract.row, col: fountainContract.col });
+            setHasInspectedBlock(true);
+          }
+          setStatusNote("Central fountain inspected · Mission objective recorded");
         }
       },
     });
@@ -437,8 +453,17 @@ export function App() {
                   ) : (
                     <Sparkles className="w-3.5 h-3.5 text-sky-300 shrink-0" />
                   )}
-                  <span className="truncate font-medium text-stone-100">
-                    {c.completed ? `${c.title} ✓` : c.title}
+                  <span className="flex min-w-0 flex-col items-start gap-0.5">
+                    <span className="truncate font-medium text-stone-100">
+                      {c.completed ? `${c.title} ✓` : c.title}
+                    </span>
+                    <span className="text-[9px] leading-tight text-stone-400">
+                      {c.id.endsWith("_c1")
+                        ? inspectedLandmarks.includes("central_fountain")
+                          ? "Fountain inspected · Claim reward"
+                          : "Mission: click the central fountain in the town"
+                        : `Inspect block ${c.row + 1}, ${c.col + 1} · Claim reward`}
+                    </span>
                   </span>
                 </button>
               ))}
