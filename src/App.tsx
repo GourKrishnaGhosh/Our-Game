@@ -445,7 +445,7 @@ export function App() {
 
       {/* Floating Right MENU Panel (Matches 2/2 Stepper + Contracts + Controls) */}
       {menuOpen && (
-        <aside className="fixed top-3 bottom-3 right-3 z-20 flex flex-col w-72 max-w-[calc(100vw-1.5rem)] rounded-2xl bg-slate-950/95 backdrop-blur-xl border border-white/20 shadow-2xl overflow-hidden text-xs">
+        <aside className="fixed top-16 bottom-3 right-3 z-20 flex flex-col w-64 max-w-[calc(100vw-1.5rem)] rounded-2xl bg-slate-950/95 backdrop-blur-xl border border-white/20 shadow-2xl overflow-hidden text-xs">
           <div className="flex shrink-0 items-center justify-between px-3 py-2 bg-slate-950/60 border-b border-white/10">
             <span className="font-bold tracking-wider uppercase text-[11px] text-stone-100">
               MENU
