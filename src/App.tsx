@@ -478,10 +478,25 @@ export function App() {
                   const cost = getUpgradeCost(activeRegion, cat);
                   const nextEffect =
                     cat === "infrastructure"
-                      ? ["Streetlights", "Solar panels", "Utility cabinets", "Crossings & benches"][lvl]
+                      ? [
+                          "Public lighting · safer streets",
+                          "Solar power · stronger civic reliability",
+                          "Maintenance resilience",
+                          "Pedestrian crossings · civic access",
+                        ][lvl]
                       : cat === "transit"
-                        ? ["Bus shelter", "Bus service", "Tram line", "Transit hub"][lvl]
-                        : ["More pedestrians", "Construction site", "Market stalls", "Works depot"][lvl];
+                        ? [
+                            "Bus stops · higher trade capacity",
+                            "Bus service · commuter access",
+                            "Tram service · expanded commerce",
+                            "Transit hub · daily reputation growth",
+                          ][lvl]
+                        : [
+                            "Larger workforce · higher tax output",
+                            "Productive teams · daily momentum",
+                            "Skilled services · stronger operations",
+                            "Full workforce · daily momentum growth",
+                          ][lvl];
                   return (
                     <button
                       key={cat}
