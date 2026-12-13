@@ -31,6 +31,7 @@ import {
   recordCouncilQuestion,
   resolveCouncilDecision,
   switchActiveRegion,
+  setDemoMode,
 } from "./simulation/SimulationEngine";
 import type {
   FactionId,
@@ -571,7 +572,7 @@ export function App() {
               <button
                 type="button"
                 onClick={() =>
-                  setSave((prev) => ({ ...prev, judgeDemoMode: !prev.judgeDemoMode }))
+                  commitSave(setDemoMode(saveRef.current, !saveRef.current.judgeDemoMode))
                 }
                 className="px-2 py-0.5 rounded bg-white/10 text-[10px] font-semibold"
               >
