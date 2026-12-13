@@ -24,3 +24,19 @@ jobs:
         run: npm ci
       - name: Verify TypeScript and production build
         run: npm run build
+
+      - name: Smoke test local World Director API
+        run: |
+          npm run dev -- --host 127.0.0.1 > /tmp/war-room-vite.log 2>&1 &
+          server_pid=$!
+          trap 'kill $server_pid' EXIT
+          for attempt in $(seq 1 30); do
+            if curl -fsS -X POST http://127.0.0.1:5173/api/world-director \
+              -H 'Content-Type: application/json' \
+              -d '{"topicPrompt":"Protect the river and improve clean water access","governor":{"name":"Test Governor","title":"Steward"},"region":{"name":"Test Town","environment":{"weather":"clear","pollution":20}}}' \
+              -o /tmp/world-director-response.json; then
+              break
+            fi
+            sleep 1
+          done
+          node -e 'const r=require("/tmp/world-director-response.json"); if (!Array.isArray(r.options) || r.options.length !== 3 || !r.options.every(o => o.worldEffects && typeof o.worldEffects.weather === "string")) { console.error(r); process.exit(1); } console.log("World Director returned three structured options with environmental effects.");'
