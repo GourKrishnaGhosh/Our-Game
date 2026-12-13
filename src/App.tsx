@@ -1,4 +1,4 @@
-﻿import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronLeft,
   ChevronRight,
@@ -223,7 +223,7 @@ export function App() {
       advisorPushback: option.advisorPushback,
       consequenceSummary: option.consequenceSummary,
       pillarDelta: option.pillarDelta,
-      factionDelta: option.factionDelta,
+      factionDelta: option.factionDelta,\n      worldEffects: option.worldEffects,
       erectedMonument: monument,
     }));
     setCouncilOpen(false);
