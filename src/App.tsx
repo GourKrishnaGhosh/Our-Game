@@ -381,7 +381,7 @@ export function App() {
       {import.meta.env.DEV && (
         <section
           aria-label="World size preview controls"
-          className="fixed bottom-3 left-1/2 -translate-x-1/2 z-30 w-[min(96vw,760px)] rounded-2xl border border-white/20 bg-slate-950/95 px-3 py-2.5 text-stone-100 shadow-2xl backdrop-blur-xl"
+          className="fixed bottom-3 left-4 z-30 w-[min(640px,calc(100vw-2rem))] rounded-2xl border border-white/20 bg-slate-950/95 px-3 py-2.5 text-stone-100 shadow-2xl backdrop-blur-xl"
         >
           <div className="mb-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
             <div className="flex items-center gap-2">
