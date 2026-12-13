@@ -1,5 +1,6 @@
 import * as THREE from "three";
-import type { CityEnvironment, CityRegionState, CityTier } from "../types/city";\nimport { normalizeEnvironment } from "../simulation/WorldEnvironment";
+import type { CityEnvironment, CityRegionState, CityTier } from "../types/city";
+import { normalizeEnvironment } from "../simulation/WorldEnvironment";
 import { projectRegionToWorld } from "./WorldProjection";
 import {
   BLOCK_SIZE,
