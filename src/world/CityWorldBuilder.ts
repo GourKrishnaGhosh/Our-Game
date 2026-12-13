@@ -1519,13 +1519,57 @@ export function createCityWorld(
       if (tierChanged) applyTierAtmosphere(nextRegion.tier);
       if (!worldChanged) return;
 
-      // Traffic curves are built from roadCorridors, so replace actors whenever
-      // roads/world geometry are rebuilt. Otherwise vehicles keep stale routes.
+      // Preserve simulation actor state across a world projection rebuild.
+      // Upgrades may change roads/props, but must not teleport living actors
+      // back to their spawn points.
+      const pedestrianState = pedestrianActors.map((actor) => ({
+        x: actor.mesh.position.x,
+        z: actor.mesh.position.z,
+        rotationY: actor.mesh.rotation.y,
+        waypointIndex: actor.waypointIndex,
+        walkPhase: actor.walkPhase,
+        pauseTimer: actor.pauseTimer,
+      }));
+      const trafficState = trafficActors.map((actor) => ({
+        routeId: actor.routeId,
+        direction: actor.direction,
+        progress: actor.routeLength > 0 ? actor.distance / actor.routeLength : 0,
+      }));
+
       trafficActors.forEach((actor) => scene.remove(actor.mesh));
       trafficActors.length = 0;
       worldStateSignature = nextSignature;
       rebuildTown(nextRegion);
       spawnTraffic();
+
+      // Pedestrians are recreated with the rebuilt town geometry, then restored
+      // to their previous positions and animation state by stable spawn order.
+      pedestrianActors.forEach((actor, index) => {
+        const previous = pedestrianState[index];
+        if (!previous) return;
+        actor.mesh.position.set(previous.x, actor.mesh.position.y, previous.z);
+        actor.mesh.rotation.y = previous.rotationY;
+        actor.waypointIndex = previous.waypointIndex % actor.waypoints.length;
+        actor.walkPhase = previous.walkPhase;
+        actor.pauseTimer = previous.pauseTimer;
+      });
+
+      // Restore each vehicle's normalized route progress and direction. Route
+      // lengths may change slightly when an upgrade changes the road projection.
+      trafficActors.forEach((actor, index) => {
+        const previous = trafficState[index];
+        if (!previous || previous.routeId !== actor.routeId) return;
+        actor.direction = previous.direction;
+        actor.distance = THREE.MathUtils.clamp(previous.progress, 0, 1) * actor.routeLength;
+        const t = THREE.MathUtils.clamp(actor.distance / actor.routeLength, 0, 1);
+        const point = actor.curve.getPointAt(t);
+        const tangent = actor.curve.getTangentAt(t);
+        actor.mesh.position.copy(point);
+        actor.mesh.rotation.y = Math.atan2(
+          tangent.x * actor.direction,
+          tangent.z * actor.direction
+        );
+      });
     },
     setMoveInput: (dx: number, dz: number, boost: boolean) => {
       extMove = { dx, dz, boost };
