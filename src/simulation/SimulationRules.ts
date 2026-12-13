@@ -267,6 +267,49 @@ export function calculateDailyBudget(region: CityRegionState): DailyBudgetReport
   };
 }
 
+/**
+ * Daily faction sentiment is deliberately gradual: healthy city conditions can
+ * earn at most one loyalty point per day, while sustained strain can remove one.
+ * Resistance is recalculated after these changes so existing consequences remain authoritative.
+ */
+export function calculateDailyFactionChanges(
+  region: CityRegionState,
+  report: DailyBudgetReport,
+  metrics: CoreMetrics,
+  environment: ReturnType<typeof normalizeEnvironment>
+): Record<FactionId, number> {
+  const guildChange =
+    report.netBalance < -100 || report.tradeIncome < report.operatingCosts
+      ? -1
+      : report.netBalance > 0 && report.tradeIncome >= report.operatingCosts + 150
+        ? 1
+        : 0;
+
+  const commonsUnderPressure =
+    environment.publicHealth < 45 ||
+    environment.waterSecurity < 25 ||
+    environment.pollution >= 80 ||
+    metrics.trust < 35;
+  const commonsDoingWell =
+    environment.publicHealth >= 75 &&
+    environment.waterSecurity >= 60 &&
+    environment.pollution <= 30 &&
+    metrics.trust >= 65;
+
+  const directorateUnderPressure =
+    metrics.stability < 40 || report.netBalance < -100;
+  const directorateDoingWell =
+    metrics.stability >= 70 &&
+    region.upgrades.infrastructure >= 2 &&
+    report.netBalance >= 0;
+
+  return {
+    guild: guildChange,
+    commons: commonsUnderPressure ? -1 : commonsDoingWell ? 1 : 0,
+    directorate: directorateUnderPressure ? -1 : directorateDoingWell ? 1 : 0,
+  };
+}
+
 export function advanceCityDay(save: LivingRealmSave): {
   save: LivingRealmSave;
   report: DailyBudgetReport;
@@ -303,12 +346,38 @@ export function advanceCityDay(save: LivingRealmSave): {
       (region.upgrades.transit >= 4 ? 1 : 0) +
       (environment.greenery >= 70 && environment.pollution <= 30 ? 1 : 0),
   };
+  const nextEnvironment = advanceEnvironmentDay(
+    region.environment,
+    region.upgrades,
+    region.id
+  );
+  const factionChanges = calculateDailyFactionChanges(
+    region,
+    report,
+    nextMetrics,
+    nextEnvironment
+  );
+  const nextFactions = evaluateFactionResistance({
+    guild: {
+      ...region.factions.guild,
+      loyalty: clamp(region.factions.guild.loyalty + factionChanges.guild),
+    },
+    commons: {
+      ...region.factions.commons,
+      loyalty: clamp(region.factions.commons.loyalty + factionChanges.commons),
+    },
+    directorate: {
+      ...region.factions.directorate,
+      loyalty: clamp(region.factions.directorate.loyalty + factionChanges.directorate),
+    },
+  });
   const updatedRegion: CityRegionState = {
     ...region,
     dayCount: region.dayCount + 1,
     metrics: nextMetrics,
+    factions: nextFactions,
     contracts: createDailyContracts(region.id),
-    environment: advanceEnvironmentDay(region.environment, region.upgrades, region.id),
+    environment: nextEnvironment,
   };
   // Daily economic effects can move the region across a tier threshold.
   const progressedRegion = deriveRegionProgression(updatedRegion);
