@@ -455,7 +455,8 @@ export function createTownTextureAtlas(): TownTextureAtlas {
           const y = rand() * s;
           const rx = 2.4 + rand() * 5.2;
           const ry = 1.3 + rand() * 2.5;
-          ctx.fillStyle = `rgb(${148 + Math.floor(rand() * 78)},${148 + Math.floor(rand() * 78)},${148 + Math.floor(rand() * 78)})`;
+          const value = 148 + Math.floor(rand() * 78);
+          ctx.fillStyle = `rgb(${value},${value},${value})`;
           ctx.beginPath();
           ctx.ellipse(x, y, rx, ry, rand() * Math.PI, 0, Math.PI * 2);
           ctx.fill();
@@ -504,7 +505,7 @@ export function createTownTextureAtlas(): TownTextureAtlas {
     )
   );
 
-  // 8. Window Panes / Glass
+  // 9. Window Panes / Glass
   const windowMap = reg(
     buildCanvasTex(
       256,
@@ -529,7 +530,7 @@ export function createTownTextureAtlas(): TownTextureAtlas {
     )
   );
 
-  // 9. Solar Panels
+  // 10. Solar Panels
   const solarMap = reg(
     buildCanvasTex(
       256,
@@ -557,7 +558,7 @@ export function createTownTextureAtlas(): TownTextureAtlas {
     )
   );
 
-  // 10. Fountain Water
+  // 11. Fountain Water
   const waterMap = reg(
     buildCanvasTex(
       256,
