@@ -88,7 +88,7 @@ export function App() {
   const [budgetReport, setBudgetReport] = useState<ReturnType<typeof calculateDailyBudget> | null>(null);
 
   const activeRegion = save.regions[save.activeRegionId];
-  const environment = normalizeEnvironment(activeRegion.environment);
+  const environment = normalizeEnvironment(activeRegion.environment, activeRegion.id);
   const activeRegionRef = useRef(activeRegion);
   activeRegionRef.current = activeRegion;
   const saveRef = useRef(save);
