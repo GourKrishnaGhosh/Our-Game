@@ -116,6 +116,8 @@ export function App() {
   }, [save]);
 
   useEffect(() => {
+    setHasInspectedBlock(false);
+    setInspectedLandmarks([]);
     const host = canvasHostRef.current;
     if (!host) return;
 
@@ -231,8 +233,10 @@ export function App() {
   function handleAdvanceDay() {
     const result = advanceSimulationDay(saveRef.current);
     setBudgetReport(result.report);
+    setHasInspectedBlock(false);
+    setInspectedLandmarks([]);
     commitSave(result.save);
-    setStatusNote("New city day started · Budget settled");
+    setStatusNote("New city day started · Daily mission sites refreshed");
   }
 
   function handlePurchaseUpgrade(category: UpgradeCategory) {
