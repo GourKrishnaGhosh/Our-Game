@@ -1598,6 +1598,7 @@ export function createCityWorld(
       applyEnvironmentAtmosphere(nextRegion.environment);
 
       if (tierChanged) applyTierAtmosphere(nextRegion.tier);
+      applyEnvironmentAtmosphere(nextRegion.environment);
       if (!worldChanged) return;
 
       // Preserve simulation actor state across a world projection rebuild.
