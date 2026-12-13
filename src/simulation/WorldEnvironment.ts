@@ -1,4 +1,4 @@
-import type { CityEnvironment, CityWeather, DistrictUpgrades, WorldEffectDelta } from "../types/city";
+import type { CityEnvironment, CityWeather, DistrictUpgrades, RegionId, WorldEffectDelta } from "../types/city";
 
 const clamp = (value: number, min = 0, max = 100) =>
   Math.max(min, Math.min(max, Math.round(Number.isFinite(value) ? value : min)));
@@ -15,8 +15,33 @@ export const INITIAL_ENVIRONMENT: CityEnvironment = {
   publicHealth: 72,
 };
 
-export function normalizeEnvironment(environment?: Partial<CityEnvironment>): CityEnvironment {
-  const value = { ...INITIAL_ENVIRONMENT, ...environment };
+const REGIONAL_ENVIRONMENTS: Record<RegionId, CityEnvironment> = {
+  sunlit_valley: { ...INITIAL_ENVIRONMENT },
+  coastal_harbor: {
+    weather: "cloudy", weatherDaysRemaining: 1, pollution: 28, waterSecurity: 72,
+    greenery: 35, cleanliness: 58, energySecurity: 54, floodRisk: 48, publicHealth: 66,
+  },
+  alpine_hub: {
+    weather: "cloudy", weatherDaysRemaining: 1, pollution: 12, waterSecurity: 82,
+    greenery: 68, cleanliness: 78, energySecurity: 66, floodRisk: 24, publicHealth: 84,
+  },
+  arid_oasis: {
+    weather: "heatwave", weatherDaysRemaining: 2, pollution: 24, waterSecurity: 22,
+    greenery: 18, cleanliness: 48, energySecurity: 44, floodRisk: 8, publicHealth: 58,
+  },
+};
+
+export function createInitialEnvironment(regionId: RegionId): CityEnvironment {
+  return { ...REGIONAL_ENVIRONMENTS[regionId] };
+}
+
+
+export function normalizeEnvironment(
+  environment?: Partial<CityEnvironment>,
+  regionId?: RegionId
+): CityEnvironment {
+  const regionalDefault = regionId ? REGIONAL_ENVIRONMENTS[regionId] : INITIAL_ENVIRONMENT;
+  const value = { ...regionalDefault, ...environment };
   return {
     weather: value.weather ?? "clear",
     weatherDaysRemaining: clamp(value.weatherDaysRemaining, 0, 7),
@@ -32,9 +57,10 @@ export function normalizeEnvironment(environment?: Partial<CityEnvironment>): Ci
 
 export function applyWorldEffects(
   current: Partial<CityEnvironment> | undefined,
-  effects?: WorldEffectDelta
+  effects?: WorldEffectDelta,
+  regionId?: RegionId
 ): CityEnvironment {
-  const base = normalizeEnvironment(current);
+  const base = normalizeEnvironment(current, regionId);
   if (!effects) return base;
   const weather = effects.weather ?? base.weather;
   const weatherDaysRemaining = effects.weather
@@ -56,9 +82,10 @@ export function applyWorldEffects(
 /** Advance persistent environmental pressures; upgrades mitigate rather than erase them. */
 export function advanceEnvironmentDay(
   current: Partial<CityEnvironment> | undefined,
-  upgrades: DistrictUpgrades
+  upgrades: DistrictUpgrades,
+  regionId?: RegionId
 ): CityEnvironment {
-  const env = normalizeEnvironment(current);
+  const env = normalizeEnvironment(current, regionId);
   const pollution = clamp(
     env.pollution + (upgrades.transit >= 2 ? -2 : 1) - Math.floor(env.greenery / 35)
   );
