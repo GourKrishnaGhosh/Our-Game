@@ -1,4 +1,4 @@
-﻿import { createDailyContracts, refreshDailyQuota } from "../simulation/SimulationRules";
+﻿import { createDailyContracts, MAX_DAILY_AI_QUESTIONS, refreshDailyQuota } from "../simulation/SimulationRules";
 export {
   applyChronicleResolution,
   applyTierAndUpgradesToGrid,
