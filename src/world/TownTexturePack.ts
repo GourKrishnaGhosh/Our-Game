@@ -13,6 +13,10 @@ export interface TownTextureAtlas {
   sidewalkBump: THREE.CanvasTexture;
   grassMap: THREE.CanvasTexture;
   grassBump: THREE.CanvasTexture;
+  foliageLushMap: THREE.CanvasTexture;
+  foliageOliveMap: THREE.CanvasTexture;
+  foliageGoldMap: THREE.CanvasTexture;
+  foliageBump: THREE.CanvasTexture;
   woodMap: THREE.CanvasTexture;
   woodBump: THREE.CanvasTexture;
   windowMap: THREE.CanvasTexture;
@@ -353,7 +357,115 @@ export function createTownTextureAtlas(): TownTextureAtlas {
     )
   );
 
-  // 7. Timber / Wood Grain + Bump
+  // 7. Layered foliage palettes + subtle leaf relief.
+  // Each palette is intentionally low-contrast so individual leaves read as
+  // canopy texture at gameplay scale without turning the trees into noisy dots.
+  const makeCanopyMap = (
+    seed: number,
+    base: string,
+    clusterShades: string[],
+    leafShades: string[],
+    highlight: string
+  ) =>
+    reg(
+      buildCanvasTex(
+        512,
+        1,
+        1,
+        true,
+        (ctx, s, rand) => {
+          ctx.fillStyle = base;
+          ctx.fillRect(0, 0, s, s);
+
+          // Soft overlapping masses establish depth beneath the leaf shapes.
+          for (let i = 0; i < 210; i++) {
+            const radius = 10 + rand() * 30;
+            ctx.globalAlpha = 0.16 + rand() * 0.14;
+            ctx.fillStyle = clusterShades[Math.floor(rand() * clusterShades.length)];
+            ctx.beginPath();
+            ctx.ellipse(rand() * s, rand() * s, radius * 1.35, radius, rand() * Math.PI, 0, Math.PI * 2);
+            ctx.fill();
+          }
+
+          // Small elliptical leaves with restrained central veins.
+          for (let i = 0; i < 2450; i++) {
+            const x = rand() * s;
+            const y = rand() * s;
+            const rx = 2.4 + rand() * 5.2;
+            const ry = 1.35 + rand() * 2.4;
+            const rotation = rand() * Math.PI;
+            ctx.save();
+            ctx.translate(x, y);
+            ctx.rotate(rotation);
+            ctx.globalAlpha = 0.68 + rand() * 0.28;
+            ctx.fillStyle = leafShades[Math.floor(rand() * leafShades.length)];
+            ctx.beginPath();
+            ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+            ctx.fill();
+            if (rand() > 0.42) {
+              ctx.globalAlpha = 0.24;
+              ctx.strokeStyle = highlight;
+              ctx.lineWidth = 0.7;
+              ctx.beginPath();
+              ctx.moveTo(-rx * 0.62, 0);
+              ctx.lineTo(rx * 0.68, 0);
+              ctx.stroke();
+            }
+            ctx.restore();
+          }
+          ctx.globalAlpha = 1;
+        },
+        seed
+      )
+    );
+
+  const foliageLushMap = makeCanopyMap(
+    178231,
+    "#315B39",
+    ["#3F7042", "#4B7B43", "#315F38"],
+    ["#3F7947", "#4F8D4E", "#5E9856", "#75A763", "#8AB879"],
+    "rgba(205,232,170,0.8)"
+  );
+  const foliageOliveMap = makeCanopyMap(
+    178237,
+    "#515D31",
+    ["#68743A", "#596934", "#43542D"],
+    ["#687D3D", "#7B8C45", "#8D9950", "#A0A65B", "#B2AD69"],
+    "rgba(232,226,164,0.72)"
+  );
+  const foliageGoldMap = makeCanopyMap(
+    178243,
+    "#76572D",
+    ["#8A6731", "#72502A", "#9B7437"],
+    ["#A47A35", "#B68A3C", "#C49A48", "#D1AA59", "#E0BF76"],
+    "rgba(255,235,174,0.76)"
+  );
+
+  const foliageBump = reg(
+    buildCanvasTex(
+      512,
+      1,
+      1,
+      false,
+      (ctx, s, rand) => {
+        ctx.fillStyle = "#777777";
+        ctx.fillRect(0, 0, s, s);
+        for (let i = 0; i < 2850; i++) {
+          const x = rand() * s;
+          const y = rand() * s;
+          const rx = 2.4 + rand() * 5.2;
+          const ry = 1.3 + rand() * 2.5;
+          ctx.fillStyle = `rgb(${148 + Math.floor(rand() * 78)},${148 + Math.floor(rand() * 78)},${148 + Math.floor(rand() * 78)})`;
+          ctx.beginPath();
+          ctx.ellipse(x, y, rx, ry, rand() * Math.PI, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      },
+      178249
+    )
+  );
+
+  // 8. Timber / Wood Grain + Bump
   const woodSeed = 882377;
   const woodMap = reg(
     buildCanvasTex(
@@ -480,6 +592,10 @@ export function createTownTextureAtlas(): TownTextureAtlas {
     sidewalkBump,
     grassMap,
     grassBump,
+    foliageLushMap,
+    foliageOliveMap,
+    foliageGoldMap,
+    foliageBump,
     woodMap,
     woodBump,
     windowMap,
