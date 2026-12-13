@@ -82,6 +82,7 @@ export function App() {
   const [menuOpen, setMenuOpen] = useState<boolean>(true);
   const [councilOpen, setCouncilOpen] = useState<boolean>(false);
   const [previewTier, setPreviewTier] = useState<PreviewTierOption>("region");
+  const [previewPanelOpen, setPreviewPanelOpen] = useState<boolean>(true);
   const [hasInspectedBlock, setHasInspectedBlock] = useState<boolean>(false);
   const [inspectedLandmarks, setInspectedLandmarks] = useState<string[]>([]);
   const [selectedBlock, setSelectedBlock] = useState<{ row: number; col: number }>({
@@ -383,7 +384,27 @@ export function App() {
           aria-label="World size preview controls"
           className="fixed bottom-3 left-4 z-30 w-[min(640px,calc(100vw-2rem))] rounded-2xl border border-white/20 bg-slate-950/95 px-3 py-2.5 text-stone-100 shadow-2xl backdrop-blur-xl"
         >
-          <div className="mb-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="rounded-md bg-amber-400/15 px-2 py-1 text-[9px] font-extrabold tracking-widest text-amber-200">
+                DEVELOPER TOOL
+              </span>
+              <span className="truncate text-[11px] font-bold tracking-wide text-white">
+                WORLD SIZE PREVIEW
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setPreviewPanelOpen((open) => !open)}
+              className="shrink-0 rounded-lg border border-white/15 bg-white/5 px-2.5 py-1 text-[10px] font-semibold text-slate-200 hover:bg-white/10"
+              aria-expanded={previewPanelOpen}
+            >
+              {previewPanelOpen ? "Collapse" : "Expand"}
+            </button>
+          </div>
+          {previewPanelOpen && (
+            <>
+          <div className="mb-2 mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
             <div className="flex items-center gap-2">
               <span className="rounded-md bg-amber-400/15 px-2 py-1 text-[9px] font-extrabold tracking-widest text-amber-200">
                 DEVELOPER TOOL
@@ -427,13 +448,15 @@ export function App() {
           <p className="mt-2 text-center text-[9px] leading-snug text-slate-400">
             Preview only · Does not purchase upgrades, change your city tier, or modify your save.
           </p>
+            </>
+          )}
         </section>
       )}
 
       {/* Floating Right MENU Panel (Matches 2/2 Stepper + Contracts + Controls) */}
       {menuOpen && (
-        <aside className="absolute top-1/2 -translate-y-1/2 right-3 z-20 w-72 max-w-[calc(100vw-1.5rem)] max-h-[calc(100vh-2rem)] rounded-2xl bg-slate-950/90 backdrop-blur-xl border border-white/20 shadow-2xl overflow-y-auto overscroll-contain text-xs">
-          <div className="flex items-center justify-between px-3 py-2 bg-slate-950/60 border-b border-white/10">
+        <aside className="fixed top-3 bottom-3 right-3 z-20 flex flex-col w-72 max-w-[calc(100vw-1.5rem)] rounded-2xl bg-slate-950/95 backdrop-blur-xl border border-white/20 shadow-2xl overflow-hidden text-xs">
+          <div className="flex shrink-0 items-center justify-between px-3 py-2 bg-slate-950/60 border-b border-white/10">
             <span className="font-bold tracking-wider uppercase text-[11px] text-stone-100">
               MENU
             </span>
@@ -447,7 +470,8 @@ export function App() {
           </div>
 
           {/* Zoom & Page Stepper Row */}
-          <div className="flex items-center justify-between px-2.5 py-1.5 border-b border-white/10 text-stone-200">
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+          <div className="flex shrink-0 items-center justify-between px-2.5 py-1.5 border-b border-white/10 text-stone-200">
             <div className="flex items-center gap-1">
               <button
                 type="button"
@@ -738,6 +762,7 @@ export function App() {
               </div>
             </div>
           )}
+          </div>
         </aside>
       )}
 
