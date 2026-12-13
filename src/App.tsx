@@ -60,12 +60,16 @@ const QUARTER_LABELS: Record<QuarterId, string> = {
   outskirts: "Outskirts",
 };
 
-const PREVIEW_TIER_OPTIONS: Array<{ label: string; value: PreviewTierOption }> = [
-  { label: "Region Tier", value: "region" },
-  { label: "T1 (6×6)", value: 1 },
-  { label: "T2 (8×8)", value: 2 },
-  { label: "T3 (10×10)", value: 3 },
-  { label: "T4 (12×12)", value: 4 },
+const PREVIEW_TIER_OPTIONS: Array<{
+  label: string;
+  detail: string;
+  value: PreviewTierOption;
+}> = [
+  { label: "Live City", detail: "Actual region size", value: "region" },
+  { label: "Tier 1", detail: "6 × 6 grid", value: 1 },
+  { label: "Tier 2", detail: "8 × 8 grid", value: 2 },
+  { label: "Tier 3", detail: "10 × 10 grid", value: 3 },
+  { label: "Tier 4", detail: "12 × 12 grid", value: 4 },
 ];
 
 export function App() {
@@ -373,28 +377,57 @@ export function App() {
         </div>
       </div>
 
-      {/* Dev-Only Spatial Prototype Tier Preview Bar */}
+      {/* Developer-only map footprint preview; does not change saved city progress. */}
       {import.meta.env.DEV && (
-        <div className="fixed bottom-3.5 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 rounded-xl bg-slate-900/90 backdrop-blur-md border border-white/20 px-2.5 py-1.5 text-[11px] font-semibold text-stone-100 shadow-2xl">
-          <span className="text-amber-300 mr-1">DEV PROTO TIER:</span>
-          {PREVIEW_TIER_OPTIONS.map((opt) => {
-            const active = previewTier === opt.value;
-            return (
-              <button
-                key={String(opt.value)}
-                type="button"
-                onClick={() => setPreviewTier(opt.value)}
-                className={`px-2.5 py-1 rounded-lg border transition cursor-pointer ${
-                  active
-                    ? "bg-emerald-600 border-emerald-400 text-white"
-                    : "bg-white/10 border-white/15 text-stone-200 hover:bg-white/15"
-                }`}
-              >
-                {opt.label}
-              </button>
-            );
-          })}
-        </div>
+        <section
+          aria-label="World size preview controls"
+          className="fixed bottom-3 left-1/2 -translate-x-1/2 z-30 w-[min(96vw,760px)] rounded-2xl border border-white/20 bg-slate-950/95 px-3 py-2.5 text-stone-100 shadow-2xl backdrop-blur-xl"
+        >
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+            <div className="flex items-center gap-2">
+              <span className="rounded-md bg-amber-400/15 px-2 py-1 text-[9px] font-extrabold tracking-widest text-amber-200">
+                DEVELOPER TOOL
+              </span>
+              <span className="text-[11px] font-bold tracking-wide text-white">
+                WORLD SIZE PREVIEW
+              </span>
+            </div>
+            <span className="text-[10px] text-slate-300">
+              {previewTier === "region"
+                ? "Showing your actual region"
+                : `Previewing Tier ${previewTier} map size`}
+            </span>
+          </div>
+          <div className="grid grid-cols-5 gap-1.5">
+            {PREVIEW_TIER_OPTIONS.map((opt) => {
+              const active = previewTier === opt.value;
+              return (
+                <button
+                  key={String(opt.value)}
+                  type="button"
+                  aria-pressed={active}
+                  title={opt.value === "region"
+                    ? "Show the current region at its real size"
+                    : `Preview a Tier ${opt.value} map with a ${opt.detail}`}
+                  onClick={() => setPreviewTier(opt.value)}
+                  className={`min-w-0 rounded-xl border px-1.5 py-2 text-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300 ${
+                    active
+                      ? "border-emerald-300 bg-emerald-500/25 text-white shadow-inner shadow-emerald-950/40"
+                      : "border-white/10 bg-white/5 text-slate-200 hover:border-white/25 hover:bg-white/10"
+                  }`}
+                >
+                  <span className="block truncate text-[10px] font-bold">{opt.label}</span>
+                  <span className={`mt-0.5 block truncate text-[9px] ${active ? "text-emerald-100" : "text-slate-400"}`}>
+                    {opt.detail}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+          <p className="mt-2 text-center text-[9px] leading-snug text-slate-400">
+            Preview only · Does not purchase upgrades, change your city tier, or modify your save.
+          </p>
+        </section>
       )}
 
       {/* Floating Right MENU Panel (Matches 2/2 Stepper + Contracts + Controls) */}
