@@ -6,8 +6,8 @@ import {
   deriveRegionProgression,
   getUpgradeCost,
   refreshDailyQuota,
-} from "../state/cityStore";
-import type { DailyBudgetReport } from "../state/cityStore";
+} from "./SimulationRules";
+import type { DailyBudgetReport } from "./SimulationRules";
 
 export type SimulationResult =
   | { ok: true; save: LivingRealmSave; message: string; report?: DailyBudgetReport }
