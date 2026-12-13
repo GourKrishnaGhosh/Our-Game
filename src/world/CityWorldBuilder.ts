@@ -125,8 +125,11 @@ export function createCityWorld(
   rainField.visible = false;
   scene.add(rainField);
 
-  const applyEnvironmentAtmosphere = (source?: Partial<CityEnvironment>) => {
-    const environment = normalizeEnvironment(source, currentRegionState.id);
+  const applyEnvironmentAtmosphere = (
+    source?: Partial<CityEnvironment>,
+    regionId = initialRegion.id
+  ) => {
+    const environment = normalizeEnvironment(source, regionId);
     const presets: Record<CityEnvironment["weather"], { sky: string; sun: string; sunIntensity: number; hemi: number; fog: number }> = {
       clear: { sky: "#DCE9E4", sun: "#FFF0D2", sunIntensity: 1.82, hemi: 1.18, fog: 0.0018 },
       cloudy: { sky: "#BAC8D0", sun: "#E7E1D4", sunIntensity: 1.28, hemi: 1.02, fog: 0.0026 },
@@ -1600,7 +1603,7 @@ export function createCityWorld(
       currentRegionState = nextRegion;
       currentWorldProjection = projectRegionToWorld(nextRegion);
       currentTier = nextRegion.tier;
-      applyEnvironmentAtmosphere(nextRegion.environment);
+      applyEnvironmentAtmosphere(nextRegion.environment, nextRegion.id);
 
       if (tierChanged) applyTierAtmosphere(nextRegion.tier);
       applyEnvironmentAtmosphere(nextRegion.environment);
