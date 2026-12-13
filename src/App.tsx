@@ -40,7 +40,7 @@ import type {
   RegionId,
   UpgradeCategory,
 } from "./types/city";
-import { createCityWorld, type CityWorldController } from "./world/CityWorldBuilder";
+import { createCityWorld, type CityWorldController } from "./world/CityWorldBuilder";\nimport { normalizeEnvironment } from "./simulation/WorldEnvironment";
 import type { PreviewTierOption } from "./world/PrototypePreviewControl";
 
 const REGION_ORDER: RegionId[] = [
@@ -86,7 +86,7 @@ export function App() {
   const [statusNote, setStatusNote] = useState<string>("Last Saved: Just Now (Auto)");
   const [budgetReport, setBudgetReport] = useState<ReturnType<typeof calculateDailyBudget> | null>(null);
 
-  const activeRegion = save.regions[save.activeRegionId];
+  const activeRegion = save.regions[save.activeRegionId];\n  const environment = normalizeEnvironment(activeRegion.environment);
   const activeRegionRef = useRef(activeRegion);
   activeRegionRef.current = activeRegion;
   const saveRef = useRef(save);
