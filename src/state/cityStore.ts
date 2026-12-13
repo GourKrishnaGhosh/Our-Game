@@ -10,31 +10,24 @@ export {
   evaluateFactionResistance,
   getTodayDateKey,
   getUpgradeCost,
+  MAX_DAILY_AI_QUESTIONS,
   refreshDailyQuota,
   advanceCityDay,
   type DailyBudgetReport,
 } from "../simulation/SimulationRules";
 
 import type {
-  ChronicleEntry,
   CityBlock,
   CityRegionState,
-  CityTier,
-  CivicContract,
-  CoreMetrics,
-  DailyQuotaState,
   FactionId,
   FactionStanding,
   GovernorProfile,
   LivingRealmSave,
   QuarterId,
   RegionId,
-  ResistanceKind,
-  UpgradeCategory,
 } from "../types/city";
 
 export const REALM_SAVE_KEY = "arioron_living_realm_save_v2";
-export const MAX_DAILY_AI_QUESTIONS = 3;
 
 function classifyQuarter(row: number, col: number): {
   quarter: QuarterId;
