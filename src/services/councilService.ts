@@ -9,7 +9,6 @@ import type {
   WeatherKind,
 } from "../types/council";
 
-const CACHE_PREFIX = "living_city_scenario_en_v1_";
 const WATERFALL_MODELS = [
   "gemini-3.5-flash-lite",
   "gemini-2.5-flash-lite",
