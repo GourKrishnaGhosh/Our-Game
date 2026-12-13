@@ -1,4 +1,5 @@
-import { advanceEnvironmentDay, applyWorldEffects } from "./WorldEnvironment";\nimport type {
+import { advanceEnvironmentDay, applyWorldEffects } from "./WorldEnvironment";
+import type {
   ChronicleEntry,
   CityBlock,
   CityRegionState,
@@ -283,7 +284,8 @@ export function advanceCityDay(save: LivingRealmSave): {
     ...region,
     dayCount: region.dayCount + 1,
     metrics: nextMetrics,
-    contracts: createDailyContracts(region.id),\n    environment: advanceEnvironmentDay(region.environment, region.upgrades),
+    contracts: createDailyContracts(region.id),
+    environment: advanceEnvironmentDay(region.environment, region.upgrades),
   };
   // Daily economic effects can move the region across a tier threshold.
   const progressedRegion = deriveRegionProgression(updatedRegion);
@@ -369,7 +371,8 @@ export function applyChronicleResolution(
     ...region,
     metrics: nextMetrics,
     factions: evaluatedFactions,
-    chronicle: [fullEntry, ...region.chronicle],\n    environment: applyWorldEffects(region.environment, entry.worldEffects),
+    chronicle: [fullEntry, ...region.chronicle],
+    environment: applyWorldEffects(region.environment, entry.worldEffects),
   };
 
   const progressedRegion = deriveRegionProgression(updatedRegionDraft);
