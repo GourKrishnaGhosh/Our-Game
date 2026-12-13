@@ -7,7 +7,6 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
-  CloudRain,
   Compass,
   Crosshair,
   Grid3x3,
@@ -15,9 +14,7 @@ import {
   Plus,
   ShieldAlert,
   Sparkles,
-  Sun,
   Trash2,
-  Users,
 } from "lucide-react";
 import {
   buildFallbackDilemma,
