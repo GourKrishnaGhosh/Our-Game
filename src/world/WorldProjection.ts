@@ -1,4 +1,4 @@
-import type { CityBlock, CityRegionState, CityTier, RegionId } from "../types/city";
+import type { CityBlock, CityEnvironment, CityRegionState, CityTier, RegionId } from "../types/city";\nimport { normalizeEnvironment } from "../simulation/WorldEnvironment";
 
 /**
  * Presentation-only projection of authoritative simulation state.
@@ -9,7 +9,7 @@ export interface WorldProjection {
   tier: CityTier;
   infrastructureLevel: number;
   transitLevel: number;
-  workersLevel: number;
+  workersLevel: number;\n  environment: CityEnvironment;
   blocks: Array<Pick<CityBlock, "row" | "col" | "unlocked" | "quarter" | "hasSolarRoof" | "hasBusLane" | "hasTramTrack" | "hasProtest" | "monumentId">>;
 }
 
@@ -23,7 +23,7 @@ export function projectRegionToWorld(region: CityRegionState): WorldProjection {
     tier: region.tier,
     infrastructureLevel: clampUpgradeLevel(region.upgrades.infrastructure),
     transitLevel: clampUpgradeLevel(region.upgrades.transit),
-    workersLevel: clampUpgradeLevel(region.upgrades.workers),
+    workersLevel: clampUpgradeLevel(region.upgrades.workers),\n    environment: normalizeEnvironment(region.environment),
     blocks: region.grid.map((block) => ({
       row: block.row,
       col: block.col,
