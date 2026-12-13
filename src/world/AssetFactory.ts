@@ -249,6 +249,48 @@ export function buildVehicle(
   const g = new THREE.Group();
   const fallback = new THREE.Group();
 
+  const addWheel = (
+    target: THREE.Group,
+    x: number,
+    y: number,
+    z: number,
+    radius: number,
+    width: number
+  ) => {
+    const tire = new THREE.Mesh(
+      new THREE.CylinderGeometry(radius, radius, width, 18),
+      mats.rubberTire
+    );
+    tire.rotation.z = Math.PI / 2;
+    tire.position.set(x, y, z);
+    target.add(tire);
+
+    const hub = new THREE.Mesh(
+      new THREE.CylinderGeometry(radius * 0.42, radius * 0.42, width + 0.025, 14),
+      mats.metalSteel
+    );
+    hub.rotation.z = Math.PI / 2;
+    hub.position.set(x, y, z);
+    target.add(hub);
+  };
+
+  const addBar = (
+    target: THREE.Group,
+    a: THREE.Vector3,
+    b: THREE.Vector3,
+    radius: number,
+    material: THREE.Material
+  ) => {
+    const delta = new THREE.Vector3().subVectors(b, a);
+    const bar = new THREE.Mesh(
+      new THREE.CylinderGeometry(radius, radius, delta.length(), 8),
+      material
+    );
+    bar.position.copy(a).add(b).multiplyScalar(0.5);
+    bar.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), delta.normalize());
+    target.add(bar);
+  };
+
   if (kind === "pickup") {
     const chassis = new THREE.Mesh(new THREE.BoxGeometry(1.65, 0.44, 3.5), mats.brickWarm);
     chassis.position.y = 0.54;
@@ -258,124 +300,228 @@ export function buildVehicle(
     cab.position.set(0, 1.06, 0.42);
     fallback.add(cab);
 
-    [
-      [-0.78, 1.05],
-      [0.78, 1.05],
-      [-0.78, -1.05],
-      [0.78, -1.05],
-    ].forEach(([wx, wz]) => {
-      const tire = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.32, 0.32, 0.22, 14),
-        mats.rubberTire
-      );
-      tire.rotation.z = Math.PI / 2;
-      tire.position.set(wx, 0.32, wz);
-      fallback.add(tire);
-    });
+    const windshield = new THREE.Mesh(new THREE.BoxGeometry(1.34, 0.43, 0.05), mats.glassWindow);
+    windshield.position.set(0, 1.13, 1.09);
+    fallback.add(windshield);
 
+    for (const side of [-1, 1]) {
+      const sideWindow = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.4, 0.72), mats.glassWindow);
+      sideWindow.position.set(side * 0.79, 1.13, 0.42);
+      fallback.add(sideWindow);
+    }
+
+    const bed = new THREE.Mesh(new THREE.BoxGeometry(1.38, 0.12, 1.45), mats.metalSteel);
+    bed.position.set(0, 0.83, -1.02);
+    fallback.add(bed);
+    for (const side of [-1, 1]) {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.42, 1.52), mats.brickTerracotta);
+      rail.position.set(side * 0.72, 0.98, -1.02);
+      fallback.add(rail);
+    }
+    const tailgate = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.42, 0.12), mats.brickTerracotta);
+    tailgate.position.set(0, 0.98, -1.77);
+    fallback.add(tailgate);
+
+    for (const [wx, wz] of [[-0.78, 1.05], [0.78, 1.05], [-0.78, -1.05], [0.78, -1.05]]) {
+      addWheel(fallback, wx, 0.32, wz, 0.32, 0.22);
+    }
+
+    const bumper = new THREE.Mesh(new THREE.BoxGeometry(1.72, 0.16, 0.18), mats.metalSteel);
+    bumper.position.set(0, 0.48, 1.78);
+    fallback.add(bumper);
     g.add(fallback);
+    // This is the only vehicle GLB currently present in public/models/.
+    // Keep the procedural fallback visible if that exact asset fails to load.
     attachGlbModel(g, fallback, "/models/vehicle_pickup.glb", 1.65, 1.75);
   } else if (kind === "scooter") {
-    const body = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.36, 1.15), mats.brickTerracotta);
-    body.position.y = 0.44;
-    g.add(body);
+    const frame = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.18, 0.82), mats.metalSteel);
+    frame.position.set(0, 0.54, 0);
+    fallback.add(frame);
+
+    const frontWheelZ = 0.48;
+    const rearWheelZ = -0.48;
+    addWheel(fallback, 0, 0.28, frontWheelZ, 0.28, 0.13);
+    addWheel(fallback, 0, 0.28, rearWheelZ, 0.28, 0.13);
+
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.42, 0.58), mats.brickTerracotta);
+    body.position.set(0, 0.58, -0.02);
+    fallback.add(body);
+
+    const frontShield = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.62, 0.18), mats.stuccoCream);
+    frontShield.position.set(0, 0.82, 0.37);
+    frontShield.rotation.x = -0.12;
+    fallback.add(frontShield);
+
+    const seat = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.14, 0.52), mats.rubberTire);
+    seat.position.set(0, 1.0, -0.2);
+    fallback.add(seat);
+
+    addBar(fallback, new THREE.Vector3(0, 0.55, 0.48), new THREE.Vector3(0, 1.05, 0.58), 0.055, mats.metalSteel);
+    const handlebar = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.62, 10), mats.rubberTire);
+    handlebar.rotation.z = Math.PI / 2;
+    handlebar.position.set(0, 1.08, 0.58);
+    fallback.add(handlebar);
+
+    const headlamp = new THREE.Mesh(new THREE.SphereGeometry(0.105, 12, 10), mats.stuccoCream);
+    headlamp.position.set(0, 0.91, 0.49);
+    fallback.add(headlamp);
+
+    for (const side of [-1, 1]) {
+      const mirrorStem = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, 0.26, 7), mats.metalSteel);
+      mirrorStem.position.set(side * 0.2, 1.2, 0.57);
+      mirrorStem.rotation.z = side * -0.55;
+      fallback.add(mirrorStem);
+      const mirror = new THREE.Mesh(new THREE.SphereGeometry(0.075, 10, 8), mats.metalSteel);
+      mirror.scale.set(1, 0.7, 0.45);
+      mirror.position.set(side * 0.28, 1.31, 0.57);
+      fallback.add(mirror);
+    }
+    g.add(fallback);
   } else if (kind === "bus") {
-    // Compact low-floor town bus: chassis, passenger cabin, glazing, wheels,
-    // bumpers and destination display. The vehicle's forward direction is +Z.
+    // Low-floor city bus with distinct front/rear glazing, passenger doors,
+    // wheel hubs, mirrors, destination display and rooftop equipment.
     const chassis = new THREE.Mesh(new THREE.BoxGeometry(1.82, 0.42, 5.35), mats.metalSteel);
     chassis.position.y = 0.48;
-    g.add(chassis);
+    fallback.add(chassis);
 
     const body = new THREE.Mesh(new THREE.BoxGeometry(1.9, 1.62, 5.45), mats.stuccoSand);
     body.position.y = 1.42;
-    g.add(body);
+    fallback.add(body);
 
     const lowerBand = new THREE.Mesh(new THREE.BoxGeometry(1.93, 0.28, 5.48), mats.brickTerracotta);
     lowerBand.position.set(0, 0.88, 0);
-    g.add(lowerBand);
+    fallback.add(lowerBand);
 
     const roof = new THREE.Mesh(new THREE.BoxGeometry(1.84, 0.12, 5.25), mats.stuccoCream);
     roof.position.y = 2.3;
-    g.add(roof);
+    fallback.add(roof);
 
-    // Large side windows, separated by visible body pillars.
     for (const side of [-1, 1]) {
       for (let i = 0; i < 5; i++) {
         const window = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.68, 0.78), mats.glassWindow);
         window.position.set(side * 0.956, 1.68, -1.82 + i * 0.82);
-        g.add(window);
+        fallback.add(window);
       }
-      const wheelPositions = [-1.72, 1.72];
-      wheelPositions.forEach((z) => {
-        const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.16, 16), mats.rubberTire);
-        wheel.rotation.z = Math.PI / 2;
-        wheel.position.set(side * 0.91, 0.42, z);
-        g.add(wheel);
-      });
+
+      // Wide double passenger doors make the vehicle read as public transport.
+      const doorFrame = new THREE.Mesh(new THREE.BoxGeometry(0.065, 1.42, 0.82), mats.stuccoCream);
+      doorFrame.position.set(side * 0.968, 1.31, 0.9);
+      fallback.add(doorFrame);
+      const doorGlass = new THREE.Mesh(new THREE.BoxGeometry(0.075, 1.12, 0.66), mats.glassWindow);
+      doorGlass.position.set(side * 1.006, 1.34, 0.9);
+      fallback.add(doorGlass);
+      const doorSplit = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.08, 0.035), mats.metalSteel);
+      doorSplit.position.set(side * 1.05, 1.34, 0.9);
+      fallback.add(doorSplit);
+
+      for (const z of [-1.72, 1.72]) {
+        addWheel(fallback, side * 0.91, 0.42, z, 0.34, 0.16);
+      }
+
+      const mirrorArm = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 0.42), mats.metalSteel);
+      mirrorArm.position.set(side * 1.02, 1.85, 2.38);
+      fallback.add(mirrorArm);
+      const mirror = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.28, 0.2), mats.rubberTire);
+      mirror.position.set(side * 1.08, 1.88, 2.55);
+      fallback.add(mirror);
     }
 
     const windshield = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.68, 0.055), mats.glassWindow);
     windshield.position.set(0, 1.72, 2.74);
-    g.add(windshield);
+    fallback.add(windshield);
     const rearGlass = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.55, 0.05), mats.glassWindow);
     rearGlass.position.set(0, 1.7, -2.74);
-    g.add(rearGlass);
+    fallback.add(rearGlass);
 
     const destination = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.2, 0.06), mats.metalSteel);
     destination.position.set(0, 2.13, 2.78);
-    g.add(destination);
+    fallback.add(destination);
     for (const x of [-0.58, 0.58]) {
       const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.13, 0.07), mats.stuccoCream);
       lamp.position.set(x, 1.02, 2.77);
-      g.add(lamp);
+      fallback.add(lamp);
     }
     const frontBumper = new THREE.Mesh(new THREE.BoxGeometry(1.78, 0.16, 0.16), mats.metalSteel);
     frontBumper.position.set(0, 0.55, 2.78);
-    g.add(frontBumper);
+    fallback.add(frontBumper);
+
+    // Roof-mounted air-conditioning pod adds a recognisable transit detail.
+    const roofPod = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.18, 1.05), mats.metalSteel);
+    roofPod.position.set(0, 2.42, -0.55);
+    fallback.add(roofPod);
+    g.add(fallback);
   } else {
-    // Two articulated tram sections with continuous side glazing and visible bogies.
+    // Two-section articulated tram with doors, bogies, destination boards,
+    // an accordion connector and a simple roof pantograph.
     const tram = new THREE.Group();
-    const buildSection = (z: number) => {
+    const buildSection = (z: number, front: boolean) => {
       const section = new THREE.Group();
       const base = new THREE.Mesh(new THREE.BoxGeometry(1.72, 0.38, 4.15), mats.metalSteel);
       base.position.y = 0.48;
       section.add(base);
+
       const shell = new THREE.Mesh(new THREE.BoxGeometry(1.82, 1.55, 4.2), mats.stuccoCream);
       shell.position.y = 1.42;
       section.add(shell);
+
       const lowerStripe = new THREE.Mesh(new THREE.BoxGeometry(1.86, 0.24, 4.22), mats.brickTerracotta);
       lowerStripe.position.y = 0.88;
       section.add(lowerStripe);
+
       for (const side of [-1, 1]) {
         for (let i = 0; i < 4; i++) {
           const window = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.66, 0.72), mats.glassWindow);
           window.position.set(side * 0.916, 1.65, -1.45 + i * 0.9);
           section.add(window);
         }
+
+        const doorFrame = new THREE.Mesh(new THREE.BoxGeometry(0.06, 1.38, 0.74), mats.stuccoSand);
+        doorFrame.position.set(side * 0.93, 1.28, -0.35);
+        section.add(doorFrame);
+        const doorGlass = new THREE.Mesh(new THREE.BoxGeometry(0.07, 1.12, 0.58), mats.glassWindow);
+        doorGlass.position.set(side * 0.97, 1.3, -0.35);
+        section.add(doorGlass);
+
         for (const wheelZ of [-1.35, 1.35]) {
-          const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.27, 0.27, 0.14, 14), mats.rubberTire);
-          wheel.rotation.z = Math.PI / 2;
-          wheel.position.set(side * 0.88, 0.38, wheelZ);
-          section.add(wheel);
+          addWheel(section, side * 0.88, 0.38, wheelZ, 0.27, 0.14);
         }
       }
-      const front = new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.66, 0.05), mats.glassWindow);
-      front.position.set(0, 1.68, 2.12);
-      section.add(front);
+
+      const frontGlass = new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.66, 0.05), mats.glassWindow);
+      frontGlass.position.set(0, 1.68, front ? 2.12 : -2.12);
+      section.add(frontGlass);
+
+      const endLamp = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.13, 0.06), mats.stuccoCream);
+      endLamp.position.set(-0.55, 1.02, front ? 2.13 : -2.13);
+      section.add(endLamp);
+      const endLamp2 = endLamp.clone();
+      endLamp2.position.x = 0.55;
+      section.add(endLamp2);
+
       section.position.z = z;
       tram.add(section);
     };
-    buildSection(2.15);
-    buildSection(-2.15);
-    const connector = new THREE.Mesh(new THREE.BoxGeometry(1.15, 1.45, 0.45), mats.metalSteel);
+
+    buildSection(2.15, true);
+    buildSection(-2.15, false);
+
+    // Flexible articulation bellows between the two car sections.
+    const connector = new THREE.Mesh(new THREE.BoxGeometry(1.2, 1.42, 0.5), mats.rubberTire);
     connector.position.y = 1.35;
     tram.add(connector);
+
     const roof = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.12, 8.3), mats.stuccoSand);
     roof.position.y = 2.24;
     tram.add(roof);
+
     const destination = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.18, 0.06), mats.metalSteel);
     destination.position.set(0, 2.02, 4.27);
     tram.add(destination);
+
+    // Diamond-like pantograph: raised arms and a contact bar.
+    addBar(tram, new THREE.Vector3(-0.42, 2.32, 0.05), new THREE.Vector3(-0.22, 2.95, 0.05), 0.045, mats.metalSteel);
+    addBar(tram, new THREE.Vector3(0.42, 2.32, 0.05), new THREE.Vector3(0.22, 2.95, 0.05), 0.045, mats.metalSteel);
+    addBar(tram, new THREE.Vector3(-0.22, 2.95, 0.05), new THREE.Vector3(0.22, 2.95, 0.05), 0.04, mats.metalSteel);
     tram.position.y = 0.08;
     g.add(tram);
   }
