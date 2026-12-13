@@ -186,7 +186,7 @@ export async function generateCouncilDilemma(
       councilContext: typeof payload.councilContext === "string" ? payload.councilContext : fallback.councilContext,
       chronicleEcho: typeof payload.chronicleEcho === "string" ? payload.chronicleEcho : fallback.chronicleEcho,
       options,
-      source: "gemini",
+      source: payload.source === "fallback" ? "fallback" : "gemini",
     };
   } catch {
     return fallback;
