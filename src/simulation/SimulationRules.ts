@@ -234,7 +234,7 @@ export function calculateDailyBudget(region: CityRegionState): DailyBudgetReport
   // Upgrade levels now have distinct recurring economic roles:
   // infrastructure raises assessed value but requires maintenance;
   // transit expands trade throughput; workers increase tax output efficiently.
-  const environment = normalizeEnvironment(region.environment);
+  const environment = normalizeEnvironment(region.environment, region.id);
   const tradeDisruption =
     Math.floor(environment.floodRisk / 10) * 8 +
     Math.floor(Math.max(0, environment.pollution - 40) / 10) * 5;
@@ -308,7 +308,7 @@ export function advanceCityDay(save: LivingRealmSave): {
     dayCount: region.dayCount + 1,
     metrics: nextMetrics,
     contracts: createDailyContracts(region.id),
-    environment: advanceEnvironmentDay(region.environment, region.upgrades),
+    environment: advanceEnvironmentDay(region.environment, region.upgrades, region.id),
   };
   // Daily economic effects can move the region across a tier threshold.
   const progressedRegion = deriveRegionProgression(updatedRegion);
@@ -395,7 +395,7 @@ export function applyChronicleResolution(
     metrics: nextMetrics,
     factions: evaluatedFactions,
     chronicle: [fullEntry, ...region.chronicle],
-    environment: applyWorldEffects(region.environment, entry.worldEffects),
+    environment: applyWorldEffects(region.environment, entry.worldEffects, region.id),
   };
 
   const progressedRegion = deriveRegionProgression(updatedRegionDraft);
