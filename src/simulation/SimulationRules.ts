@@ -9,7 +9,6 @@ import type {
   FactionId,
   FactionStanding,
   LivingRealmSave,
-  QuarterId,
   RegionId,
   ResistanceKind,
   UpgradeCategory,
