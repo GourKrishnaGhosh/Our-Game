@@ -144,23 +144,9 @@ export function createCityWorld(
 
   // Only rebuild the expensive 3D town when persisted world-affecting state changes.
   // Cash, reputation, trust and day-count updates must not reset traffic/pedestrian actors.
+  let currentWorldProjection = projectRegionToWorld(initialRegion);
   const getWorldStateSignature = (region: CityRegionState): string =>
-    JSON.stringify({
-      id: region.id,
-      tier: region.tier,
-      upgrades: region.upgrades,
-      blocks: region.grid.map((block) => [
-        block.row,
-        block.col,
-        block.unlocked,
-        block.quarter,
-        block.hasSolarRoof,
-        block.hasBusLane,
-        block.hasTramTrack,
-        block.hasProtest,
-        block.monumentId ?? null,
-      ]),
-    });
+    JSON.stringify(projectRegionToWorld(region));
   let worldStateSignature = getWorldStateSignature(initialRegion);
   let activePrototype: SpatialPrototypeResult | null = null;
 
@@ -232,7 +218,7 @@ export function createCityWorld(
   const shouldShowTrafficActor = (actor: TrafficActor) =>
     previewTierOverride === null &&
     currentTier >= actor.minKindTier &&
-    currentRegionState.upgrades.transit >= (actor.minTransitLevel ?? 0);
+    currentWorldProjection.transitLevel >= (actor.minTransitLevel ?? 0);
 
   const syncActiveHitMeshes = () => {
     blockHitMeshes.length = 0;
@@ -421,7 +407,7 @@ export function createCityWorld(
   };
 
   const rebuildTown = (region: CityRegionState) => {
-    const world = projectRegionToWorld(region);
+    const world = currentWorldProjection;
     pedestrianActors.length = 0;
     roadCorridors.length = 0;
     while (townGroup.children.length > 0) {
@@ -1527,6 +1513,7 @@ export function createCityWorld(
       const tierChanged = nextRegion.tier !== currentTier;
 
       currentRegionState = nextRegion;
+      currentWorldProjection = projectRegionToWorld(nextRegion);
       currentTier = nextRegion.tier;
 
       if (tierChanged) applyTierAtmosphere(nextRegion.tier);
