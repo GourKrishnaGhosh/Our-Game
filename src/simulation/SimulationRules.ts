@@ -230,10 +230,23 @@ export function calculateDailyBudget(region: CityRegionState): DailyBudgetReport
   const residentialBlocks = region.grid.filter(
     (block) => block.unlocked && block.quarter === "residential_ne"
   ).length;
-  const taxIncome = 180 + residentialBlocks * 18 + region.upgrades.workers * 40;
-  const tradeIncome = commercialBlocks * 35 + region.upgrades.transit * 65;
-  const operatingCosts = 140 + region.upgrades.workers * 55 + region.upgrades.transit * 35;
-  const maintenanceCosts = 35 + region.upgrades.infrastructure * 45;
+  // Upgrade levels now have distinct recurring economic roles:
+  // infrastructure raises assessed value but requires maintenance;
+  // transit expands trade throughput; workers increase tax output efficiently.
+  const taxIncome =
+    180 +
+    residentialBlocks * 18 +
+    region.upgrades.workers * 55 +
+    region.upgrades.infrastructure * 20;
+  const tradeIncome =
+    commercialBlocks * 35 +
+    region.upgrades.transit * 90;
+  const operatingCosts =
+    140 +
+    region.upgrades.workers * 45 +
+    region.upgrades.transit * 55;
+  const maintenanceCosts =
+    35 + region.upgrades.infrastructure * 35;
   return {
     taxIncome,
     tradeIncome,
@@ -250,11 +263,21 @@ export function advanceCityDay(save: LivingRealmSave): {
   const region = save.regions[save.activeRegionId];
   const report = calculateDailyBudget(region);
   const canCoverCosts = region.metrics.cash + report.netBalance >= 0;
+  const infrastructureDividend = Math.floor(region.upgrades.infrastructure / 2);
+  const workforceMomentum = Math.floor(region.upgrades.workers / 2);
   const nextMetrics: CoreMetrics = {
     ...region.metrics,
     cash: Math.max(0, region.metrics.cash + report.netBalance),
-    stability: clamp(region.metrics.stability + (canCoverCosts ? 1 : -2)),
-    trust: clamp(region.metrics.trust + (canCoverCosts ? 1 : -2)),
+    // Reliable infrastructure improves public confidence over time; an
+    // adequately staffed city converts investment into civic momentum.
+    stability: clamp(
+      region.metrics.stability + (canCoverCosts ? 1 : -2) + infrastructureDividend
+    ),
+    trust: clamp(
+      region.metrics.trust + (canCoverCosts ? 1 : -2) + infrastructureDividend
+    ),
+    momentum: clamp(region.metrics.momentum + workforceMomentum),
+    reputation: region.metrics.reputation + (region.upgrades.transit >= 4 ? 1 : 0),
   };
   const updatedRegion: CityRegionState = {
     ...region,
