@@ -1,4 +1,3 @@
-import { GoogleGenAI } from "@google/genai";
 import type {
   AdvisorChoice,
   CityPillars,
@@ -11,12 +10,6 @@ import type {
 } from "../types/council";
 
 const CACHE_PREFIX = "living_city_scenario_en_v1_";
-const WATERFALL_MODELS = [
-  "gemini-3.5-flash-lite",
-  "gemini-2.5-flash-lite",
-  "gemini-3.6-flash",
-  "gemini-2.5-flash",
-];
 
 const PALETTE_POOL: DynamicPalette[] = [
   {
@@ -259,11 +252,6 @@ export function buildLocalFallbackScenario(dilemma: string): ScenarioBlueprint {
   };
 }
 
-function getApiKeyFromEnv(): string | undefined {
-  const env = import.meta.env as Record<string, string | undefined>;
-  return env.VITE_GEMINI_API_KEY || env.GEMINI_API_KEY;
-}
-
 export async function generateScenarioBlueprint(dilemma: string): Promise<ScenarioBlueprint> {
   const normalized = dilemma.trim() || "Should I commit to this high-stakes move right now?";
   const cacheKey = `${CACHE_PREFIX}${hashSeed(normalized.toLowerCase())}`;
@@ -280,145 +268,111 @@ export async function generateScenarioBlueprint(dilemma: string): Promise<Scenar
     // Ignore storage read errors
   }
 
-  const apiKey = getApiKeyFromEnv();
-  if (!apiKey) {
-    return buildLocalFallbackScenario(normalized);
-  }
-
-  const ai = new GoogleGenAI({ apiKey });
   const base = buildLocalFallbackScenario(normalized);
 
-  const prompt = `You are designing a 3-district Kurzgesagt-style 3D dilemma tycoon scenario in English for: "${normalized}".
-Return ONLY valid JSON matching this exact shape (no markdown):
-{
-  "palette": {
-    "baseGround": "#hex",
-    "shadowTone": "#hex",
-    "balancedAccent": "#hex",
-    "tensionAccent": "#hex",
-    "hazardColor": "#hex",
-    "skylineGlow": "#hex",
-    "fogColor": "#hex"
-  },
-  "d1Question": "sharp opening question",
-  "d1A": "grounded choice A label",
-  "d1B": "risky/fast choice B label",
-  "d2Question": "midtown trade-off question",
-  "d2A": "grounded choice A label",
-  "d2B": "risky/fast choice B label",
-  "d3Question": "final skyline commitment question",
-  "d3A": "grounded choice A label",
-  "d3B": "risky/fast choice B label",
-  "holdingConclusion": "concise verdict on what holds up",
-  "hiddenTradeOff": "key trade-off to watch",
-  "nextStep": "concrete immediate next step"
-}`;
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
 
-  for (const model of WATERFALL_MODELS) {
-    try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 5500);
+    const res = await fetch("/api/scenario", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ dilemma: normalized }),
+      signal: controller.signal,
+    });
+    clearTimeout(timer);
 
-      const res = await ai.models.generateContent({
-        model,
-        contents: prompt,
-        config: { responseMimeType: "application/json" },
-      });
-      clearTimeout(timer);
-
-      const raw = res.text?.trim();
-      if (!raw) continue;
-
-      const parsed = JSON.parse(raw) as Record<string, unknown>;
-      const p = (parsed.palette ?? {}) as Partial<DynamicPalette>;
-
-      const merged: ScenarioBlueprint = {
-        ...base,
-        palette: {
-          baseGround: typeof p.baseGround === "string" ? p.baseGround : base.palette.baseGround,
-          shadowTone: typeof p.shadowTone === "string" ? p.shadowTone : base.palette.shadowTone,
-          balancedAccent:
-            typeof p.balancedAccent === "string" ? p.balancedAccent : base.palette.balancedAccent,
-          tensionAccent:
-            typeof p.tensionAccent === "string" ? p.tensionAccent : base.palette.tensionAccent,
-          hazardColor: typeof p.hazardColor === "string" ? p.hazardColor : base.palette.hazardColor,
-          skylineGlow: typeof p.skylineGlow === "string" ? p.skylineGlow : base.palette.skylineGlow,
-          fogColor: typeof p.fogColor === "string" ? p.fogColor : base.palette.fogColor,
-        },
-        districts: [
-          {
-            ...base.districts[0],
-            promptQuestion:
-              typeof parsed.d1Question === "string" ? parsed.d1Question : base.districts[0].promptQuestion,
-            choices: [
-              {
-                ...base.districts[0].choices[0],
-                label: typeof parsed.d1A === "string" ? parsed.d1A : base.districts[0].choices[0].label,
-              },
-              {
-                ...base.districts[0].choices[1],
-                label: typeof parsed.d1B === "string" ? parsed.d1B : base.districts[0].choices[1].label,
-              },
-            ],
-          },
-          {
-            ...base.districts[1],
-            promptQuestion:
-              typeof parsed.d2Question === "string" ? parsed.d2Question : base.districts[1].promptQuestion,
-            choices: [
-              {
-                ...base.districts[1].choices[0],
-                label: typeof parsed.d2A === "string" ? parsed.d2A : base.districts[1].choices[0].label,
-              },
-              {
-                ...base.districts[1].choices[1],
-                label: typeof parsed.d2B === "string" ? parsed.d2B : base.districts[1].choices[1].label,
-              },
-            ],
-          },
-          {
-            ...base.districts[2],
-            promptQuestion:
-              typeof parsed.d3Question === "string" ? parsed.d3Question : base.districts[2].promptQuestion,
-            choices: [
-              {
-                ...base.districts[2].choices[0],
-                label: typeof parsed.d3A === "string" ? parsed.d3A : base.districts[2].choices[0].label,
-              },
-              {
-                ...base.districts[2].choices[1],
-                label: typeof parsed.d3B === "string" ? parsed.d3B : base.districts[2].choices[1].label,
-              },
-            ],
-          },
-        ],
-        finalSynthesis: {
-          holdingConclusion:
-            typeof parsed.holdingConclusion === "string"
-              ? parsed.holdingConclusion
-              : base.finalSynthesis.holdingConclusion,
-          hiddenTradeOff:
-            typeof parsed.hiddenTradeOff === "string"
-              ? parsed.hiddenTradeOff
-              : base.finalSynthesis.hiddenTradeOff,
-          nextStep: typeof parsed.nextStep === "string" ? parsed.nextStep : base.finalSynthesis.nextStep,
-        },
-        source: "gemini",
-      };
-
-      try {
-        localStorage.setItem(cacheKey, JSON.stringify(merged));
-      } catch {
-        // Ignore storage quota errors
-      }
-
-      return merged;
-    } catch {
-      // Fail over seamlessly to the next free model in the waterfall
+    if (!res.ok) {
+      return base;
     }
-  }
 
-  return base;
+    const parsed = (await res.json()) as Record<string, unknown>;
+    const p = (parsed.palette ?? {}) as Partial<DynamicPalette>;
+
+    const merged: ScenarioBlueprint = {
+      ...base,
+      palette: {
+        baseGround: typeof p.baseGround === "string" ? p.baseGround : base.palette.baseGround,
+        shadowTone: typeof p.shadowTone === "string" ? p.shadowTone : base.palette.shadowTone,
+        balancedAccent:
+          typeof p.balancedAccent === "string" ? p.balancedAccent : base.palette.balancedAccent,
+        tensionAccent:
+          typeof p.tensionAccent === "string" ? p.tensionAccent : base.palette.tensionAccent,
+        hazardColor: typeof p.hazardColor === "string" ? p.hazardColor : base.palette.hazardColor,
+        skylineGlow: typeof p.skylineGlow === "string" ? p.skylineGlow : base.palette.skylineGlow,
+        fogColor: typeof p.fogColor === "string" ? p.fogColor : base.palette.fogColor,
+      },
+      districts: [
+        {
+          ...base.districts[0],
+          promptQuestion:
+            typeof parsed.d1Question === "string" ? parsed.d1Question : base.districts[0].promptQuestion,
+          choices: [
+            {
+              ...base.districts[0].choices[0],
+              label: typeof parsed.d1A === "string" ? parsed.d1A : base.districts[0].choices[0].label,
+            },
+            {
+              ...base.districts[0].choices[1],
+              label: typeof parsed.d1B === "string" ? parsed.d1B : base.districts[0].choices[1].label,
+            },
+          ],
+        },
+        {
+          ...base.districts[1],
+          promptQuestion:
+            typeof parsed.d2Question === "string" ? parsed.d2Question : base.districts[1].promptQuestion,
+          choices: [
+            {
+              ...base.districts[1].choices[0],
+              label: typeof parsed.d2A === "string" ? parsed.d2A : base.districts[1].choices[0].label,
+            },
+            {
+              ...base.districts[1].choices[1],
+              label: typeof parsed.d2B === "string" ? parsed.d2B : base.districts[1].choices[1].label,
+            },
+          ],
+        },
+        {
+          ...base.districts[2],
+          promptQuestion:
+            typeof parsed.d3Question === "string" ? parsed.d3Question : base.districts[2].promptQuestion,
+          choices: [
+            {
+              ...base.districts[2].choices[0],
+              label: typeof parsed.d3A === "string" ? parsed.d3A : base.districts[2].choices[0].label,
+            },
+            {
+              ...base.districts[2].choices[1],
+              label: typeof parsed.d3B === "string" ? parsed.d3B : base.districts[2].choices[1].label,
+            },
+          ],
+        },
+      ],
+      finalSynthesis: {
+        holdingConclusion:
+          typeof parsed.holdingConclusion === "string"
+            ? parsed.holdingConclusion
+            : base.finalSynthesis.holdingConclusion,
+        hiddenTradeOff:
+          typeof parsed.hiddenTradeOff === "string"
+            ? parsed.hiddenTradeOff
+            : base.finalSynthesis.hiddenTradeOff,
+        nextStep: typeof parsed.nextStep === "string" ? parsed.nextStep : base.finalSynthesis.nextStep,
+      },
+      source: "gemini",
+    };
+
+    try {
+      localStorage.setItem(cacheKey, JSON.stringify(merged));
+    } catch {
+      // Ignore storage quota errors
+    }
+
+    return merged;
+  } catch {
+    return base;
+  }
 }
 
 export function applyChoiceToPillars(

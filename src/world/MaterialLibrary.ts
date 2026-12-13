@@ -1,4 +1,4 @@
-﻿import * as THREE from "three";
+import * as THREE from "three";
 import { createTownTextureAtlas, type TownTextureAtlas } from "./TownTexturePack";
 
 export interface StylizedMaterialSet {
@@ -12,6 +12,8 @@ export interface StylizedMaterialSet {
   brickTerracotta: THREE.MeshStandardMaterial;
   stuccoCream: THREE.MeshStandardMaterial;
   stuccoSand: THREE.MeshStandardMaterial;
+  clinicWhite: THREE.MeshStandardMaterial;
+  slateRoof: THREE.MeshStandardMaterial;
   glassTower: THREE.MeshStandardMaterial;
   glassWindow: THREE.MeshStandardMaterial;
   solarPanel: THREE.MeshStandardMaterial;
@@ -24,6 +26,12 @@ export interface StylizedMaterialSet {
   foliageGold: THREE.MeshStandardMaterial;
   protestCrimson: THREE.MeshStandardMaterial;
   monumentBrass: THREE.MeshStandardMaterial;
+  crosswalkStripe: THREE.MeshStandardMaterial;
+  zoneCommercial: THREE.MeshStandardMaterial;
+  zoneResidential: THREE.MeshStandardMaterial;
+  zonePark: THREE.MeshStandardMaterial;
+  zoneTransit: THREE.MeshStandardMaterial;
+  zoneLocked: THREE.MeshStandardMaterial;
   dispose: () => void;
 }
 
@@ -41,17 +49,17 @@ export function createStylizedMaterialSet(): StylizedMaterialSet {
       map: atlas.grassMap,
       bumpMap: atlas.grassBump,
       bumpScale: 0.08,
-      roughness: 0.86,
+      roughness: 0.88,
       metalness: 0.02,
     })
   );
 
   const outskirtsSoil = track(
     new THREE.MeshStandardMaterial({
-      map: atlas.stuccoMap,
-      bumpMap: atlas.stuccoBump,
+      map: atlas.grassMap,
+      bumpMap: atlas.grassBump,
       bumpScale: 0.09,
-      color: "#C4A67A",
+      color: "#9BAA72",
       roughness: 0.9,
       metalness: 0.02,
     })
@@ -73,7 +81,8 @@ export function createStylizedMaterialSet(): StylizedMaterialSet {
       map: atlas.asphaltMap,
       bumpMap: atlas.asphaltBump,
       bumpScale: 0.08,
-      roughness: 0.8,
+      color: "#4B525C",
+      roughness: 0.82,
       metalness: 0.05,
     })
   );
@@ -91,7 +100,7 @@ export function createStylizedMaterialSet(): StylizedMaterialSet {
       map: atlas.sidewalkMap,
       bumpMap: atlas.sidewalkBump,
       bumpScale: 0.06,
-      color: "#DFD7C8",
+      color: "#DDD5C7",
       roughness: 0.78,
       metalness: 0.03,
     })
@@ -141,27 +150,43 @@ export function createStylizedMaterialSet(): StylizedMaterialSet {
     })
   );
 
+  const clinicWhite = track(
+    new THREE.MeshStandardMaterial({
+      color: "#F4F7FA",
+      roughness: 0.55,
+      metalness: 0.06,
+    })
+  );
+
+  const slateRoof = track(
+    new THREE.MeshStandardMaterial({
+      color: "#434C59",
+      roughness: 0.68,
+      metalness: 0.14,
+    })
+  );
+
   const glassTower = track(
     new THREE.MeshStandardMaterial({
       color: "#6FA6C4",
-      roughness: 0.18,
-      metalness: 0.62,
+      roughness: 0.16,
+      metalness: 0.68,
     })
   );
 
   const glassWindow = track(
     new THREE.MeshStandardMaterial({
       map: atlas.windowMap,
-      roughness: 0.24,
-      metalness: 0.35,
+      roughness: 0.22,
+      metalness: 0.42,
     })
   );
 
   const solarPanel = track(
     new THREE.MeshStandardMaterial({
       map: atlas.solarMap,
-      roughness: 0.25,
-      metalness: 0.5,
+      roughness: 0.24,
+      metalness: 0.55,
     })
   );
 
@@ -179,8 +204,8 @@ export function createStylizedMaterialSet(): StylizedMaterialSet {
   const metalSteel = track(
     new THREE.MeshStandardMaterial({
       color: "#7E8999",
-      roughness: 0.36,
-      metalness: 0.75,
+      roughness: 0.34,
+      metalness: 0.78,
     })
   );
 
@@ -195,9 +220,9 @@ export function createStylizedMaterialSet(): StylizedMaterialSet {
   const waterFountain = track(
     new THREE.MeshStandardMaterial({
       map: atlas.waterMap,
-      color: "#69BDD6",
-      roughness: 0.16,
-      metalness: 0.22,
+      color: "#5BB8D4",
+      roughness: 0.14,
+      metalness: 0.24,
     })
   );
 
@@ -207,7 +232,7 @@ export function createStylizedMaterialSet(): StylizedMaterialSet {
       bumpMap: atlas.grassBump,
       bumpScale: 0.08,
       color: "#679C48",
-      roughness: 0.74,
+      roughness: 0.76,
       metalness: 0.02,
     })
   );
@@ -218,7 +243,7 @@ export function createStylizedMaterialSet(): StylizedMaterialSet {
       bumpMap: atlas.grassBump,
       bumpScale: 0.08,
       color: "#82A34C",
-      roughness: 0.76,
+      roughness: 0.78,
       metalness: 0.02,
     })
   );
@@ -229,26 +254,57 @@ export function createStylizedMaterialSet(): StylizedMaterialSet {
       bumpMap: atlas.grassBump,
       bumpScale: 0.08,
       color: "#C4A349",
-      roughness: 0.76,
+      roughness: 0.78,
       metalness: 0.03,
     })
   );
 
   const protestCrimson = track(
     new THREE.MeshStandardMaterial({
-      color: "#B9382E",
-      roughness: 0.66,
+      color: "#C93B30",
+      roughness: 0.58,
       metalness: 0.08,
     })
   );
 
   const monumentBrass = track(
     new THREE.MeshStandardMaterial({
-      color: "#C9A24D",
-      roughness: 0.32,
-      metalness: 0.72,
+      color: "#D4AA52",
+      roughness: 0.28,
+      metalness: 0.78,
     })
   );
+
+  const crosswalkStripe = track(
+    new THREE.MeshStandardMaterial({
+      color: "#F3EFE4",
+      roughness: 0.7,
+      metalness: 0.02,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    })
+  );
+
+  const makeZoneOverlay = (hex: string, opacity: number) =>
+    track(
+      new THREE.MeshStandardMaterial({
+        color: hex,
+        transparent: true,
+        opacity,
+        roughness: 0.85,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+        polygonOffsetUnits: -2,
+      })
+    );
+
+  const zoneCommercial = makeZoneOverlay("#38BDF8", 0.26);
+  const zoneResidential = makeZoneOverlay("#4ADE80", 0.24);
+  const zonePark = makeZoneOverlay("#22C55E", 0.24);
+  const zoneTransit = makeZoneOverlay("#FBBF24", 0.24);
+  const zoneLocked = makeZoneOverlay("#64748B", 0.14);
 
   return {
     groundGrass,
@@ -261,6 +317,8 @@ export function createStylizedMaterialSet(): StylizedMaterialSet {
     brickTerracotta,
     stuccoCream,
     stuccoSand,
+    clinicWhite,
+    slateRoof,
     glassTower,
     glassWindow,
     solarPanel,
@@ -273,6 +331,12 @@ export function createStylizedMaterialSet(): StylizedMaterialSet {
     foliageGold,
     protestCrimson,
     monumentBrass,
+    crosswalkStripe,
+    zoneCommercial,
+    zoneResidential,
+    zonePark,
+    zoneTransit,
+    zoneLocked,
     dispose: () => {
       materials.forEach((m) => m.dispose());
       atlas.dispose();
