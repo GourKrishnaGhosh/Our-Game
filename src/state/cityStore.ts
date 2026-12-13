@@ -401,6 +401,16 @@ export function applyTierAndUpgradesToGrid(
   });
 }
 
+/** Single derivation point for tier and all grid features driven by progression/upgrades. */
+export function deriveRegionProgression(region: CityRegionState): CityRegionState {
+  const tier = computeCityTier(region);
+  const withTier = { ...region, tier };
+  return {
+    ...withTier,
+    grid: applyTierAndUpgradesToGrid(withTier),
+  };
+}
+
 export interface DailyBudgetReport {
   taxIncome: number;
   tradeIncome: number;
@@ -449,13 +459,7 @@ export function advanceCityDay(save: LivingRealmSave): {
     contracts: createDailyContracts(region.id),
   };
   // Daily economic effects can move the region across a tier threshold.
-  // Recompute progression and derived block features in the same state transition.
-  const nextTier = computeCityTier(updatedRegion);
-  const progressedRegion: CityRegionState = {
-    ...updatedRegion,
-    tier: nextTier,
-    grid: applyTierAndUpgradesToGrid({ ...updatedRegion, tier: nextTier }),
-  };
+  const progressedRegion = deriveRegionProgression(updatedRegion);
   return {
     report,
     save: {
@@ -541,11 +545,9 @@ export function applyChronicleResolution(
     chronicle: [fullEntry, ...region.chronicle],
   };
 
-  const nextTier = computeCityTier(updatedRegionDraft);
-  const nextGrid = applyTierAndUpgradesToGrid({
-    ...updatedRegionDraft,
-    tier: nextTier,
-  });
+  const progressedRegion = deriveRegionProgression(updatedRegionDraft);
+  const nextTier = progressedRegion.tier;
+  const nextGrid = [...progressedRegion.grid];
 
   if (fullEntry.erectedMonument) {
     const m = fullEntry.erectedMonument;
