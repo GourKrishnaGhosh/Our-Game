@@ -1,10 +1,9 @@
-import { GoogleGenAI, Type, type Schema } from "@google/genai";
 import type {
-  ChronicleEntry,
   CityRegionState,
   CoreMetrics,
   FactionId,
   GovernorProfile,
+  WorldEffectDelta,
 } from "../types/city";
 
 export interface DilemmaOption {
@@ -29,80 +28,6 @@ export interface GeneratedDilemma {
   chronicleEcho: string | null;
   options: [DilemmaOption, DilemmaOption, DilemmaOption];
   source: "gemini" | "fallback";
-}
-
-const GEMINI_MODELS = [
-  "gemini-3.5-flash-lite",
-  "gemini-2.5-flash-lite",
-  "gemini-3.6-flash",
-  "gemini-2.5-flash",
-];
-
-const dilemmaSchema: Schema = {
-  type: Type.OBJECT,
-  properties: {
-    question: { type: Type.STRING },
-    councilContext: { type: Type.STRING },
-    chronicleEcho: { type: Type.STRING, nullable: true },
-    options: {
-      type: Type.ARRAY,
-      items: {
-        type: Type.OBJECT,
-        properties: {
-          id: { type: Type.STRING, enum: ["A", "B", "C"] },
-          stanceLabel: { type: Type.STRING },
-          summary: { type: Type.STRING },
-          advisorPushback: { type: Type.STRING },
-          consequenceSummary: { type: Type.STRING },
-          cashDelta: { type: Type.NUMBER },
-          reputationDelta: { type: Type.NUMBER },
-          momentumDelta: { type: Type.NUMBER },
-          stabilityDelta: { type: Type.NUMBER },
-          trustDelta: { type: Type.NUMBER },
-          guildLoyaltyDelta: { type: Type.NUMBER },
-          commonsLoyaltyDelta: { type: Type.NUMBER },
-          directorateLoyaltyDelta: { type: Type.NUMBER },
-          monumentTitle: { type: Type.STRING, nullable: true },
-          monumentInscription: { type: Type.STRING, nullable: true },
-        },
-        required: [
-          "id",
-          "stanceLabel",
-          "summary",
-          "advisorPushback",
-          "consequenceSummary",
-          "cashDelta",
-          "reputationDelta",
-          "momentumDelta",
-          "stabilityDelta",
-          "trustDelta",
-          "guildLoyaltyDelta",
-          "commonsLoyaltyDelta",
-          "directorateLoyaltyDelta",
-        ],
-      },
-    },
-  },
-  required: ["question", "councilContext", "options"],
-};
-
-// Browser bundles are public: never read a provider secret from Vite env here.
-// AI generation stays on the deterministic fallback until a server-side proxy is added.
-function getApiKey(): undefined {
-  return undefined;
-}
-
-function buildChronicleMemorySummary(chronicle: ChronicleEntry[]): string {
-  if (chronicle.length === 0) {
-    return "No prior decrees recorded in this city yet.";
-  }
-  return chronicle
-    .slice(0, 5)
-    .map(
-      (item, idx) =>
-        `#${idx + 1} (Day ${item.day}): Question "${item.question}" -> Chose "${item.chosenStance}" (${item.consequenceSummary})`
-    )
-    .join(" | ");
 }
 
 export function buildFallbackDilemma(
@@ -144,6 +69,7 @@ export function buildFallbackDilemma(
           stability: -5,
           trust: -7,
         },
+        worldEffects: { weather: "smog", weatherDays: 2, pollution: 10, waterSecurity: -4, greenery: -8, cleanliness: -6, energySecurity: -3, floodRisk: 5, publicHealth: -6 },
         factionDelta: {
           guild: 12,
           commons: -8,
@@ -165,6 +91,7 @@ export function buildFallbackDilemma(
           stability: 10,
           trust: 12,
         },
+        worldEffects: { weather: "clear", weatherDays: 2, pollution: -5, waterSecurity: 4, greenery: 8, cleanliness: 7, energySecurity: 4, floodRisk: -4, publicHealth: 7 },
         factionDelta: {
           guild: -8,
           commons: 12,
@@ -190,6 +117,7 @@ export function buildFallbackDilemma(
           stability: 6,
           trust: 5,
         },
+        worldEffects: { weather: "cloudy", weatherDays: 1, pollution: -2, waterSecurity: 2, greenery: 3, cleanliness: 2, energySecurity: 2, floodRisk: -2, publicHealth: 3 },
         factionDelta: {
           guild: 3,
           commons: 4,
