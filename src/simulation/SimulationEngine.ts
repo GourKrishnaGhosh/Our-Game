@@ -3,7 +3,6 @@ import {
   advanceCityDay,
   applyChronicleResolution,
   calculateDailyBudget,
-  computeCityTier,
   deriveRegionProgression,
   getUpgradeCost,
   refreshDailyQuota,
