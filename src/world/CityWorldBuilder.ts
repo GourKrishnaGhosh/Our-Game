@@ -1502,7 +1502,9 @@ export function createCityWorld(
         actor.waypointIndex = (actor.waypointIndex + 1) % actor.waypoints.length;
         actor.pauseTimer = 0.3 + (Math.sin(actor.walkPhase * 2.3 + actor.waypointIndex) + 1) * 0.55;
       } else {
-        const step = Math.min(distance, actor.speed * dt);
+        const weather = currentWorldProjection.environment.weather;
+        const weatherSlowdown = weather === "storm" ? 0.45 : weather === "rain" ? 0.72 : weather === "heatwave" ? 0.82 : weather === "smog" ? 0.9 : 1;
+        const step = Math.min(distance, actor.speed * weatherSlowdown * dt);
         actor.mesh.position.x += (dx / distance) * step;
         actor.mesh.position.z += (dz / distance) * step;
         actor.mesh.rotation.y = Math.atan2(dx, dz);
@@ -1553,7 +1555,10 @@ export function createCityWorld(
         }
       }
 
-      actor.distance += actor.direction * actor.speed * speedScale * protestSlowdown * dt;
+      const weather = currentWorldProjection.environment.weather;
+      const weatherSlowdown = weather === "storm" ? 0.4 : weather === "rain" ? 0.7 : weather === "heatwave" ? 0.82 : weather === "smog" ? 0.9 : 1;
+      const floodSlowdown = currentWorldProjection.environment.floodRisk >= 75 ? 0.55 : 1;
+      actor.distance += actor.direction * actor.speed * speedScale * protestSlowdown * weatherSlowdown * floodSlowdown * dt;
       if (actor.distance >= actor.routeLength) {
         actor.distance = actor.routeLength;
         actor.direction = -1;
