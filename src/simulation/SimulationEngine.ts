@@ -2,9 +2,9 @@ import type { ChronicleEntry, CityRegionState, LivingRealmSave, RegionId, Upgrad
 import {
   advanceCityDay,
   applyChronicleResolution,
-  applyTierAndUpgradesToGrid,
   calculateDailyBudget,
   computeCityTier,
+  deriveRegionProgression,
   getUpgradeCost,
   refreshDailyQuota,
 } from "../state/cityStore";
@@ -40,8 +40,7 @@ export function purchaseUpgrade(save: LivingRealmSave, category: UpgradeCategory
     reputation: region.metrics.reputation + (category === "workers" ? 2 : category === "transit" ? 1 : 0),
   };
   const draft = { ...region, upgrades, metrics };
-  const tier = computeCityTier(draft);
-  const nextRegion = { ...draft, tier, grid: applyTierAndUpgradesToGrid({ ...draft, tier }) };
+  const nextRegion = deriveRegionProgression(draft);
   return { ok: true, save: replaceActiveRegion(save, nextRegion), message: `${category} upgraded to level ${level + 1}.` };
 }
 
@@ -71,12 +70,7 @@ export function claimContract(
     },
   };
   // Contract rewards can unlock a new tier; keep the tier and grid projection atomic.
-  const nextTier = computeCityTier(updatedRegion);
-  const nextRegion: CityRegionState = {
-    ...updatedRegion,
-    tier: nextTier,
-    grid: applyTierAndUpgradesToGrid({ ...updatedRegion, tier: nextTier }),
-  };
+  const nextRegion = deriveRegionProgression(updatedRegion);
   return { ok: true, save: replaceActiveRegion(save, nextRegion), message: `Contract completed: +${contract.cashReward} and +${contract.reputationReward} reputation.` };
 }
 
