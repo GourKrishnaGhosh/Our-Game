@@ -18,6 +18,7 @@ import type { PreviewTierOption } from "./PrototypePreviewControl";
 
 export interface CityWorldCallbacks {
   onSelectBlock?: (row: number, col: number) => void;
+  onInspectLandmark?: (landmarkId: string) => void;
 }
 
 export interface CityWorldController {
@@ -132,6 +133,7 @@ export function createCityWorld(
   scene.add(townGroup);
   const blockHitMeshes: THREE.Object3D[] = [];
   const townHitMeshes: THREE.Object3D[] = [];
+  const landmarkHitMeshes: THREE.Object3D[] = [];
   const prototypeHitMeshes: THREE.Object3D[] = [];
 
   const prototypeGroup = new THREE.Group();
@@ -409,6 +411,7 @@ export function createCityWorld(
   const rebuildTown = (region: CityRegionState) => {
     const world = currentWorldProjection;
     pedestrianActors.length = 0;
+    landmarkHitMeshes.length = 0;
     roadCorridors.length = 0;
     while (townGroup.children.length > 0) {
       townGroup.remove(townGroup.children[0]);
@@ -485,6 +488,8 @@ export function createCityWorld(
 
     const fountain = buildStoneFountain(mats, world.tier);
     fountain.position.set(sqCenterX + 1.5, 0.1, sqCenterZ + 0.5);
+    fountain.userData.landmarkId = "central_fountain";
+    landmarkHitMeshes.push(fountain);
     townGroup.add(fountain);
 
     const westTree = buildStylizedTree(mats, "starter", 1.55, seed + 11);
@@ -1363,6 +1368,21 @@ export function createCityWorld(
     pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
     pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
     raycaster.setFromCamera(pointer, camera);
+    if (callbacks.onInspectLandmark && landmarkHitMeshes.length > 0) {
+      const landmarkHits = raycaster.intersectObjects(landmarkHitMeshes, true);
+      if (landmarkHits.length > 0) {
+        let object: THREE.Object3D | null = landmarkHits[0].object;
+        while (object && typeof object.userData.landmarkId !== "string") {
+          object = object.parent;
+        }
+        const landmarkId = object?.userData.landmarkId;
+        if (typeof landmarkId === "string") {
+          callbacks.onInspectLandmark(landmarkId);
+          return;
+        }
+      }
+    }
+
     const hits = raycaster.intersectObjects(blockHitMeshes, false);
     if (hits.length > 0) {
       const data = hits[0].object.userData as { row?: number; col?: number };
