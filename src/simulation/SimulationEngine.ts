@@ -1,4 +1,4 @@
-import type { ChronicleEntry, CityRegionState, LivingRealmSave, UpgradeCategory } from "../types/city";
+import type { ChronicleEntry, CityRegionState, LivingRealmSave, RegionId, UpgradeCategory } from "../types/city";
 import {
   advanceCityDay,
   applyChronicleResolution,
@@ -6,6 +6,7 @@ import {
   calculateDailyBudget,
   computeCityTier,
   getUpgradeCost,
+  refreshDailyQuota,
 } from "../state/cityStore";
 import type { DailyBudgetReport } from "../state/cityStore";
 
@@ -87,4 +88,29 @@ export function advanceSimulationDay(save: LivingRealmSave): { save: LivingRealm
 
 export function previewDailyBudget(save: LivingRealmSave): DailyBudgetReport {
   return calculateDailyBudget(save.regions[save.activeRegionId]);
+}
+
+/** Record a generated Council prompt once, at generation time, not when resolved. */
+export function recordCouncilQuestion(save: LivingRealmSave): LivingRealmSave {
+  if (save.judgeDemoMode) return save;
+  const quota = refreshDailyQuota(save.quota);
+  if (quota.questionsUsed >= quota.maxQuestionsPerDay) return { ...save, quota };
+  return {
+    ...save,
+    quota: { ...quota, questionsUsed: quota.questionsUsed + 1 },
+    lastSavedAt: Date.now(),
+  };
+}
+
+/** Switches the active region only when it is unlocked or demo access is enabled. */
+export function switchActiveRegion(save: LivingRealmSave, regionId: RegionId): SimulationResult {
+  const target = save.regions[regionId];
+  if (!target || (!target.unlocked && !save.judgeDemoMode)) {
+    return { ok: false, save, message: "That region is still locked." };
+  }
+  return {
+    ok: true,
+    save: { ...save, activeRegionId: regionId, lastSavedAt: Date.now() },
+    message: `Now governing ${target.name}.`,
+  };
 }
