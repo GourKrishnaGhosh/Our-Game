@@ -313,6 +313,14 @@ export function App() {
         <div className="text-xs font-semibold text-amber-100">
           CASH: {activeRegion.metrics.cash.toLocaleString()}
         </div>
+        <div className="mt-1 border-t border-white/10 pt-1.5 grid grid-cols-2 gap-x-3 gap-y-1 text-[10px] font-semibold uppercase tracking-wide">
+          <span className="text-sky-200">Weather: {environment.weather.replace("_", " ")}</span>
+          <span className="text-orange-200">Pollution: {environment.pollution}/100</span>
+          <span className="text-cyan-200">Water: {environment.waterSecurity}/100</span>
+          <span className="text-emerald-200">Greenery: {environment.greenery}/100</span>
+          <span className="text-amber-200">Flood risk: {environment.floodRisk}/100</span>
+          <span className="text-rose-200">Public health: {environment.publicHealth}/100</span>
+        </div>
       </div>
 
       <div className="absolute top-[5.6rem] left-3 z-20 flex items-center gap-2">
