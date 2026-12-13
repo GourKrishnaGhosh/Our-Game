@@ -228,34 +228,34 @@ export function createStylizedMaterialSet(): StylizedMaterialSet {
 
   const foliageLush = track(
     new THREE.MeshStandardMaterial({
-      map: atlas.grassMap,
-      bumpMap: atlas.grassBump,
-      bumpScale: 0.08,
-      color: "#679C48",
-      roughness: 0.76,
-      metalness: 0.02,
+      map: atlas.foliageLushMap,
+      bumpMap: atlas.foliageBump,
+      bumpScale: 0.035,
+      color: "#FFFFFF",
+      roughness: 0.9,
+      metalness: 0,
     })
   );
 
   const foliageOlive = track(
     new THREE.MeshStandardMaterial({
-      map: atlas.grassMap,
-      bumpMap: atlas.grassBump,
-      bumpScale: 0.08,
-      color: "#82A34C",
-      roughness: 0.78,
-      metalness: 0.02,
+      map: atlas.foliageOliveMap,
+      bumpMap: atlas.foliageBump,
+      bumpScale: 0.035,
+      color: "#FFFFFF",
+      roughness: 0.91,
+      metalness: 0,
     })
   );
 
   const foliageGold = track(
     new THREE.MeshStandardMaterial({
-      map: atlas.grassMap,
-      bumpMap: atlas.grassBump,
-      bumpScale: 0.08,
-      color: "#C4A349",
-      roughness: 0.78,
-      metalness: 0.03,
+      map: atlas.foliageGoldMap,
+      bumpMap: atlas.foliageBump,
+      bumpScale: 0.035,
+      color: "#FFFFFF",
+      roughness: 0.91,
+      metalness: 0,
     })
   );
 
