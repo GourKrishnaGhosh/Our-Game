@@ -126,7 +126,7 @@ export function createCityWorld(
   scene.add(rainField);
 
   const applyEnvironmentAtmosphere = (source?: Partial<CityEnvironment>) => {
-    const environment = normalizeEnvironment(source);
+    const environment = normalizeEnvironment(source, currentRegionState.id);
     const presets: Record<CityEnvironment["weather"], { sky: string; sun: string; sunIntensity: number; hemi: number; fog: number }> = {
       clear: { sky: "#DCE9E4", sun: "#FFF0D2", sunIntensity: 1.82, hemi: 1.18, fog: 0.0018 },
       cloudy: { sky: "#BAC8D0", sun: "#E7E1D4", sunIntensity: 1.28, hemi: 1.02, fog: 0.0026 },
