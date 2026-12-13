@@ -91,7 +91,8 @@ export interface ChronicleEntry {
   advisorPushback: string;
   consequenceSummary: string;
   pillarDelta: Partial<CoreMetrics>;
-  factionDelta: Partial<Record<FactionId, number>>;\n  worldEffects?: WorldEffectDelta;
+  factionDelta: Partial<Record<FactionId, number>>;
+  worldEffects?: WorldEffectDelta;
   erectedMonument?: {
     id: string;
     title: string;
@@ -137,7 +138,8 @@ export interface CityRegionState {
   upgrades: DistrictUpgrades;
   grid: CityBlock[];
   contracts: CivicContract[];
-  chronicle: ChronicleEntry[];\n  environment?: CityEnvironment;
+  chronicle: ChronicleEntry[];
+  environment?: CityEnvironment;
 }
 
 export interface GovernorProfile {
