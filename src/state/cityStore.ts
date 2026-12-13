@@ -1,4 +1,5 @@
-﻿import { createDailyContracts, getTodayDateKey, MAX_DAILY_AI_QUESTIONS, refreshDailyQuota } from "../simulation/SimulationRules";
+import { createDailyContracts, getTodayDateKey, MAX_DAILY_AI_QUESTIONS, refreshDailyQuota } from "../simulation/SimulationRules";
+import { createInitialEnvironment } from "../simulation/WorldEnvironment";
 export {
   applyChronicleResolution,
   applyTierAndUpgradesToGrid,
@@ -164,6 +165,7 @@ function createRegionState(
     grid: generate12x12Grid(),
     contracts: createDailyContracts(id),
     chronicle: [],
+    environment: createInitialEnvironment(id),
   };
 }
 
@@ -248,8 +250,16 @@ export function loadRealmSave(): LivingRealmSave {
       persistRealmSave(testSave);
       return testSave;
     }
+    const regions: Record<RegionId, CityRegionState> = {
+      ...parsed.regions,
+      sunlit_valley: { ...parsed.regions.sunlit_valley, environment: parsed.regions.sunlit_valley.environment ?? createInitialEnvironment("sunlit_valley") },
+      coastal_harbor: { ...parsed.regions.coastal_harbor, environment: parsed.regions.coastal_harbor.environment ?? createInitialEnvironment("coastal_harbor") },
+      alpine_hub: { ...parsed.regions.alpine_hub, environment: parsed.regions.alpine_hub.environment ?? createInitialEnvironment("alpine_hub") },
+      arid_oasis: { ...parsed.regions.arid_oasis, environment: parsed.regions.arid_oasis.environment ?? createInitialEnvironment("arid_oasis") },
+    };
     return {
       ...parsed,
+      regions,
       quota: refreshDailyQuota(parsed.quota),
     };
   } catch {
@@ -278,8 +288,16 @@ export function importRealmSaveJson(rawJson: string): LivingRealmSave | null {
     if (parsed?.version !== 2 || !parsed.regions?.sunlit_valley) {
       return null;
     }
+    const hydratedRegions: Record<RegionId, CityRegionState> = {
+      ...parsed.regions,
+      sunlit_valley: { ...parsed.regions.sunlit_valley, environment: parsed.regions.sunlit_valley.environment ?? createInitialEnvironment("sunlit_valley") },
+      coastal_harbor: { ...parsed.regions.coastal_harbor, environment: parsed.regions.coastal_harbor.environment ?? createInitialEnvironment("coastal_harbor") },
+      alpine_hub: { ...parsed.regions.alpine_hub, environment: parsed.regions.alpine_hub.environment ?? createInitialEnvironment("alpine_hub") },
+      arid_oasis: { ...parsed.regions.arid_oasis, environment: parsed.regions.arid_oasis.environment ?? createInitialEnvironment("arid_oasis") },
+    };
     const hydrated: LivingRealmSave = {
       ...parsed,
+      regions: hydratedRegions,
       quota: refreshDailyQuota(parsed.quota),
       lastSavedAt: Date.now(),
       testStartingCashApplied: true,
