@@ -110,6 +110,47 @@ export function createCityWorld(
   groundMesh.position.y = -3;
   groundMesh.receiveShadow = true;
   scene.add(groundMesh);
+  const rainPositions = new Float32Array(320 * 3);
+  for (let i = 0; i < 320; i++) {
+    rainPositions[i * 3] = (Math.random() - 0.5) * 260;
+    rainPositions[i * 3 + 1] = Math.random() * 75;
+    rainPositions[i * 3 + 2] = (Math.random() - 0.5) * 260;
+  }
+  const rainGeometry = new THREE.BufferGeometry();
+  rainGeometry.setAttribute("position", new THREE.BufferAttribute(rainPositions, 3));
+  const rainMaterial = new THREE.PointsMaterial({
+    color: "#C6DCEB", size: 0.75, transparent: true, opacity: 0.55, depthWrite: false,
+  });
+  const rainField = new THREE.Points(rainGeometry, rainMaterial);
+  rainField.visible = false;
+  scene.add(rainField);
+
+  const applyEnvironmentAtmosphere = (source?: Partial<CityEnvironment>) => {
+    const environment = normalizeEnvironment(source);
+    const presets: Record<CityEnvironment["weather"], { sky: string; sun: string; sunIntensity: number; hemi: number; fog: number }> = {
+      clear: { sky: "#DCE9E4", sun: "#FFF0D2", sunIntensity: 1.82, hemi: 1.18, fog: 0.0018 },
+      cloudy: { sky: "#BAC8D0", sun: "#E7E1D4", sunIntensity: 1.28, hemi: 1.02, fog: 0.0026 },
+      rain: { sky: "#8FA6B5", sun: "#C4D0D8", sunIntensity: 0.92, hemi: 0.9, fog: 0.0034 },
+      storm: { sky: "#52677C", sun: "#AAB8C5", sunIntensity: 0.68, hemi: 0.72, fog: 0.0042 },
+      heatwave: { sky: "#E5BE91", sun: "#FFF0BD", sunIntensity: 2.0, hemi: 1.1, fog: 0.0031 },
+      smog: { sky: "#A99D86", sun: "#D8C5A0", sunIntensity: 0.72, hemi: 0.78, fog: 0.0052 },
+    };
+    const preset = presets[environment.weather];
+    scene.background = new THREE.Color(preset.sky);
+    scene.fog = new THREE.FogExp2(preset.sky, preset.fog + environment.pollution * 0.000008);
+    sunLight.color.set(preset.sun);
+    sunLight.intensity = preset.sunIntensity;
+    hemiLight.intensity = preset.hemi;
+    rainField.visible = environment.weather === "rain" || environment.weather === "storm";
+    const groundMaterial = groundMesh.material as THREE.MeshStandardMaterial;
+    groundMaterial.color.set(
+      environment.pollution >= 75 ? "#A69C87" :
+      environment.greenery >= 65 ? "#C2D1A2" : "#D8CBA8"
+    );
+  };
+
+  applyEnvironmentAtmosphere(initialRegion.environment);
+
 
   // Soft, low rolling hills frame the town without forming giant cut-off cylinders.
   const ridgePositions: Array<[number, number, number, number, number]> = [
@@ -148,8 +189,11 @@ export function createCityWorld(
   // Only rebuild the expensive 3D town when persisted world-affecting state changes.
   // Cash, reputation, trust and day-count updates must not reset traffic/pedestrian actors.
   let currentWorldProjection = projectRegionToWorld(initialRegion);
-  const getWorldStateSignature = (region: CityRegionState): string =>
-    JSON.stringify(projectRegionToWorld(region));
+  const getWorldStateSignature = (region: CityRegionState): string => {
+    const projection = projectRegionToWorld(region);
+    const { environment: _environment, ...structuralProjection } = projection;
+    return JSON.stringify(structuralProjection);
+  };
   let worldStateSignature = getWorldStateSignature(initialRegion);
   let activePrototype: SpatialPrototypeResult | null = null;
 
@@ -1476,6 +1520,21 @@ export function createCityWorld(
       }
     });
 
+    if (rainField.visible) {
+      const positions = rainGeometry.attributes.position as THREE.BufferAttribute;
+      const values = positions.array as Float32Array;
+      const fallSpeed = currentWorldProjection.environment.weather === "storm" ? 58 : 36;
+      for (let i = 0; i < values.length; i += 3) {
+        values[i + 1] -= fallSpeed * dt;
+        if (values[i + 1] < 0) {
+          values[i] = inspector.position.x + (Math.random() - 0.5) * 220;
+          values[i + 1] = 55 + Math.random() * 25;
+          values[i + 2] = inspector.position.z + (Math.random() - 0.5) * 220;
+        }
+      }
+      positions.needsUpdate = true;
+    }
+
     trafficActors.forEach((actor) => {
       actor.mesh.visible = shouldShowTrafficActor(actor);
       if (!actor.mesh.visible) return;
@@ -1536,6 +1595,7 @@ export function createCityWorld(
       currentRegionState = nextRegion;
       currentWorldProjection = projectRegionToWorld(nextRegion);
       currentTier = nextRegion.tier;
+      applyEnvironmentAtmosphere(nextRegion.environment);
 
       if (tierChanged) applyTierAtmosphere(nextRegion.tier);
       if (!worldChanged) return;
@@ -1616,6 +1676,9 @@ export function createCityWorld(
       blockHitMeshes.length = 0;
       scene.remove(prototypeGroup);
 
+      scene.remove(rainField);
+      rainGeometry.dispose();
+      rainMaterial.dispose();
       renderer.dispose();
       mats.dispose();
     },
