@@ -592,16 +592,88 @@ export function App() {
             </div>
           ) : (
             <div className="p-2 space-y-2 text-[11px]">
-              <div className="space-y-1">
-                <div className="text-stone-400 font-semibold uppercase text-[10px]">
-                  Factions & Regions
-                </div>
-                {(["guild", "commons", "directorate"] as FactionId[]).map((fId) => (
-                  <div key={fId} className="flex justify-between text-stone-200">
-                    <span className="capitalize">{fId}</span>
-                    <span>{activeRegion.factions[fId].loyalty}%</span>
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <div className="text-stone-200 font-bold uppercase tracking-wide text-[10px]">
+                    Faction Status
                   </div>
-                ))}
+                  <span className="text-[9px] text-stone-500">Day {activeRegion.dayCount}</span>
+                </div>
+                {(["guild", "commons", "directorate"] as FactionId[]).map((fId) => {
+                  const faction = activeRegion.factions[fId];
+                  const status =
+                    faction.resistance !== "none"
+                      ? "Resisting"
+                      : faction.loyalty >= 70
+                        ? "Supportive"
+                        : faction.loyalty >= 50
+                          ? "Cooperative"
+                          : "Unhappy";
+                  const statusStyle =
+                    status === "Resisting"
+                      ? "bg-rose-400/15 text-rose-200 border-rose-300/20"
+                      : status === "Supportive"
+                        ? "bg-emerald-400/15 text-emerald-200 border-emerald-300/20"
+                        : status === "Cooperative"
+                          ? "bg-sky-400/15 text-sky-200 border-sky-300/20"
+                          : "bg-amber-400/15 text-amber-200 border-amber-300/20";
+                  const consequence: Record<FactionId, string> = {
+                    guild: "Construction strike: upgrades cost 40% more.",
+                    commons: "Plaza protest: city blocks show protest effects.",
+                    directorate: "Maintenance decay: council decisions can lose cash.",
+                  };
+                  const guidance: Record<FactionId, string> = {
+                    guild: "Improve trade income and keep the daily budget positive.",
+                    commons: "Improve public health, water security, greenery and public trust.",
+                    directorate: "Maintain stability, a positive budget and infrastructure investment.",
+                  };
+                  return (
+                    <div key={fId} className="rounded-xl border border-white/10 bg-slate-800/65 p-2.5 space-y-2">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-[10px] font-bold leading-snug text-stone-100">
+                            {faction.name}
+                          </div>
+                          <div className="mt-0.5 text-[9px] leading-snug text-stone-400">
+                            {faction.role}
+                          </div>
+                        </div>
+                        <span className={`shrink-0 rounded-md border px-1.5 py-0.5 text-[8px] font-bold uppercase tracking-wide ${statusStyle}`}>
+                          {status}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between text-[9px]">
+                        <span className="text-stone-400">Loyalty</span>
+                        <span className="font-bold tabular-nums text-stone-100">{faction.loyalty}%</span>
+                      </div>
+                      <div
+                        className="h-1.5 overflow-hidden rounded-full bg-slate-950/80"
+                        role="progressbar"
+                        aria-label={`${faction.name} loyalty`}
+                        aria-valuemin={0}
+                        aria-valuemax={100}
+                        aria-valuenow={faction.loyalty}
+                      >
+                        <div
+                          className={`h-full rounded-full transition-all duration-300 ${faction.loyalty < 30 ? "bg-rose-400" : faction.loyalty < 50 ? "bg-amber-400" : faction.loyalty < 70 ? "bg-sky-400" : "bg-emerald-400"}`}
+                          style={{ width: `${faction.loyalty}%` }}
+                        />
+                      </div>
+                      <p className="text-[9px] leading-snug text-stone-400">{faction.grievance}</p>
+                      {faction.resistance !== "none" ? (
+                        <div className="rounded-lg border border-rose-300/15 bg-rose-400/10 px-2 py-1.5 text-[9px] leading-snug text-rose-100">
+                          <span className="font-bold">Active effect: </span>
+                          {consequence[fId]}
+                        </div>
+                      ) : (
+                        <div className="rounded-lg bg-white/5 px-2 py-1.5 text-[9px] leading-snug text-stone-300">
+                          <span className="font-bold text-emerald-200">Improve relations: </span>
+                          {guidance[fId]}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
 
               <div className="space-y-1 pt-1 border-t border-white/10">
