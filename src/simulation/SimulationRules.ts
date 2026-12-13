@@ -15,6 +15,8 @@ import type {
   UpgradeCategory,
 } from "../types/city";
 
+export const MAX_DAILY_AI_QUESTIONS = 3;
+
 export function getTodayDateKey(): string {
   const now = new Date();
   const y = now.getFullYear();
