@@ -140,6 +140,27 @@ export function createCityWorld(
   let currentTier: CityTier = initialRegion.tier;
   let currentRegionState: CityRegionState = initialRegion;
   let previewTierOverride: CityTier | null = null;
+
+  // Only rebuild the expensive 3D town when persisted world-affecting state changes.
+  // Cash, reputation, trust and day-count updates must not reset traffic/pedestrian actors.
+  const getWorldStateSignature = (region: CityRegionState): string =>
+    JSON.stringify({
+      id: region.id,
+      tier: region.tier,
+      upgrades: region.upgrades,
+      blocks: region.grid.map((block) => [
+        block.row,
+        block.col,
+        block.unlocked,
+        block.quarter,
+        block.hasSolarRoof,
+        block.hasBusLane,
+        block.hasTramTrack,
+        block.hasProtest,
+        block.monumentId ?? null,
+      ]),
+    });
+  let worldStateSignature = getWorldStateSignature(initialRegion);
   let activePrototype: SpatialPrototypeResult | null = null;
 
   interface TrafficActor {
@@ -1499,10 +1520,23 @@ export function createCityWorld(
 
   return {
     updateRegion: (nextRegion: CityRegionState) => {
+      const nextSignature = getWorldStateSignature(nextRegion);
+      const worldChanged = nextSignature !== worldStateSignature;
+      const tierChanged = nextRegion.tier !== currentTier;
+
       currentRegionState = nextRegion;
       currentTier = nextRegion.tier;
-      applyTierAtmosphere(nextRegion.tier);
+
+      if (tierChanged) applyTierAtmosphere(nextRegion.tier);
+      if (!worldChanged) return;
+
+      // Traffic curves are built from roadCorridors, so replace actors whenever
+      // roads/world geometry are rebuilt. Otherwise vehicles keep stale routes.
+      trafficActors.forEach((actor) => scene.remove(actor.mesh));
+      trafficActors.length = 0;
+      worldStateSignature = nextSignature;
       rebuildTown(nextRegion);
+      spawnTraffic();
     },
     setMoveInput: (dx: number, dz: number, boost: boolean) => {
       extMove = { dx, dz, boost };
