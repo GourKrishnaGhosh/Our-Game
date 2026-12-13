@@ -501,7 +501,10 @@ export function App() {
                       onClick={() => {
                         const result = switchActiveRegion(saveRef.current, rId);
                         setStatusNote(result.message);
-                        if (result.ok) commitSave(result.save);
+                        if (result.ok) {
+                          setHasInspectedBlock(false);
+                          commitSave(result.save);
+                        }
                       }}
                       className={`w-full flex justify-between px-2 py-1 rounded text-left ${
                         rId === save.activeRegionId
