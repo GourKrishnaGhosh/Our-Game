@@ -97,6 +97,37 @@ export interface FactionStanding {
   grievance: string;
 }
 
+export type BuildingLevel = 1 | 2 | 3;
+
+export interface WorkforceState {
+  totalWorkers: number;
+  skilledWorkers: number;
+  unskilledWorkers: number;
+  requiredWorkers: number;
+  requiredSkilledWorkers: number;
+  workerEfficiency: number;
+  trainingLevel: number;
+}
+
+export interface TransitState {
+  level: number;
+  hubCount: number;
+  fleetVehicles: number;
+  passengerCapacity: number;
+  reliability: number;
+  dailyTransitRevenue: number;
+  dailyTransitUpkeep: number;
+  emissionsReduction: number;
+  tierLabel: string;
+}
+
+export interface CouncilTurnRecord {
+  role: "governor" | "director";
+  focusAdvisor?: FactionId | "all";
+  message: string;
+  day: number;
+}
+
 export interface CityBlock {
   row: number;
   col: number;
@@ -105,6 +136,9 @@ export interface CityBlock {
   blockTier: CityTier;
   kind: "plaza" | "commercial" | "residential" | "park" | "transit" | "outskirts";
   facility: FacilityType;
+  facilityLevel?: BuildingLevel;
+  appliedMetricBonus?: Partial<CoreMetrics>;
+  appliedEnvDelta?: Partial<Omit<EnvironmentState, "weather">>;
   hasSolarRoof: boolean;
   hasBusLane: boolean;
   hasTramTrack: boolean;
@@ -183,6 +217,11 @@ export type WorldCommand =
       cost?: number;
     }
   | {
+      type: "UPGRADE_FACILITY";
+      row: number;
+      col: number;
+    }
+  | {
       type: "ERECT_MONUMENT";
       title: string;
       inscription: string;
@@ -252,12 +291,15 @@ export interface CityRegionState {
   environment: EnvironmentState;
   population: PopulationState;
   services: CityServicesState;
+  workforce: WorkforceState;
+  transit: TransitState;
   factions: Record<FactionId, FactionStanding>;
   upgrades: DistrictUpgrades;
   grid: CityBlock[];
   missions: MissionState[];
   contracts: CivicContract[];
   chronicle: ChronicleEntry[];
+  councilHistory?: CouncilTurnRecord[];
 }
 
 export interface GovernorProfile {

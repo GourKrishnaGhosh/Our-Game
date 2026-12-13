@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import type { CityBlock, CityTier, FacilityType } from "../types/city";
+import type { BuildingLevel, CityBlock, CityTier, FacilityType } from "../types/city";
 import type { StylizedMaterialSet } from "./MaterialLibrary";
 
 export const BLOCK_SIZE = 28;
@@ -48,6 +48,7 @@ function attachGlbModel(
     if (!template || target.userData.disposed) return;
     const clone = template.clone(true);
     clone.traverse((child) => {
+      child.userData.isSharedGlb = true;
       if (child instanceof THREE.Mesh) {
         child.castShadow = true;
         child.receiveShadow = true;
@@ -510,7 +511,8 @@ export function buildFacilityBuilding(
   mats: StylizedMaterialSet,
   seed: number,
   tier: CityTier,
-  hasSolarRoof: boolean
+  hasSolarRoof: boolean,
+  facilityLevel: BuildingLevel = 1
 ): THREE.Group {
   const g = new THREE.Group();
   const rand = seededRand(seed);
@@ -580,6 +582,22 @@ export function buildFacilityBuilding(
         t2.position.set(2.4, 0.1, 6.2);
         g.add(t2);
       }
+      if (facilityLevel >= 2) {
+        const annex = buildTownBuilding("flat_block", mats, seed + 83, 0.78);
+        annex.position.set(4.9, 0.1, 4.9);
+        g.add(annex);
+        const pergola = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.18, 2.6), mats.woodTimber);
+        pergola.position.set(-1.0, 2.2, 5.6);
+        g.add(pergola);
+      }
+      if (facilityLevel >= 3) {
+        const upperTower = buildTownBuilding("brick_tall", mats, seed + 101, 0.96);
+        upperTower.position.set(-4.6, 0.1, 4.6);
+        g.add(upperTower);
+        const roofCrown = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.45, 4.6), mats.monumentBrass);
+        roofCrown.position.set(-4.6, 11.4, 4.6);
+        g.add(roofCrown);
+      }
       break;
     }
 
@@ -616,6 +634,23 @@ export function buildFacilityBuilding(
       const tree = buildStylizedTree(mats, "metro", 0.95, seed + 61);
       tree.position.set(-7.2, 0.1, 6.8);
       g.add(tree);
+
+      if (facilityLevel >= 2) {
+        const arcade = new THREE.Mesh(new THREE.BoxGeometry(8.6, 2.8, 3.6), mats.glassTower);
+        arcade.position.set(0.5, 1.5, 0.4);
+        g.add(arcade);
+        const arcadeRoof = new THREE.Mesh(new THREE.BoxGeometry(9.2, 0.24, 4.2), mats.monumentBrass);
+        arcadeRoof.position.set(0.5, 3.0, 0.4);
+        g.add(arcadeRoof);
+      }
+      if (facilityLevel >= 3) {
+        const grandHall = buildTownBuilding("civic_hall", mats, seed + 97, 0.72);
+        grandHall.position.set(-4.4, 0.1, 4.8);
+        g.add(grandHall);
+        const signPost = new THREE.Mesh(new THREE.BoxGeometry(1.4, 3.8, 0.4), mats.monumentBrass);
+        signPost.position.set(6.8, 2.0, 5.4);
+        g.add(signPost);
+      }
       break;
     }
 
@@ -663,6 +698,26 @@ export function buildFacilityBuilding(
       pickup.position.set(3.8, 0.14, 5.2);
       pickup.rotation.y = Math.PI * 0.35;
       g.add(pickup);
+
+      if (facilityLevel >= 2) {
+        const annexHall = new THREE.Mesh(new THREE.BoxGeometry(6.8, 3.8, 5.6), mats.brickWarm);
+        annexHall.position.set(-4.8, 2.0, 4.4);
+        g.add(annexHall);
+        const craneBeam = new THREE.Mesh(new THREE.BoxGeometry(7.2, 0.42, 0.52), mats.monumentBrass);
+        craneBeam.position.set(4.2, 5.2, 1.2);
+        g.add(craneBeam);
+      }
+      if (facilityLevel >= 3) {
+        const tallStack = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.65, 7.6, 12), mats.metalSteel);
+        tallStack.position.set(-0.6, 7.0, -5.8);
+        g.add(tallStack);
+        const stackCollar = new THREE.Mesh(new THREE.CylinderGeometry(0.54, 0.54, 0.45, 12), mats.monumentBrass);
+        stackCollar.position.set(-0.6, 10.2, -5.8);
+        g.add(stackCollar);
+        const cargoBay = new THREE.Mesh(new THREE.BoxGeometry(4.8, 2.6, 4.2), mats.slateRoof);
+        cargoBay.position.set(5.4, 1.4, 4.8);
+        g.add(cargoBay);
+      }
       break;
     }
 
@@ -719,6 +774,26 @@ export function buildFacilityBuilding(
       const tree = buildStylizedTree(mats, "metro", 1.0, seed + 13);
       tree.position.set(-7.5, 0.12, 6.4);
       g.add(tree);
+
+      if (facilityLevel >= 2) {
+        const eastWing = new THREE.Mesh(new THREE.BoxGeometry(4.4, 5.4, 8.6), mats.clinicWhite);
+        eastWing.position.set(6.4, 2.8, -1.6);
+        g.add(eastWing);
+        const glassStripe = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.8, 6.2), mats.glassTower);
+        glassStripe.position.set(6.4, 3.6, -1.6);
+        g.add(glassStripe);
+      }
+      if (facilityLevel >= 3) {
+        const medicalTower = new THREE.Mesh(new THREE.BoxGeometry(5.6, 3.2, 4.6), mats.glassTower);
+        medicalTower.position.set(-0.6, 11.0, -2.4);
+        g.add(medicalTower);
+        const topPad = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 2.6, 0.22, 24), mats.slateRoof);
+        topPad.position.set(-0.6, 12.7, -2.4);
+        g.add(topPad);
+        const beacon = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.4, 0.5, 12), mats.protestCrimson);
+        beacon.position.set(-0.6, 13.0, -2.4);
+        g.add(beacon);
+      }
       break;
     }
 
@@ -769,6 +844,23 @@ export function buildFacilityBuilding(
       const tree = buildStylizedTree(mats, "starter", 1.1, seed + 31);
       tree.position.set(6.8, 0.12, -5.6);
       g.add(tree);
+
+      if (facilityLevel >= 2) {
+        const libraryWing = new THREE.Mesh(new THREE.BoxGeometry(4.8, 4.6, 6.4), mats.stuccoCream);
+        libraryWing.position.set(6.2, 2.4, -2.6);
+        g.add(libraryWing);
+        const skyDome = new THREE.Mesh(new THREE.SphereGeometry(1.5, 14, 10, 0, Math.PI * 2, 0, Math.PI / 2), mats.glassTower);
+        skyDome.position.set(6.2, 4.7, -2.6);
+        g.add(skyDome);
+      }
+      if (facilityLevel >= 3) {
+        const upperHall = new THREE.Mesh(new THREE.BoxGeometry(9.6, 2.6, 4.8), mats.brickWarm);
+        upperHall.position.set(-1.4, 6.9, -3.6);
+        g.add(upperHall);
+        const bleachers = new THREE.Mesh(new THREE.BoxGeometry(1.4, 1.3, 6.6), mats.woodTimber);
+        bleachers.position.set(8.6, 0.75, 4.8);
+        g.add(bleachers);
+      }
       break;
     }
 
@@ -802,6 +894,23 @@ export function buildFacilityBuilding(
       const towerBowl = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 1.6, 2.4, 16), mats.waterFountain);
       towerBowl.position.set(-4.5, 6.2, 4.2);
       g.add(towerBowl);
+
+      if (facilityLevel >= 2) {
+        const tank3 = new THREE.Mesh(new THREE.CylinderGeometry(2.7, 2.7, 2.4, 24), mats.sidewalkConcrete);
+        tank3.position.set(-5.2, 1.3, -7.2);
+        g.add(tank3);
+        const water3 = new THREE.Mesh(new THREE.CylinderGeometry(2.3, 2.3, 2.5, 24), mats.waterFountain);
+        water3.position.set(-5.2, 1.32, -7.2);
+        g.add(water3);
+      }
+      if (facilityLevel >= 3) {
+        const upperTowerLegs = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.15, 3.2, 6), mats.metalSteel);
+        upperTowerLegs.position.set(-4.5, 8.6, 4.2);
+        g.add(upperTowerLegs);
+        const crownCap = new THREE.Mesh(new THREE.ConeGeometry(2.2, 1.6, 16), mats.busLaneTeal);
+        crownCap.position.set(-4.5, 10.9, 4.2);
+        g.add(crownCap);
+      }
       break;
     }
 
@@ -829,6 +938,27 @@ export function buildFacilityBuilding(
           panel.rotation.x = 0.36;
           g.add(panel);
         }
+      }
+
+      if (facilityLevel >= 2) {
+        const batteryBank2 = new THREE.Mesh(new THREE.BoxGeometry(4.2, 2.3, 2.4), mats.busLaneTeal);
+        batteryBank2.position.set(-5.6, 1.25, 4.8);
+        g.add(batteryBank2);
+        for (let r = -1; r <= 1; r++) {
+          const extraPanel = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.16, 2.8), mats.solarPanel);
+          extraPanel.position.set(-5.6, 3.4, r * 4.4);
+          extraPanel.rotation.x = 0.36;
+          g.add(extraPanel);
+        }
+      }
+      if (facilityLevel >= 3) {
+        const inverterMast = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.72, 6.4, 10), mats.metalSteel);
+        inverterMast.position.set(-5.6, 3.3, -5.2);
+        g.add(inverterMast);
+        const collectorDish = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 1.1, 0.9, 16), mats.monumentBrass);
+        collectorDish.position.set(-5.6, 6.8, -5.2);
+        collectorDish.rotation.x = 0.42;
+        g.add(collectorDish);
       }
       break;
     }
@@ -883,6 +1013,27 @@ export function buildFacilityBuilding(
         tree.position.set(tx, 0.14, tz);
         g.add(tree);
       });
+
+      if (facilityLevel >= 2) {
+        const pond = new THREE.Mesh(new THREE.CylinderGeometry(2.7, 2.8, 0.18, 20), mats.waterFountain);
+        pond.position.set(-4.2, 0.16, 0.2);
+        g.add(pond);
+        const bench2 = buildParkBench(mats);
+        bench2.position.set(-3.4, 0.14, 3.4);
+        bench2.rotation.y = Math.PI / 4;
+        g.add(bench2);
+      }
+      if (facilityLevel >= 3) {
+        const conservatory = new THREE.Mesh(
+          new THREE.SphereGeometry(2.6, 16, 12, 0, Math.PI * 2, 0, Math.PI / 2),
+          mats.glassTower
+        );
+        conservatory.position.set(0, 3.8, 0);
+        g.add(conservatory);
+        const spire = new THREE.Mesh(new THREE.ConeGeometry(0.42, 1.4, 8), mats.monumentBrass);
+        spire.position.set(0, 6.8, 0);
+        g.add(spire);
+      }
       break;
     }
 
@@ -915,6 +1066,23 @@ export function buildFacilityBuilding(
       const tree = buildStylizedTree(mats, "metro", 1.05, seed + 5);
       tree.position.set(-6.8, 0.1, 5.6);
       g.add(tree);
+
+      if (facilityLevel >= 2) {
+        const annex = new THREE.Mesh(new THREE.BoxGeometry(6.8, 3.4, 4.6), mats.stuccoCream);
+        annex.position.set(-2.2, 1.8, 4.8);
+        g.add(annex);
+        const silo4 = new THREE.Mesh(new THREE.CylinderGeometry(1.35, 1.45, 4.2, 12), mats.busLaneTeal);
+        silo4.position.set(5.6, 2.2, 6.4);
+        g.add(silo4);
+      }
+      if (facilityLevel >= 3) {
+        const digester = new THREE.Mesh(new THREE.CylinderGeometry(1.85, 2.0, 5.4, 16), mats.monumentBrass);
+        digester.position.set(1.6, 2.8, 4.8);
+        g.add(digester);
+        const chute = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.7, 1.1), mats.metalSteel);
+        chute.position.set(3.2, 4.6, -0.5);
+        g.add(chute);
+      }
       break;
     }
 
@@ -949,8 +1117,37 @@ export function buildFacilityBuilding(
       bus.position.set(1.2, 0.14, 3.8);
       bus.rotation.y = Math.PI / 2;
       g.add(bus);
+
+      if (facilityLevel >= 2) {
+        const shelterEast = new THREE.Mesh(new THREE.BoxGeometry(10.4, 0.3, 4.2), mats.monumentBrass);
+        shelterEast.position.set(0, 3.5, 5.8);
+        g.add(shelterEast);
+        const bus2 = buildVehicle(mats, "bus");
+        bus2.position.set(-4.2, 0.14, 1.6);
+        bus2.rotation.y = -Math.PI / 2;
+        g.add(bus2);
+      }
+      if (facilityLevel >= 3) {
+        const skyBridge = new THREE.Mesh(new THREE.BoxGeometry(4.2, 2.2, 9.6), mats.glassTower);
+        skyBridge.position.set(4.2, 5.1, 1.6);
+        g.add(skyBridge);
+        const tramCar = buildVehicle(mats, "tram");
+        tramCar.position.set(0.6, 0.14, -6.8);
+        tramCar.rotation.y = Math.PI / 2;
+        g.add(tramCar);
+      }
       break;
     }
+  }
+
+  // Architectural entrance level bollards (1 = L1, 2 = L2, 3 = L3)
+  for (let lvlIdx = 0; lvlIdx < facilityLevel; lvlIdx++) {
+    const bollard = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.22, 0.26, 0.9 + lvlIdx * 0.22, 8),
+      facilityLevel === 3 ? mats.monumentBrass : facilityLevel === 2 ? mats.busLaneTeal : mats.metalSteel
+    );
+    bollard.position.set(-8.6 + lvlIdx * 1.1, 0.55 + lvlIdx * 0.11, 9.1);
+    g.add(bollard);
   }
 
   if (
@@ -993,7 +1190,14 @@ export function buildBuildingForBlock(
   seed: number
 ): THREE.Group {
   if (block.facility && block.facility !== "none") {
-    const b = buildFacilityBuilding(block.facility, mats, seed, block.blockTier, block.hasSolarRoof);
+    const b = buildFacilityBuilding(
+      block.facility,
+      mats,
+      seed,
+      block.blockTier,
+      block.hasSolarRoof,
+      block.facilityLevel ?? 1
+    );
     b.rotation.y = ((block.row + block.col) % 4) * (Math.PI / 2);
     return b;
   }

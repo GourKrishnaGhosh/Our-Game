@@ -1,72 +1,41 @@
-# ARCHITECTURE.md — The War Room (*The Chamber of Seals*)
+# ARCHITECTURE.md — The War Room
 
-## 1. System Overview & Aesthetic Contract
+## 1. Stack Overview
 
-**The War Room** (*The Chamber of Seals*) is an adversarial decision-stress-testing application built with **React + Vite + TypeScript + Tailwind CSS + Framer Motion**, backed by a single **Vercel Serverless Function** (`/api/council.ts`) powered by `@google/genai` (`gemini-4-hydrogen`).
+- **Frontend:** React 19 + TypeScript + Vite 8 + Tailwind CSS v3 + Lucide Icons + Framer Motion
+- **3D Engine:** Three.js (`src/world/`) with procedural + GLB assets (`/public/models/*.glb`), procedural canvas textures (`TownTexturePack.ts`), regional biome lighting/ground tints, dynamic weather/flood overlays, validated sidewalk pedestrians, and lane-accurate vehicles/trams.
+- **Backend Proxy:** Express 5 (`server.ts`) serving `POST /api/dilemma` with `@google/genai`, strict payload validation (`400`), per-IP sliding-window rate limiting (`429`), and explicit missing-key errors (`503`). No API keys are exposed to the browser.
 
-### Design System & Visual Direction
-- **Theme:** Grounded 16th-century illuminated manuscripts, brass astrolabes, Mughal/Deccan-inspired royal statecraft, and wax-sealed decrees. Zero generic Western fantasy tropes; zero third-party fantasy IP.
-- **Color Palette (CSS Custom Properties / Tailwind Tokens):**
-  - `--bg-obsidian`: `#0B0D10` (Primary canvas)
-  - `--bg-slate`: `#14181F` (Advisor cards, dossier panels)
-  - `--bg-parchment-dark`: `#1B1916` (War Table Blueprint / Decree inset)
-  - `--accent-brass`: `#C9A24D` (Borders, astrolabe rings, primary CTAs, active seals)
-  - `--accent-gold-bright`: `#E6C674` (High allegiance highlights, Amended Decree badge)
-  - `--accent-crimson`: `#9E2A2B` (Betrayal state, broken coalition links, Coup d'État verdict)
-  - `--accent-verdigris`: `#3A7D6B` (Throne Secured, positive allegiance delta)
-  - `--text-ivory`: `#EDE6D6` (Primary copy)
-  - `--text-muted`: `#968E7E` (Metadata, axis labels)
-- **Typography:**
-  - Display / Decree Headers: Serif (`Cinzel` or `Cormorant Garamond`, fallback `Georgia, serif`)
-  - Body / Bengali Support: `Noto Sans` + `Noto Sans Bengali` for seamless EN/BN rendering
-  - Telemetry / Metrics: Monospace (`JetBrains Mono`) for allegiance percentages, deltas, and round counters
-
----
-
-## 2. Exact Project Folder Structure
+## 2. Directory Structure
 
 ```text
-the-war-room/
-├── api/
-│   └── council.ts                  # Single Vercel Serverless Function (Gemini + Rate Limit + Fallback)
-├── public/
-│   └── textures/
-│       └── astrolabe-grid.svg      # Subtle SVG geometric astrolabe watermark
+├── server.ts                         # Express entry point + /api/dilemma World Director endpoint
 ├── src/
-│   ├── main.tsx                    # React entry point
-│   ├── App.tsx                     # Root 4-phase state machine orchestrator
-│   ├── index.css                   # Tailwind directives + custom CSS tokens + typography imports
+│   ├── App.tsx                       # Root HUD, parcel inspector, World Director drawer, region/save state
+│   ├── main.tsx                      # React bootstrap
+│   ├── index.css                     # Tailwind CSS imports
+│   ├── ai/
+│   │   └── dilemmaEngine.ts          # Client World Director API caller + transparent fallback engine
+│   ├── state/
+│   │   └── cityStore.ts              # Deterministic simulation, atomic build/upgrade/demolish/contract txns
 │   ├── types/
-│   │   └── warRoom.ts              # Strict shared TypeScript interfaces & enums
-│   ├── constants/
-│   │   ├── advisors.ts             # Static advisor metadata (titles, domains, sigil paths)
-│   │   ├── presets.ts              # 3 preset sample dilemmas (EN + BN)
-│   │   └── i18n.ts                 # UI chrome dictionary (EN / BN toggle strings)
-│   ├── hooks/
-│   │   └── useWarRoomSession.ts    # State machine reducer, API client, coalition & betrayal diffing
-│   ├── utils/
-│   │   ├── coalitionDiff.ts        # Computes active coalitions vs. BETRAYAL transitions between rounds
-│   │   └── dossierFormatter.ts     # Formats final Verdict Dossier into clean Markdown/text for clipboard
-│   └── components/
-│       ├── layout/
-│       │   ├── ChamberShell.tsx    # Obsidian canvas, astrolabe ring SVG backdrop, EN/BN & Reset header
-│       │   └── PhaseProgressBar.tsx# Round indicator (Input → Round I → Round II → Round III → Verdict)
-│       ├── phases/
-│       │   ├── InputPhase.tsx      # Thesis textarea, EN/BN language toggle, 3 preset dilemma cards
-│       │   ├── CouncilPhase.tsx    # Shared view for ROUND_1, ROUND_2, ROUND_3 (Blueprint + Advisors + Rebuttal)
-│       │   └── VerdictPhase.tsx    # Final Royal Decree Dossier (Throne Secured / Coup d'État + Copy/Reset)
-│       ├── council/
-│       │   ├── WarTableBlueprint.tsx   # Core Claim, Hidden Assumption, Biggest Vulnerability
-│       │   ├── AdvisorCard.tsx         # Persona header, allegiance meter, challenge question, rebuttal reaction
-│       │   ├── WaxSealStamp.tsx        # Framer Motion animated wax-seal stamp (allegiance state & delta)
-│       │   ├── CoalitionOverlay.tsx    # SVG bezier arcs connecting allied advisors & animated BETRAYAL snap
-│       │   └── RebuttalComposer.tsx    # User defense textarea + "Amended Decree" honesty hint + submit
-│       └── ui/
-│           ├── BrassButton.tsx         # Chamfered brass-bordered interactive button
-│           └── AmendedDecreeBadge.tsx  # Animated gold seal badge when `amended_decree_awarded === true`
-├── .env.local.example              # GEMINI_API_KEY=
-├── index.html
-├── package.json
-├── tailwind.config.ts
-├── tsconfig.json
-└── vercel.json                     # Vercel routing & function timeout config
+│   │   └── city.ts                   # Shared TypeScript domain contracts
+│   └── world/
+│       ├── AssetFactory.ts           # Level 1-3 procedural + cached GLB building/actor builders
+│       ├── CityWorldBuilder.ts       # Three.js scene, pointer gating, road/plaza/traffic/pedestrian loops
+│       ├── MaterialLibrary.ts        # Shared PBR stylized material atlas & cleanup
+│       ├── PrototypePreviewControl.ts# Dev tier preview types
+│       ├── SpatialPrototype.ts       # Dev spatial layout preview builder
+│       ├── StreetNetwork.ts          # 12x12 grid center math & hierarchical street builder
+│       └── TownTexturePack.ts        # Procedural canvas textures & bump maps
+└── tests/
+    ├── simulation.test.ts            # Economy, progression, missions, persistence, & spatial invariants
+    └── server.test.ts                # Rate limiting, payload validation, & fallback transparency tests
+```
+
+## 3. Simulation & State Invariants
+
+1. **Atomic Parcel Transactions:** Player UI actions and AI `CONSTRUCT_FACILITY` / `UPGRADE_FACILITY` commands both execute through `attemptConstructFacility` and `attemptUpgradeFacility` in `src/state/cityStore.ts`, checking parcel unlock tier, plaza protection, cash balance, utility headroom, and infrastructure prerequisites.
+2. **Exact Demolition Reversal:** Constructed and upgraded parcels record `appliedMetricBonus` and `appliedEnvDelta` so `attemptDemolishFacility` reverses exact structure bonuses without metric/pollution farming.
+3. **Connected Progression:** `computeRegionServicesAndWorkforce` converges `educationCoverage`, `upgrades.workers`, `skilledWorkers`, and `workerEfficiency`; `computeTransitFromState` ties `upgrades.transit` and `transit_hub` levels to fleet capacity, reliability, fare revenue, and 3D traffic visibility.
+4. **HUD & WebGL Pointer Isolation:** All HUD overlays wrap interactive cards inside `pointer-events-none` shells with `pointer-events-auto` + event propagation stops, while `CityWorldBuilder.ts` strictly requires `e.target === renderer.domElement` for parcel hover and selection.

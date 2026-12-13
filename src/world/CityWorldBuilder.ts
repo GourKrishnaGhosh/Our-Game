@@ -103,9 +103,57 @@ function getAtmosphereForRegion(
   return { skyHex, sunHex, sunIntensity, hemiIntensity, fogDensity };
 }
 
+export const BOULEVARD_ROAD_HALF_WIDTH = 3.1;
+export const BOULEVARD_SIDEWALK_MID_OFFSET = 3.85;
+
+export function getHalfSpanIdxForTier(tier: CityTier): number {
+  return tier === 1 ? 3 : tier === 2 ? 4 : tier === 3 ? 5 : 6;
+}
+
+export interface WalkPoint {
+  x: number;
+  z: number;
+}
+
+export function buildValidatedPedestrianPaths(): WalkPoint[][] {
+  const sqLoop = (half: number): WalkPoint[] => [
+    { x: -half, z: -half },
+    { x: half, z: -half },
+    { x: half, z: half },
+    { x: -half, z: half },
+  ];
+  return [
+    sqLoop(11.2), // Inner plaza stone ring around fountain
+    sqLoop(18.6), // Outer civic plaza promenade
+    sqLoop(BLOCK_SIZE - BOULEVARD_SIDEWALK_MID_OFFSET), // Inner boulevard sidewalk ring (24.15)
+    sqLoop(BLOCK_SIZE + BOULEVARD_SIDEWALK_MID_OFFSET), // Outer boulevard sidewalk ring (31.85)
+  ];
+}
+
+export function sampleClosedWalkPath(
+  points: WalkPoint[],
+  progress01: number
+): { x: number; z: number; dx: number; dz: number } {
+  const n = points.length;
+  const wrapped = ((progress01 % 1) + 1) % 1;
+  const scaled = wrapped * n;
+  const idx = Math.floor(scaled) % n;
+  const nextIdx = (idx + 1) % n;
+  const t = scaled - Math.floor(scaled);
+  const a = points[idx];
+  const b = points[nextIdx];
+  return {
+    x: a.x + (b.x - a.x) * t,
+    z: a.z + (b.z - a.z) * t,
+    dx: b.x - a.x,
+    dz: b.z - a.z,
+  };
+}
+
 function disposeObjectGeometries(root: THREE.Object3D) {
   root.traverse((child) => {
     child.userData.disposed = true;
+    if (child.userData.isSharedGlb) return;
     if (child instanceof THREE.Mesh || child instanceof THREE.LineSegments) {
       child.geometry?.dispose();
     }
@@ -228,7 +276,7 @@ export function createCityWorld(
   ridgePositions.forEach(([rx, rz, rr, rh]) => {
     const rGeo = new THREE.CylinderGeometry(rr * 0.45, rr, rh, 24, 1, false);
     ridgeGeos.push(rGeo);
-    const ridge = new THREE.Mesh(rGeo, mats.foliageOlive);
+    const ridge = new THREE.Mesh(rGeo, mats.outskirtsSoil);
     ridge.scale.set(1.35, 1, 0.52);
     ridge.position.set(rx, rh / 2 - 0.4, rz);
     ridge.receiveShadow = true;
@@ -293,24 +341,33 @@ export function createCityWorld(
     dir: 1 | -1;
     speed: number;
     minTransitLevel: number;
+    minTier?: CityTier;
   }
 
   interface PedestrianActor {
     mesh: THREE.Group;
-    angle: number;
-    radiusX: number;
-    radiusZ: number;
+    pathIndex: number;
+    progress: number;
     speed: number;
   }
 
   const trafficActors: TrafficActor[] = [];
   const pedestrianActors: PedestrianActor[] = [];
+  const pedestrianPaths = buildValidatedPedestrianPaths();
 
-  const shouldShowTrafficActor = (actor: TrafficActor) =>
-    previewTierOverride === null &&
-    (actor.minTransitLevel === 0 ||
+  const countTransitHubs = (region: CityRegionState): number =>
+    region.grid.filter((b) => b.facility === "transit_hub").length;
+
+  const shouldShowTrafficActor = (actor: TrafficActor) => {
+    if (previewTierOverride !== null) return false;
+    if (actor.minTier && currentTier < actor.minTier) return false;
+    const transitPower = currentRegionState.upgrades.transit + countTransitHubs(currentRegionState);
+    return (
+      actor.minTransitLevel === 0 ||
       currentRegionState.upgrades.transit >= actor.minTransitLevel ||
-      currentTier >= actor.minTransitLevel + 1);
+      transitPower >= actor.minTransitLevel + 1
+    );
+  };
 
   const syncActiveHitMeshes = () => {
     blockHitMeshes.length = 0;
@@ -331,9 +388,12 @@ export function createCityWorld(
     trafficActors.forEach((actor) => {
       actor.mesh.visible = shouldShowTrafficActor(actor);
     });
+    const targetActivePeds = Math.min(
+      pedestrianActors.length,
+      Math.max(4, Math.floor(currentRegionState.population.total / 10))
+    );
     pedestrianActors.forEach((p, idx) => {
-      const targetActive = Math.max(3, Math.floor(currentRegionState.population.total / 12));
-      p.mesh.visible = !inPreviewMode && idx < targetActive;
+      p.mesh.visible = !inPreviewMode && idx < targetActivePeds;
     });
     syncActiveHitMeshes();
   };
@@ -696,7 +756,8 @@ export function createCityWorld(
           mats,
           seed + block.row * 41 + block.col * 17,
           block.blockTier,
-          block.hasSolarRoof
+          block.hasSolarRoof,
+          block.facilityLevel ?? 1
         );
         bGroup.position.set(x, 0.05, z);
         bGroup.rotation.y = ((block.row + block.col) % 4) * (Math.PI / 2);
@@ -763,6 +824,21 @@ export function createCityWorld(
     sunLight.intensity = atmo.sunIntensity;
     hemiLight.intensity = atmo.hemiIntensity;
 
+    // Distinct regional landscape biome tint for outskirts & horizon hills
+    if (region.id === "coastal_harbor") {
+      mats.groundGrass.color.set("#DCEEE8");
+      mats.outskirtsSoil.color.set("#84A8A1");
+    } else if (region.id === "alpine_hub") {
+      mats.groundGrass.color.set("#D3E6DD");
+      mats.outskirtsSoil.color.set("#7E978B");
+    } else if (region.id === "arid_oasis") {
+      mats.groundGrass.color.set("#E9D2A2");
+      mats.outskirtsSoil.color.set("#D1AE74");
+    } else {
+      mats.groundGrass.color.set("#FFFFFF");
+      mats.outskirtsSoil.color.set("#9BAA72");
+    }
+
     const w = region.environment.weather;
     if (w === "rain" || w === "storm" || w === "flooding") {
       pMat.color.set("#CBE7FF");
@@ -789,6 +865,7 @@ export function createCityWorld(
 
   const spawnActors = () => {
     const laneOffset = BLOCK_SIZE; // +/- 28 civic boulevards
+    const collectorOffset = BLOCK_SIZE * 2; // +/- 56 collector avenues
     const configs: Array<{
       kind: "pickup" | "scooter" | "bus" | "tram";
       axis: "x" | "z";
@@ -796,15 +873,18 @@ export function createCityWorld(
       dir: 1 | -1;
       speed: number;
       minTransitLevel: number;
+      minTier?: CityTier;
       startPos: number;
     }> = [
-      { kind: "pickup", axis: "x", laneCoord: laneOffset + 1.4, dir: 1, speed: 12, minTransitLevel: 0, startPos: -40 },
-      { kind: "pickup", axis: "z", laneCoord: laneOffset - 1.4, dir: -1, speed: 11, minTransitLevel: 0, startPos: 45 },
-      { kind: "scooter", axis: "x", laneCoord: -laneOffset - 1.2, dir: -1, speed: 15, minTransitLevel: 0, startPos: 28 },
-      { kind: "pickup", axis: "z", laneCoord: -laneOffset + 1.2, dir: 1, speed: 12.5, minTransitLevel: 0, startPos: -22 },
+      { kind: "pickup", axis: "x", laneCoord: laneOffset + 1.45, dir: 1, speed: 12, minTransitLevel: 0, startPos: -40 },
+      { kind: "pickup", axis: "z", laneCoord: laneOffset - 1.45, dir: -1, speed: 11, minTransitLevel: 0, startPos: 45 },
+      { kind: "scooter", axis: "x", laneCoord: -laneOffset - 1.35, dir: -1, speed: 15, minTransitLevel: 0, startPos: 28 },
+      { kind: "pickup", axis: "z", laneCoord: -laneOffset + 1.45, dir: 1, speed: 12.5, minTransitLevel: 0, startPos: -22 },
       { kind: "bus", axis: "x", laneCoord: laneOffset - 1.5, dir: -1, speed: 14, minTransitLevel: 1, startPos: 65 },
       { kind: "bus", axis: "z", laneCoord: laneOffset + 1.5, dir: 1, speed: 13.5, minTransitLevel: 2, startPos: -50 },
-      { kind: "tram", axis: "z", laneCoord: -laneOffset + 0.0, dir: 1, speed: 16, minTransitLevel: 3, startPos: -55 },
+      { kind: "bus", axis: "x", laneCoord: -collectorOffset + 1.15, dir: 1, speed: 13, minTransitLevel: 2, minTier: 2, startPos: -30 },
+      { kind: "tram", axis: "z", laneCoord: -laneOffset, dir: 1, speed: 16, minTransitLevel: 3, startPos: -55 },
+      { kind: "tram", axis: "x", laneCoord: laneOffset, dir: -1, speed: 16.5, minTransitLevel: 4, startPos: 42 },
     ];
 
     configs.forEach((cfg) => {
@@ -824,18 +904,20 @@ export function createCityWorld(
         dir: cfg.dir,
         speed: cfg.speed,
         minTransitLevel: cfg.minTransitLevel,
+        minTier: cfg.minTier,
       });
     });
 
-    for (let i = 0; i < 12; i++) {
+    for (let i = 0; i < 18; i++) {
       const ped = buildPedestrian(mats, 500 + i * 31);
       scene.add(ped);
+      const pathIndex = i % pedestrianPaths.length;
+      const speed = (pathIndex <= 1 ? 0.036 : 0.022) + (i % 4) * 0.004;
       pedestrianActors.push({
         mesh: ped,
-        angle: (i / 12) * Math.PI * 2,
-        radiusX: 10 + (i % 4) * 3.8,
-        radiusZ: 10 + ((i + 1) % 4) * 3.8,
-        speed: 0.22 + (i % 4) * 0.05,
+        pathIndex,
+        progress: (i / 18 + (pathIndex * 0.17)) % 1,
+        speed,
       });
     }
   };
@@ -886,11 +968,20 @@ export function createCityWorld(
   const pointer = new THREE.Vector2();
   const halfLimit = worldSpan / 2 - 14;
 
-  // Click-to-select + drag-to-pan camera support
+  // Click-to-select + drag-to-pan camera support (strictly gated to canvas target)
   let pointerDownPos: { x: number; y: number } | null = null;
   let lastDragPos: { x: number; y: number } | null = null;
   let isDraggingMap = false;
+  let startedOnCanvas = false;
   let lastHoverCheck = 0;
+
+  const resetPointerState = () => {
+    pointerDownPos = null;
+    lastDragPos = null;
+    isDraggingMap = false;
+    startedOnCanvas = false;
+    renderer.domElement.style.cursor = "default";
+  };
 
   const updatePointerNdc = (clientX: number, clientY: number) => {
     const rect = renderer.domElement.getBoundingClientRect();
@@ -899,13 +990,15 @@ export function createCityWorld(
   };
 
   const onPointerDown = (e: PointerEvent) => {
+    if (e.target !== renderer.domElement) return;
+    startedOnCanvas = true;
     pointerDownPos = { x: e.clientX, y: e.clientY };
     lastDragPos = { x: e.clientX, y: e.clientY };
     isDraggingMap = false;
   };
 
   const onPointerMove = (e: PointerEvent) => {
-    if (pointerDownPos && lastDragPos) {
+    if (startedOnCanvas && pointerDownPos && lastDragPos) {
       const totalMoved = Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y);
       if (totalMoved > 6) {
         isDraggingMap = true;
@@ -927,6 +1020,15 @@ export function createCityWorld(
         renderer.domElement.style.cursor = "grabbing";
         return;
       }
+    }
+
+    if (e.target !== renderer.domElement) {
+      if (hoveredCell !== null || hoverRing.visible) {
+        hoveredCell = null;
+        hoverRing.visible = false;
+        renderer.domElement.style.cursor = "default";
+      }
+      return;
     }
 
     const now = performance.now();
@@ -954,12 +1056,12 @@ export function createCityWorld(
 
   const onPointerUp = (e: PointerEvent) => {
     const wasDrag = isDraggingMap;
-    pointerDownPos = null;
-    lastDragPos = null;
-    isDraggingMap = false;
-    renderer.domElement.style.cursor = hoveredCell ? "pointer" : "default";
+    const wasCanvasOrigin = startedOnCanvas;
+    resetPointerState();
 
-    if (wasDrag || !callbacks.onSelectBlock) return;
+    if (wasDrag || !wasCanvasOrigin || e.target !== renderer.domElement || !callbacks.onSelectBlock) {
+      return;
+    }
     updatePointerNdc(e.clientX, e.clientY);
     raycaster.setFromCamera(pointer, camera);
     const hits = raycaster.intersectObjects(blockHitMeshes, false);
@@ -976,6 +1078,8 @@ export function createCityWorld(
   renderer.domElement.addEventListener("pointerdown", onPointerDown);
   window.addEventListener("pointermove", onPointerMove);
   window.addEventListener("pointerup", onPointerUp);
+  window.addEventListener("pointercancel", resetPointerState);
+  window.addEventListener("blur", resetPointerState);
 
   const onWheel = (e: WheelEvent) => {
     e.preventDefault();
@@ -1073,13 +1177,16 @@ export function createCityWorld(
       currentRegionState.factions.commons.resistance === "plaza_protest" ? 0.55 : 1.0;
     const weatherSlowdown =
       w === "storm" || w === "flooding" ? 0.5 : w === "rain" ? 0.78 : 1.0;
-    const roadExtent = BLOCK_SIZE * (currentRegionState.tier + 2);
+    const transitReliabilityScale =
+      0.65 + 0.35 * ((currentRegionState.transit?.reliability ?? 50) / 100);
+    const roadExtent = BLOCK_SIZE * getHalfSpanIdxForTier(currentRegionState.tier);
 
     trafficActors.forEach((actor) => {
       actor.mesh.visible = shouldShowTrafficActor(actor);
       if (!actor.mesh.visible) return;
 
-      const effectiveSpeed = actor.speed * protestSlowdown * weatherSlowdown;
+      const effectiveSpeed =
+        actor.speed * transitReliabilityScale * protestSlowdown * weatherSlowdown;
       if (actor.axis === "x") {
         actor.mesh.position.x += actor.dir * effectiveSpeed * dt;
         if (actor.mesh.position.x > roadExtent) {
@@ -1100,13 +1207,10 @@ export function createCityWorld(
     const pedWeatherMult = w === "storm" || w === "flooding" ? 0.35 : 1.0;
     pedestrianActors.forEach((p) => {
       if (!p.mesh.visible) return;
-      p.angle += p.speed * pedWeatherMult * dt;
-      const nx = Math.cos(p.angle) * p.radiusX;
-      const nz = Math.sin(p.angle) * p.radiusZ;
-      const dx = -Math.sin(p.angle) * p.radiusX;
-      const dz = Math.cos(p.angle) * p.radiusZ;
-      p.mesh.position.set(nx, 0.12, nz);
-      p.mesh.rotation.y = Math.atan2(dx, dz);
+      p.progress = (p.progress + p.speed * pedWeatherMult * dt) % 1;
+      const sample = sampleClosedWalkPath(pedestrianPaths[p.pathIndex], p.progress);
+      p.mesh.position.set(sample.x, 0.12, sample.z);
+      p.mesh.rotation.y = Math.atan2(sample.dx, sample.dz);
     });
 
     const desiredCamX = inspector.position.x + zoomDistance * 0.72;
@@ -1161,6 +1265,8 @@ export function createCityWorld(
       renderer.domElement.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", resetPointerState);
+      window.removeEventListener("blur", resetPointerState);
       renderer.domElement.removeEventListener("wheel", onWheel);
 
       disposePrototypeInstance();

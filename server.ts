@@ -1,10 +1,12 @@
 import express from "express";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { GoogleGenAI, Type, type Schema } from "@google/genai";
 import type {
   ChronicleEntry,
   CityRegionState,
+  CouncilTurnRecord,
+  FactionId,
   GovernorProfile,
 } from "./src/types/city.ts";
 
@@ -25,6 +27,40 @@ function createGeminiClient(): GoogleGenAI | null {
       },
     },
   });
+}
+
+interface RateBucket {
+  timestamps: number[];
+}
+
+export function createRateLimiter(maxRequests = 18, windowMs = 60_000) {
+  const buckets = new Map<string, RateBucket>();
+  return function checkRateLimit(ip: string, now = Date.now()): {
+    allowed: boolean;
+    retryAfterSec: number;
+  } {
+    const key = ip || "unknown";
+    const cutoff = now - windowMs;
+    const prev = buckets.get(key)?.timestamps ?? [];
+    const recent = prev.filter((ts) => ts > cutoff);
+    if (recent.length >= maxRequests) {
+      const oldest = recent[0] ?? now;
+      const retryAfterSec = Math.max(1, Math.ceil((oldest + windowMs - now) / 1000));
+      buckets.set(key, { timestamps: recent });
+      return { allowed: false, retryAfterSec };
+    }
+    recent.push(now);
+    buckets.set(key, { timestamps: recent });
+    // Periodic pruning for inactive IPs
+    if (buckets.size > 500) {
+      for (const [k, b] of buckets.entries()) {
+        if (b.timestamps.every((ts) => ts <= cutoff)) {
+          buckets.delete(k);
+        }
+      }
+    }
+    return { allowed: true, retryAfterSec: 0 };
+  };
 }
 
 const worldDirectorSchema: Schema = {
@@ -124,7 +160,13 @@ const worldDirectorSchema: Schema = {
           missionSummary: { type: Type.STRING, nullable: true },
           missionObjectiveType: {
             type: Type.STRING,
-            enum: ["build_facility", "env_at_least", "env_at_most", "metric_at_least"],
+            enum: [
+              "build_facility",
+              "env_at_least",
+              "env_at_most",
+              "metric_at_least",
+              "upgrade_at_least",
+            ],
             nullable: true,
           },
           missionTargetFacility: {
@@ -157,8 +199,19 @@ const worldDirectorSchema: Schema = {
             ],
             nullable: true,
           },
+          missionTargetMetricKey: {
+            type: Type.STRING,
+            enum: ["cash", "reputation", "momentum", "stability", "trust"],
+            nullable: true,
+          },
+          missionTargetUpgradeKey: {
+            type: Type.STRING,
+            enum: ["infrastructure", "transit", "workers"],
+            nullable: true,
+          },
           missionTargetValue: { type: Type.NUMBER, nullable: true },
           missionDurationDays: { type: Type.NUMBER, nullable: true },
+          missionFollowUpTopic: { type: Type.STRING, nullable: true },
           monumentTitle: { type: Type.STRING, nullable: true },
           monumentInscription: { type: Type.STRING, nullable: true },
         },
@@ -206,6 +259,7 @@ function buildChronicleMemorySummary(chronicle: ChronicleEntry[]): string {
 
 function summarizeWorldSnapshot(region: CityRegionState) {
   const facilityCounts: Record<string, number> = {};
+  const upgradedCounts: Record<string, number> = {};
   let unlockedPlots = 0;
   let emptyUnlockedPlots = 0;
 
@@ -216,8 +270,14 @@ function summarizeWorldSnapshot(region: CityRegionState) {
       if (b.quarter !== "civic_square") emptyUnlockedPlots++;
     } else {
       facilityCounts[b.facility] = (facilityCounts[b.facility] ?? 0) + 1;
+      if ((b.facilityLevel ?? 1) > 1) {
+        upgradedCounts[b.facility] = (upgradedCounts[b.facility] ?? 0) + 1;
+      }
     }
   }
+
+  const waterSurplus = (region.services?.waterSupply ?? 0) - (region.services?.waterDemand ?? 0);
+  const powerSurplus = (region.services?.powerSupply ?? 0) - (region.services?.powerDemand ?? 0);
 
   return {
     id: region.id,
@@ -228,69 +288,169 @@ function summarizeWorldSnapshot(region: CityRegionState) {
     environment: region.environment,
     population: region.population,
     services: region.services,
+    workforce: region.workforce,
+    transit: region.transit,
+    utilityBalance: {
+      waterSurplus,
+      powerSurplus,
+    },
     upgrades: region.upgrades,
     factions: {
-      guild: { name: region.factions.guild.name, loyalty: region.factions.guild.loyalty, resistance: region.factions.guild.resistance },
-      commons: { name: region.factions.commons.name, loyalty: region.factions.commons.loyalty, resistance: region.factions.commons.resistance },
-      directorate: { name: region.factions.directorate.name, loyalty: region.factions.directorate.loyalty, resistance: region.factions.directorate.resistance },
+      guild: {
+        name: region.factions.guild.name,
+        loyalty: region.factions.guild.loyalty,
+        resistance: region.factions.guild.resistance,
+      },
+      commons: {
+        name: region.factions.commons.name,
+        loyalty: region.factions.commons.loyalty,
+        resistance: region.factions.commons.resistance,
+      },
+      directorate: {
+        name: region.factions.directorate.name,
+        loyalty: region.factions.directorate.loyalty,
+        resistance: region.factions.directorate.resistance,
+      },
     },
     spatialSummary: {
       unlockedPlots,
       emptyUnlockedPlots,
       facilityCounts,
+      upgradedCounts,
     },
     activeMissions: (region.missions ?? [])
       .filter((m) => m.status === "active")
-      .map((m) => ({ title: m.title, objective: m.objective.label, deadlineDay: m.deadlineDay })),
+      .map((m) => ({
+        title: m.title,
+        objective: m.objective.label,
+        deadlineDay: m.deadlineDay,
+      })),
+    openContracts: (region.contracts ?? [])
+      .filter((c) => !c.completed)
+      .map((c) => c.title),
     completedMissionCount: (region.missions ?? []).filter((m) => m.status === "completed").length,
     failedMissionCount: (region.missions ?? []).filter((m) => m.status === "failed").length,
   };
 }
 
-async function startServer() {
-  const app = express();
-  app.use(express.json({ limit: "1mb" }));
+function isValidRegionPayload(region: unknown): region is CityRegionState {
+  if (!region || typeof region !== "object") return false;
+  const r = region as Partial<CityRegionState>;
+  return (
+    typeof r.id === "string" &&
+    typeof r.name === "string" &&
+    typeof r.metrics === "object" &&
+    r.metrics !== null &&
+    typeof r.environment === "object" &&
+    r.environment !== null &&
+    typeof r.factions === "object" &&
+    r.factions !== null &&
+    Array.isArray(r.grid)
+  );
+}
 
-  app.post("/api/dilemma", async (req, res) => {
-    const ai = createGeminiClient();
+export function createDilemmaRouter(options?: {
+  maxRequestsPerMinute?: number;
+  geminiClientFactory?: () => GoogleGenAI | null;
+}) {
+  const router = express.Router();
+  const checkRateLimit = createRateLimiter(options?.maxRequestsPerMinute ?? 18, 60_000);
+  const getAiClient = options?.geminiClientFactory ?? createGeminiClient;
+
+  router.post("/dilemma", async (req, res) => {
+    const rate = checkRateLimit(req.ip || req.socket.remoteAddress || "unknown");
+    if (!rate.allowed) {
+      res.setHeader("Retry-After", String(rate.retryAfterSec));
+      res.status(429).json({
+        error: `Too many World Director requests. Please retry in ${rate.retryAfterSec}s.`,
+      });
+      return;
+    }
+
+    const body = (req.body ?? {}) as {
+      topicPrompt?: unknown;
+      governor?: unknown;
+      region?: unknown;
+      focusAdvisor?: unknown;
+      conversationHistory?: unknown;
+    };
+
+    if (!isValidRegionPayload(body.region)) {
+      res.status(400).json({ error: "Invalid or missing region payload." });
+      return;
+    }
+    if (
+      !body.governor ||
+      typeof body.governor !== "object" ||
+      typeof (body.governor as Partial<GovernorProfile>).name !== "string"
+    ) {
+      res.status(400).json({ error: "Invalid or missing governor payload." });
+      return;
+    }
+
+    const ai = getAiClient();
     if (!ai) {
       res.status(503).json({ error: "GEMINI_API_KEY is not configured on the server." });
       return;
     }
 
-    const body = (req.body ?? {}) as {
-      topicPrompt?: string;
-      governor?: GovernorProfile;
-      region?: CityRegionState;
-    };
-
-    if (!body.region || !body.governor) {
-      res.status(400).json({ error: "Missing governor or region payload." });
-      return;
-    }
-
-    const { governor, region } = body;
+    const governor = body.governor as GovernorProfile;
+    const region = body.region;
+    const rawTopic = typeof body.topicPrompt === "string" ? body.topicPrompt.trim() : "";
     const cleanTopic =
-      (body.topicPrompt ?? "").trim() ||
+      rawTopic.slice(0, 600) ||
       `What is the most urgent challenge facing ${region.name} today?`;
+
+    const focusAdvisor: FactionId | "all" =
+      body.focusAdvisor === "guild" ||
+      body.focusAdvisor === "commons" ||
+      body.focusAdvisor === "directorate"
+        ? body.focusAdvisor
+        : "all";
+
+    const historySlice: CouncilTurnRecord[] = Array.isArray(body.conversationHistory)
+      ? (body.conversationHistory as CouncilTurnRecord[])
+          .filter(
+            (h) =>
+              h &&
+              (h.role === "governor" || h.role === "director") &&
+              typeof h.message === "string"
+          )
+          .slice(-8)
+          .map((h) => ({
+            role: h.role,
+            focusAdvisor: h.focusAdvisor,
+            message: h.message.slice(0, 300),
+            day: Number(h.day) || region.dayCount,
+          }))
+      : [];
 
     const memorySummary = buildChronicleMemorySummary(region.chronicle ?? []);
     const worldSnapshot = summarizeWorldSnapshot(region);
 
     const systemInstruction = [
       "You are the World Director of The War Room, an AI-directed 3D city-governance simulation.",
-      "CRITICAL PHILOSOPHY: Never just give a list of advice. Interpret the player's question against the ACTUAL world snapshot and create a playable situation—missions with real facility/environmental objectives, dilemmas with real trade-offs, and structured world commands.",
+      "CRITICAL PHILOSOPHY: Never just give a list of advice. Interpret the player's question against the ACTUAL world snapshot (water/power surplus, workforce efficiency, transit capacity, facility levels, chronicle) and create a playable situation—missions with real objectives, dilemmas with concrete trade-offs, and structured world commands.",
       "NEUTRALITY & FAIRNESS RULE:",
       "- Present all 3 advisors (guild, commons, directorate) fairly from their distinct institutional lenses without preaching or treating one ideology as universally right.",
-      "- Show concrete benefits, costs, and second-order risks for every option.",
-      "- Reference the Living Chronicle when prior decisions, completed missions, or failures exist.",
+      "- Each advisor must provide a concrete `recommendation` as well as `analysis` and `tradeOffWarning`.",
+      "- If focusAdvisor is a specific faction (not 'all'), engage deeply with that advisor's question/lens while still keeping all 3 advisors distinct.",
+      "- Reference the Living Chronicle and conversationHistory when prior decisions, completed missions, or failures exist.",
       "STRUCTURED COMMANDS RULE:",
-      "- When the player asks about improving quality of life, health, pollution, water, housing, jobs, energy, or transit, at least 1-2 options should launch a real playable mission (`missionTitle`, `missionCategory`, `missionSummary`, `missionObjectiveType`, `missionTargetFacility` or `missionTargetEnvKey`, `missionTargetValue`, `missionDurationDays`) OR construct a concrete facility (`constructFacility`) within the town's actual budget.",
+      "- Keep `constructFacility` within the town's actual cash and water/power surplus (use 'none' if budget or utilities cannot afford immediate construction, and issue a mission instead).",
+      "- Support `missionObjectiveType`: build_facility, env_at_least, env_at_most, metric_at_least (with missionTargetMetricKey), or upgrade_at_least (with missionTargetUpgradeKey).",
+      "- Provide `missionFollowUpTopic` on missions so completed missions naturally chain into the next civic question.",
       "- Return strictly 3 advisors (guild, commons, directorate) and 3 distinct options (A, B, C).",
     ].join("\n");
 
     const prompt = JSON.stringify({
-      governor,
+      governor: {
+        name: governor.name.slice(0, 80),
+        title: (governor.title || "Governor").slice(0, 80),
+        principle: governor.principle,
+      },
+      focusAdvisor,
+      conversationHistory: historySlice,
       worldSnapshot,
       chronicleMemory: memorySummary,
       playerInput: cleanTopic,
@@ -311,78 +471,46 @@ async function startServer() {
         const raw = response.text?.trim();
         if (!raw) continue;
         const parsed = JSON.parse(raw) as Record<string, unknown>;
-        if (!Array.isArray(parsed.options) || parsed.options.length < 3) continue;
+        if (
+          !Array.isArray(parsed.options) ||
+          parsed.options.length < 3 ||
+          !Array.isArray(parsed.advisors) ||
+          parsed.advisors.length < 3
+        ) {
+          continue;
+        }
 
         res.json(parsed);
         return;
       } catch (err) {
-        console.warn(`[api/dilemma] Model ${model} failed:`, err instanceof Error ? err.message : err);
+        console.warn(
+          `[api/dilemma] Model ${model} failed:`,
+          err instanceof Error ? err.message : err
+        );
       }
     }
 
-    res.status(502).json({ error: "All Gemini models failed to generate a World Director response." });
+    res.status(502).json({
+      error: "All Gemini models failed to generate a World Director response.",
+    });
   });
 
-  app.post("/api/scenario", async (req, res) => {
-    const ai = createGeminiClient();
-    if (!ai) {
-      res.status(503).json({ error: "GEMINI_API_KEY is not configured on the server." });
-      return;
-    }
+  return router;
+}
 
-    const body = (req.body ?? {}) as { dilemma?: string };
-    const normalized = (body.dilemma ?? "").trim();
-    if (!normalized) {
-      res.status(400).json({ error: "Missing dilemma text." });
-      return;
-    }
+export function createApp(options?: {
+  maxRequestsPerMinute?: number;
+  geminiClientFactory?: () => GoogleGenAI | null;
+}) {
+  const app = express();
+  app.set("trust proxy", 1);
+  app.use(express.json({ limit: "1mb" }));
+  app.use("/api", createDilemmaRouter(options));
+  return app;
+}
 
-    const prompt = `You are designing a 3-district Kurzgesagt-style 3D dilemma tycoon scenario in English for: "${normalized}".
-Return ONLY valid JSON matching this exact shape (no markdown):
-{
-  "palette": {
-    "baseGround": "#hex",
-    "shadowTone": "#hex",
-    "balancedAccent": "#hex",
-    "tensionAccent": "#hex",
-    "hazardColor": "#hex",
-    "skylineGlow": "#hex",
-    "fogColor": "#hex"
-  },
-  "d1Question": "sharp opening question",
-  "d1A": "grounded choice A label",
-  "d1B": "risky/fast choice B label",
-  "d2Question": "midtown trade-off question",
-  "d2A": "grounded choice A label",
-  "d2B": "risky/fast choice B label",
-  "d3Question": "final skyline commitment question",
-  "d3A": "grounded choice A label",
-  "d3B": "risky/fast choice B label",
-  "holdingConclusion": "concise verdict on what holds up",
-  "hiddenTradeOff": "key trade-off to watch",
-  "nextStep": "concrete immediate next step"
-}`;
-
-    for (const model of GEMINI_MODELS) {
-      try {
-        const response = await ai.models.generateContent({
-          model,
-          contents: prompt,
-          config: { responseMimeType: "application/json" },
-        });
-
-        const raw = response.text?.trim();
-        if (!raw) continue;
-        const parsed = JSON.parse(raw) as Record<string, unknown>;
-        res.json(parsed);
-        return;
-      } catch (err) {
-        console.warn(`[api/scenario] Model ${model} failed:`, err instanceof Error ? err.message : err);
-      }
-    }
-
-    res.status(502).json({ error: "All Gemini models failed to generate a scenario." });
-  });
+async function startServer() {
+  const app = createApp();
 
   if (process.env.NODE_ENV !== "production") {
     const { createServer: createViteServer } = await import("vite");
@@ -408,7 +536,13 @@ Return ONLY valid JSON matching this exact shape (no markdown):
   });
 }
 
-startServer().catch((err) => {
-  console.error("Failed to start server:", err);
-  process.exit(1);
-});
+const isEntrypoint =
+  Boolean(process.argv[1]) &&
+  import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
+
+if (isEntrypoint) {
+  startServer().catch((err) => {
+    console.error("Failed to start server:", err);
+    process.exit(1);
+  });
+}

@@ -1,12 +1,14 @@
 import type {
   CityRegionState,
   CoreMetrics,
+  CouncilTurnRecord,
   EnvironmentState,
   FacilityType,
   FactionId,
   GovernorProfile,
   MissionCategory,
   MissionConditionType,
+  UpgradeCategory,
   WeatherType,
   WorldCommand,
 } from "../types/city";
@@ -45,43 +47,69 @@ export interface GeneratedDilemma {
   advisors: AdvisorPerspective[];
   options: [DilemmaOption, DilemmaOption, DilemmaOption];
   source: "gemini" | "fallback";
+  focusAdvisor: FactionId | "all";
 }
 
-function buildAdvisorPairings(region: CityRegionState, topic: string): AdvisorPerspective[] {
+function buildAdvisorPairings(
+  region: CityRegionState,
+  topic: string,
+  focusAdvisor: FactionId | "all"
+): AdvisorPerspective[] {
   const env = region.environment;
   const pop = region.population;
+  const wf = region.workforce;
+  const tr = region.transit;
   const unemployed = Math.max(0, pop.total - pop.employed);
+  const waterSurplus = (region.services?.waterSupply ?? 0) - (region.services?.waterDemand ?? 0);
+  const powerSurplus = (region.services?.powerSupply ?? 0) - (region.services?.powerDemand ?? 0);
 
   return [
     {
       factionId: "guild",
       advisorName: `Guild Envoy (${region.factions.guild.name})`,
-      stance: region.metrics.cash < 250 || unemployed > 12 ? "support" : "cautious",
-      analysis: `Treasury stands at $${region.metrics.cash} with ${pop.employed}/${pop.total} citizens employed. Productive expansion sustains tax receipts.`,
-      tradeOffWarning: "Over-regulating workshops or delaying permits can stall momentum and trigger a construction strike.",
+      stance:
+        focusAdvisor === "guild" || region.metrics.cash < 250 || unemployed > 12
+          ? "support"
+          : "cautious",
+      analysis: `Treasury stands at $${region.metrics.cash} with ${pop.employed}/${pop.total} residents employed and workforce efficiency at ${wf?.workerEfficiency ?? 100}%.`,
+      tradeOffWarning:
+        "Delaying commercial permits or over-taxing workshops stalls output and risks a Guild construction strike.",
       recommendation:
         unemployed > 10
-          ? `Authorize commercial or workshop capacity to address ${unemployed} job seekers.`
-          : `Pair any civic mandate on "${topic.slice(0, 42)}" with predictable revenue returns.`,
+          ? `Expand shops or workshops to employ ${unemployed} job seekers while monitoring power reserves (${powerSurplus >= 0 ? `+${powerSurplus}` : powerSurplus} P).`
+          : `Pair "${topic.slice(0, 42)}" with Level 2 facility upgrades or reliable transit (${tr?.reliability ?? 70}%).`,
     },
     {
       factionId: "commons",
       advisorName: `Commons Speaker (${region.factions.commons.name})`,
-      stance: env.publicHealth < 58 || env.pollution > 45 ? "oppose" : "cautious",
-      analysis: `Public Health is ${env.publicHealth}% while Pollution sits at ${env.pollution}%. Households feel service gaps immediately.`,
-      tradeOffWarning: "Pushing growth without clinics, parks, or housing protection risks plaza protests and falling trust.",
+      stance:
+        env.publicHealth < 58 || env.pollution > 45 || waterSurplus < 0
+          ? "oppose"
+          : focusAdvisor === "commons"
+            ? "support"
+            : "cautious",
+      analysis: `Public Health is ${env.publicHealth}%, Smog ${env.pollution}%, and Education coverage ${region.services?.educationCoverage ?? 30}%. Families feel clinic and housing gaps first.`,
+      tradeOffWarning:
+        "Growing industry without parks, clinics, or clean water triggers plaza protests and drains public trust.",
       recommendation:
         env.publicHealth < 60
-          ? "Prioritize healthcare, clean air, and neighborhood water access first."
-          : "Maintain housing headroom and transparent oversight before raising density.",
+          ? "Prioritize a Civic Clinic, park greening, and safe water security before dense construction."
+          : "Add Public Schools and Housing to lift skilled staffing and household stability.",
     },
     {
       factionId: "directorate",
       advisorName: `Chief Planner (${region.factions.directorate.name})`,
-      stance: env.waterSecurity < 50 || env.floodRisk > 50 ? "cautious" : "support",
-      analysis: `Water Security is ${env.waterSecurity}%, Energy is ${env.energySecurity}%, and Flood Risk is ${env.floodRisk}%.`,
-      tradeOffWarning: "Short-term fixes without upkeep reserves risk infrastructure decay and weather disruption.",
-      recommendation: "Tie spending to measurable facility targets and enforce realistic deadlines.",
+      stance:
+        waterSurplus < 5 || powerSurplus < 5 || env.floodRisk > 50 || region.metrics.cash < 0
+          ? "cautious"
+          : "support",
+      analysis: `Grid balance: ${waterSurplus >= 0 ? `+${waterSurplus}` : waterSurplus} Water, ${powerSurplus >= 0 ? `+${powerSurplus}` : powerSurplus} Power, Flood Risk ${env.floodRisk}%, Infra L${region.upgrades.infrastructure}.`,
+      tradeOffWarning:
+        "Ignoring utility headroom or running treasury deficits triggers brownouts, falling water security, and decay penalties.",
+      recommendation:
+        region.upgrades.infrastructure === 0
+          ? "Upgrade District Infrastructure to Level 1 to expand utility mains and unlock Level 2 buildings."
+          : "Tie every new charter to measurable facility or environmental targets with clear deadlines.",
     },
   ];
 }
@@ -94,79 +122,169 @@ function detectFocusFromQuestionAndState(
   facility: Exclude<FacilityType, "none">;
   envKey: keyof Omit<EnvironmentState, "weather">;
   targetVal: number;
+  upgradeKey?: UpgradeCategory;
+  upgradeTarget?: number;
+  metricKey?: keyof CoreMetrics;
+  metricTarget?: number;
   headline: string;
   diagnosis: string;
 } {
   const q = topicPrompt.toLowerCase();
   const env = region.environment;
   const unemployed = Math.max(0, region.population.total - region.population.employed);
+  const waterSurplus = (region.services?.waterSupply ?? 0) - (region.services?.waterDemand ?? 0);
+  const powerSurplus = (region.services?.powerSupply ?? 0) - (region.services?.powerDemand ?? 0);
 
-  if (q.includes("pollut") || q.includes("smog") || q.includes("clean") || q.includes("air") || env.pollution >= 50) {
+  if (
+    q.includes("infra") ||
+    q.includes("upgrade") ||
+    q.includes("level 2") ||
+    q.includes("level 3")
+  ) {
+    const nextInfra = Math.min(4, region.upgrades.infrastructure + 1);
+    return {
+      category: "governance",
+      facility: "water_plant",
+      envKey: "waterSecurity",
+      targetVal: Math.min(90, env.waterSecurity + 10),
+      upgradeKey: "infrastructure",
+      upgradeTarget: nextInfra,
+      headline: `Infrastructure Level ${nextInfra} Modernization`,
+      diagnosis: `District Infrastructure is Level ${region.upgrades.infrastructure} (Grid: ${waterSurplus} W, ${powerSurplus} P surplus). Raising Infrastructure to L${nextInfra} unlocks advanced building tiers and boosts utility supply.`,
+    };
+  }
+  if (
+    q.includes("pollut") ||
+    q.includes("smog") ||
+    q.includes("clean") ||
+    q.includes("air") ||
+    env.pollution >= 50
+  ) {
     return {
       category: "environment",
       facility: "recycling",
       envKey: "pollution",
-      targetVal: Math.max(20, env.pollution - 12),
+      targetVal: Math.max(18, env.pollution - 12),
       headline: "Urban Emissions & Waste Recovery",
-      diagnosis: `Pollution is at ${env.pollution}% (Cleanliness ${env.cleanliness}%, Weather: ${env.weather}). Workshop smoke and waste are straining Public Health (${env.publicHealth}%).`,
+      diagnosis: `Pollution is at ${env.pollution}% (Cleanliness ${env.cleanliness}%, Weather: ${env.weather}). Recycling depots and parks cut emissions before smog triggers health drops.`,
     };
   }
-  if (q.includes("water") || q.includes("flood") || q.includes("drought") || env.waterSecurity < 48) {
+  if (
+    q.includes("water") ||
+    q.includes("flood") ||
+    q.includes("drought") ||
+    env.waterSecurity < 48 ||
+    waterSurplus < 6
+  ) {
     return {
       category: "water",
       facility: "water_plant",
       envKey: "waterSecurity",
       targetVal: Math.min(85, env.waterSecurity + 14),
       headline: "Water Security & Drainage Mandate",
-      diagnosis: `Water Security sits at ${env.waterSecurity}% with Flood Risk at ${env.floodRisk}%. Expanding water infrastructure directly stabilizes Public Health (${env.publicHealth}%).`,
+      diagnosis: `Water Security sits at ${env.waterSecurity}% with ${waterSurplus} W grid surplus and ${env.floodRisk}% Flood Risk. Expanding water treatment stabilizes Public Health.`,
     };
   }
-  if (q.includes("health") || q.includes("quality of life") || q.includes("hospital") || q.includes("clinic") || env.publicHealth < 58) {
+  if (
+    q.includes("health") ||
+    q.includes("quality of life") ||
+    q.includes("hospital") ||
+    q.includes("clinic") ||
+    env.publicHealth < 58
+  ) {
     return {
       category: "healthcare",
       facility: "clinic",
       envKey: "publicHealth",
       targetVal: Math.min(88, env.publicHealth + 12),
       headline: "Civic Healthcare & Livability Initiative",
-      diagnosis: `Public Health is ${env.publicHealth}% (${region.services?.healthcareCoverage ?? 40}% clinic coverage) and Satisfaction is ${region.population.satisfaction}%. Expanding medical capacity lifts neighborhood resilience.`,
+      diagnosis: `Public Health is ${env.publicHealth}% (${region.services?.healthcareCoverage ?? 40}% clinic coverage) and Satisfaction is ${region.population.satisfaction}%. Expanding medical care directly protects residents.`,
     };
   }
-  if (q.includes("school") || q.includes("educat") || q.includes("skill") || (region.services?.educationCoverage ?? 100) < 45) {
+  if (
+    q.includes("school") ||
+    q.includes("educat") ||
+    q.includes("skill") ||
+    q.includes("worker") ||
+    q.includes("staff") ||
+    (region.workforce?.workerEfficiency ?? 100) < 92 ||
+    (region.services?.educationCoverage ?? 100) < 45
+  ) {
     return {
       category: "education",
       facility: "school",
       envKey: "cleanliness",
       targetVal: Math.min(85, env.cleanliness + 6),
-      headline: "Public School & Workforce Initiative",
-      diagnosis: `Education coverage stands at ${region.services?.educationCoverage ?? 35}% (${region.services?.educationCapacity ?? 18}/${region.services?.educationDemand ?? 58} seats). Building a Public School strengthens long-term stability and worker output.`,
+      upgradeKey: "workers",
+      upgradeTarget: Math.min(4, region.upgrades.workers + 1),
+      headline: "Public School & Skilled Workforce Initiative",
+      diagnosis: `Education coverage is ${region.services?.educationCoverage ?? 35}% with ${region.workforce?.skilledWorkers ?? 15}/${region.workforce?.requiredSkilledWorkers ?? 12} skilled workers (${region.workforce?.workerEfficiency ?? 100}% efficiency).`,
     };
   }
-  if (q.includes("energy") || q.includes("power") || q.includes("solar") || env.energySecurity < 48) {
+  if (
+    q.includes("energy") ||
+    q.includes("power") ||
+    q.includes("solar") ||
+    q.includes("brownout") ||
+    env.energySecurity < 48 ||
+    powerSurplus < 6
+  ) {
     return {
       category: "energy",
       facility: "solar_array",
       envKey: "energySecurity",
       targetVal: Math.min(90, env.energySecurity + 15),
       headline: "Clean Microgrid Expansion",
-      diagnosis: `Energy Security is ${env.energySecurity}%. A solar microgrid raises capacity without adding workshop emissions.`,
+      diagnosis: `Energy Security is ${env.energySecurity}% with ${powerSurplus} P surplus. A Solar Microgrid adds clean capacity without workshop smog.`,
     };
   }
-  if (q.includes("hous") || q.includes("home") || region.population.total >= region.population.housingCapacity - 4) {
+  if (
+    q.includes("transit") ||
+    q.includes("bus") ||
+    q.includes("tram") ||
+    q.includes("traffic")
+  ) {
+    const nextTransit = Math.min(4, region.upgrades.transit + 1);
+    return {
+      category: "transit",
+      facility: "transit_hub",
+      envKey: "pollution",
+      targetVal: Math.max(20, env.pollution - 8),
+      upgradeKey: "transit",
+      upgradeTarget: nextTransit,
+      headline: "Connected Transit & Commuter Network",
+      diagnosis: `Transit operates at L${region.upgrades.transit} (${region.transit?.tierLabel ?? "Local Fleet"}, ${region.transit?.reliability ?? 65}% reliability). Expanding stops and corridors lifts revenue and cuts traffic smog.`,
+    };
+  }
+  if (
+    q.includes("hous") ||
+    q.includes("home") ||
+    region.population.total >= region.population.housingCapacity - 4
+  ) {
     return {
       category: "housing",
       facility: "housing",
       envKey: "greenery",
       targetVal: Math.min(80, env.greenery + 5),
       headline: "Residential Capacity & Neighborhood Charter",
-      diagnosis: `Population is ${region.population.total}/${region.population.housingCapacity} capacity. Housing headroom is tightening as the settlement grows.`,
+      diagnosis: `Population is ${region.population.total}/${region.population.housingCapacity} capacity. Housing headroom is tightening as the city expands.`,
     };
   }
-  if (q.includes("job") || q.includes("employ") || q.includes("economy") || q.includes("cash") || unemployed > 8) {
+  if (
+    q.includes("job") ||
+    q.includes("employ") ||
+    q.includes("economy") ||
+    q.includes("cash") ||
+    q.includes("treasury") ||
+    unemployed > 8
+  ) {
     return {
       category: "economy",
       facility: "market",
       envKey: "cleanliness",
       targetVal: Math.min(80, env.cleanliness + 4),
+      metricKey: "reputation",
+      metricTarget: region.metrics.reputation + 10,
       headline: "Employment & Trade Balance",
       diagnosis: `${region.population.employed} of ${region.population.total} residents are employed (${unemployed} seeking work), with $${region.metrics.cash} in reserves.`,
     };
@@ -176,6 +294,8 @@ function detectFocusFromQuestionAndState(
     facility: "transit_hub",
     envKey: "pollution",
     targetVal: Math.max(20, env.pollution - 8),
+    metricKey: "trust",
+    metricTarget: Math.min(90, region.metrics.trust + 6),
     headline: "Balanced Urban Corridor Plan",
     diagnosis: `${region.name} (Day ${region.dayCount}, Tier ${region.tier}) holds $${region.metrics.cash}, Trust ${region.metrics.trust}%, Stability ${region.metrics.stability}%, and Pollution ${env.pollution}%.`,
   };
@@ -184,29 +304,93 @@ function detectFocusFromQuestionAndState(
 export function buildFallbackDilemma(
   topicPrompt: string,
   governor: GovernorProfile,
-  region: CityRegionState
+  region: CityRegionState,
+  options?: {
+    focusAdvisor?: FactionId | "all";
+    conversationHistory?: CouncilTurnRecord[];
+  }
 ): GeneratedDilemma {
+  const focusAdvisor = options?.focusAdvisor ?? "all";
   const cleanTopic =
     topicPrompt.trim() ||
     `How should ${region.name} address its most pressing urban trade-offs today?`;
 
   const lastEntry = region.chronicle[0];
-  const chronicleEcho = lastEntry
-    ? `Chronicle recalls Day ${lastEntry.day}: "${lastEntry.chosenStance}" — ${lastEntry.consequenceSummary}`
-    : null;
+  const lastTurn = options?.conversationHistory?.slice(-1)[0];
+  const chronicleEcho = lastTurn
+    ? `Following earlier counsel (Day ${lastTurn.day}): "${lastTurn.message.slice(0, 72)}"`
+    : lastEntry
+      ? `Chronicle recalls Day ${lastEntry.day}: "${lastEntry.chosenStance}" — ${lastEntry.consequenceSummary}`
+      : null;
 
   const focus = detectFocusFromQuestionAndState(cleanTopic, region);
-  const advisors = buildAdvisorPairings(region, cleanTopic);
+  const advisors = buildAdvisorPairings(region, cleanTopic, focusAdvisor);
   const facilityLabel = focus.facility.replace("_", " ");
+  const advisorTag =
+    focusAdvisor === "all"
+      ? "World Director"
+      : `${region.factions[focusAdvisor].name} Brief`;
+
+  const thirdOptionMission: WorldCommand = focus.upgradeKey && focus.upgradeTarget
+    ? {
+        type: "START_MISSION",
+        mission: {
+          title: `Municipal ${focus.upgradeKey} Target`,
+          category: focus.category,
+          summary: `Raise District ${focus.upgradeKey} to Level ${focus.upgradeTarget} within 5 days.`,
+          context: focus.diagnosis,
+          sourceQuestion: cleanTopic,
+          objective: {
+            type: "upgrade_at_least",
+            label: `Upgrade ${focus.upgradeKey} to Level ${focus.upgradeTarget}`,
+            upgradeKey: focus.upgradeKey,
+            targetValue: focus.upgradeTarget,
+          },
+          rewardMetrics: { cash: 190, reputation: 12, stability: 6 },
+          rewardEnv: { publicHealth: 3 },
+          rewardFactions: { directorate: 8, guild: 4 },
+          penaltyMetrics: { stability: -5, trust: -5 },
+          penaltyFactions: { directorate: -7 },
+          durationDays: 5,
+          followUpTopic: `Now that ${focus.upgradeKey} reached Level ${focus.upgradeTarget}, which quarter should we redevelop next?`,
+        },
+      }
+    : {
+        type: "START_MISSION",
+        mission: {
+          title: "Civic Benchmark Charter",
+          category: focus.category,
+          summary: `Bring ${focus.envKey} to target threshold within 5 days.`,
+          context: focus.diagnosis,
+          sourceQuestion: cleanTopic,
+          objective: {
+            type: focus.envKey === "pollution" ? "env_at_most" : "env_at_least",
+            label:
+              focus.envKey === "pollution"
+                ? `Keep Pollution at or below ${focus.targetVal}%`
+                : `Raise ${focus.envKey} to ${focus.targetVal}%+`,
+            envKey: focus.envKey,
+            targetValue: focus.targetVal,
+          },
+          rewardMetrics: { cash: 170, reputation: 11, trust: 6 },
+          rewardEnv: { publicHealth: 4 },
+          rewardFactions: { commons: 6, directorate: 8 },
+          penaltyMetrics: { trust: -6, stability: -4 },
+          penaltyFactions: { directorate: -7 },
+          durationDays: 5,
+          followUpTopic: `With ${focus.envKey} stabilized, how should we balance fiscal growth and services?`,
+        },
+      };
 
   return {
     id: `dilemma_${Date.now()}`,
     mode: "mission",
     question: cleanTopic,
-    councilContext: `${governor.name} (${governor.title}) convened the World Director on Day ${region.dayCount} in ${region.name}.`,
+    councilContext: `${governor.name} (${governor.title}) convened ${advisorTag} on Day ${region.dayCount} in ${region.name}.`,
     diagnosis: focus.diagnosis,
     chronicleEcho,
     advisors,
+    focusAdvisor,
     options: [
       {
         id: "A",
@@ -241,7 +425,7 @@ export function buildFallbackDilemma(
               penaltyMetrics: { reputation: -5, trust: -7 },
               penaltyFactions: { commons: -7, directorate: -5 },
               durationDays: 4,
-              followUpTopic: `Follow-up after ${focus.headline}: how should we scale regional capacity next?`,
+              followUpTopic: `Follow-up after ${focus.headline}: how should we upgrade capacity and workforce next?`,
             },
           },
         ],
@@ -252,7 +436,7 @@ export function buildFallbackDilemma(
         summary: "Grant fast-track trade & workshop permits to raise cash and jobs quickly.",
         advisorPushback:
           "Commons warns extra industrial output raises pollution and strains public confidence.",
-        consequenceSummary: "+$180 Cash, +8 Momentum, +6 Guild loyalty; +7 Pollution, -5 Trust.",
+        consequenceSummary: "+$180 Cash, +8 Momentum, +9 Guild loyalty; +7 Pollution, -5 Trust.",
         pillarDelta: { cash: 180, momentum: 8, stability: -3, trust: -5, reputation: 2 },
         factionDelta: { guild: 9, commons: -7, directorate: -3 },
         commands: [
@@ -264,11 +448,17 @@ export function buildFallbackDilemma(
       },
       {
         id: "C",
-        stanceLabel: "Targeted Environmental & Civic Audit",
-        summary: "Fund immediate cleanup, green buffers, and a public threshold target without rushing construction.",
+        stanceLabel: focus.upgradeKey
+          ? `Charter District ${focus.upgradeKey} Target`
+          : "Targeted Environmental & Civic Audit",
+        summary: focus.upgradeKey
+          ? `Commit municipal planning to reach ${focus.upgradeKey} Level ${focus.upgradeTarget} alongside immediate cleanup.`
+          : "Fund immediate cleanup, green buffers, and a public threshold target without rushing construction.",
         advisorPushback:
           "Guild notes slower short-term returns, while Directorate approves disciplined risk limits.",
-        consequenceSummary: "Starts a measurable environmental/civic target mission & cuts pollution by 6%.",
+        consequenceSummary: focus.upgradeKey
+          ? `Starts a 5-day ${focus.upgradeKey} upgrade mission & improves air quality.`
+          : "Starts a measurable environmental/civic target mission & cuts pollution by 6%.",
         pillarDelta: { cash: -80, stability: 5, trust: 5, reputation: 4 },
         factionDelta: { guild: -3, commons: 5, directorate: 7 },
         commands: [
@@ -276,31 +466,7 @@ export function buildFallbackDilemma(
             type: "ADJUST_ENVIRONMENT",
             delta: { pollution: -6, greenery: 4, cleanliness: 5 },
           },
-          {
-            type: "START_MISSION",
-            mission: {
-              title: "Civic Benchmark Charter",
-              category: focus.category,
-              summary: `Bring ${focus.envKey} to target threshold within 5 days.`,
-              context: focus.diagnosis,
-              sourceQuestion: cleanTopic,
-              objective: {
-                type: focus.envKey === "pollution" ? "env_at_most" : "env_at_least",
-                label:
-                  focus.envKey === "pollution"
-                    ? `Keep Pollution at or below ${focus.targetVal}%`
-                    : `Raise ${focus.envKey} to ${focus.targetVal}%+`,
-                envKey: focus.envKey,
-                targetValue: focus.targetVal,
-              },
-              rewardMetrics: { cash: 170, reputation: 11, trust: 6 },
-              rewardEnv: { publicHealth: 4 },
-              rewardFactions: { commons: 6, directorate: 8 },
-              penaltyMetrics: { trust: -6, stability: -4 },
-              penaltyFactions: { directorate: -7 },
-              durationDays: 5,
-            },
-          },
+          thirdOptionMission,
         ],
       },
     ],
@@ -311,9 +477,14 @@ export function buildFallbackDilemma(
 export async function generateCouncilDilemma(
   topicPrompt: string,
   governor: GovernorProfile,
-  region: CityRegionState
+  region: CityRegionState,
+  options?: {
+    focusAdvisor?: FactionId | "all";
+    conversationHistory?: CouncilTurnRecord[];
+  }
 ): Promise<GeneratedDilemma> {
-  const fallback = buildFallbackDilemma(topicPrompt, governor, region);
+  const focusAdvisor = options?.focusAdvisor ?? "all";
+  const fallback = buildFallbackDilemma(topicPrompt, governor, region, options);
 
   try {
     const res = await fetch("/api/dilemma", {
@@ -323,6 +494,8 @@ export async function generateCouncilDilemma(
         topicPrompt: fallback.question,
         governor,
         region,
+        focusAdvisor,
+        conversationHistory: options?.conversationHistory ?? region.councilHistory ?? [],
       }),
     });
 
@@ -365,8 +538,11 @@ export async function generateCouncilDilemma(
         missionObjectiveType?: MissionConditionType | null;
         missionTargetFacility?: FacilityType | null;
         missionTargetEnvKey?: keyof Omit<EnvironmentState, "weather"> | null;
+        missionTargetMetricKey?: keyof CoreMetrics | null;
+        missionTargetUpgradeKey?: UpgradeCategory | null;
         missionTargetValue?: number | null;
         missionDurationDays?: number | null;
+        missionFollowUpTopic?: string | null;
         monumentTitle?: string | null;
         monumentInscription?: string | null;
       }>;
@@ -420,6 +596,8 @@ export async function generateCouncilDilemma(
             ? src.missionTargetFacility
             : undefined;
         const objEnvKey = src.missionTargetEnvKey ?? undefined;
+        const objMetricKey = src.missionTargetMetricKey ?? "trust";
+        const objUpgradeKey = src.missionTargetUpgradeKey ?? "infrastructure";
         const targetValue =
           typeof src.missionTargetValue === "number" ? Math.round(src.missionTargetValue) : 1;
 
@@ -428,7 +606,8 @@ export async function generateCouncilDilemma(
           ((src.missionObjectiveType === "env_at_least" ||
             src.missionObjectiveType === "env_at_most") &&
             objEnvKey) ||
-          src.missionObjectiveType === "metric_at_least";
+          src.missionObjectiveType === "metric_at_least" ||
+          src.missionObjectiveType === "upgrade_at_least";
 
         if (validMission) {
           const objLabel =
@@ -438,7 +617,9 @@ export async function generateCouncilDilemma(
                 ? `Reduce ${objEnvKey} to ${targetValue}% or lower`
                 : src.missionObjectiveType === "env_at_least" && objEnvKey
                   ? `Raise ${objEnvKey} to ${targetValue}%+`
-                  : `Reach target benchmark (${targetValue})`;
+                  : src.missionObjectiveType === "upgrade_at_least"
+                    ? `Upgrade ${objUpgradeKey} to Level ${targetValue}`
+                    : `Raise ${objMetricKey} to ${targetValue}+`;
 
           commands.push({
             type: "START_MISSION",
@@ -454,7 +635,9 @@ export async function generateCouncilDilemma(
                 facility: objFacility,
                 envKey: objEnvKey,
                 metricKey:
-                  src.missionObjectiveType === "metric_at_least" ? "trust" : undefined,
+                  src.missionObjectiveType === "metric_at_least" ? objMetricKey : undefined,
+                upgradeKey:
+                  src.missionObjectiveType === "upgrade_at_least" ? objUpgradeKey : undefined,
                 targetValue,
               },
               rewardMetrics: { cash: 200, reputation: 12, trust: 5 },
@@ -466,6 +649,9 @@ export async function generateCouncilDilemma(
                 typeof src.missionDurationDays === "number"
                   ? Math.max(2, Math.min(8, Math.round(src.missionDurationDays)))
                   : 4,
+              followUpTopic:
+                src.missionFollowUpTopic ||
+                `Following "${src.missionTitle}", what should our next urban priority be?`,
             },
           });
         }
@@ -534,6 +720,7 @@ export async function generateCouncilDilemma(
       advisors,
       options: mappedOptions,
       source: "gemini",
+      focusAdvisor,
     };
   } catch {
     return fallback;
