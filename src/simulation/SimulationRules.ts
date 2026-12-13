@@ -1,4 +1,4 @@
-import { advanceEnvironmentDay, applyWorldEffects } from "./WorldEnvironment";
+import { advanceEnvironmentDay, applyWorldEffects, normalizeEnvironment } from "./WorldEnvironment";
 import type {
   ChronicleEntry,
   CityBlock,
@@ -234,20 +234,30 @@ export function calculateDailyBudget(region: CityRegionState): DailyBudgetReport
   // Upgrade levels now have distinct recurring economic roles:
   // infrastructure raises assessed value but requires maintenance;
   // transit expands trade throughput; workers increase tax output efficiently.
+  const environment = normalizeEnvironment(region.environment);
+  const tradeDisruption =
+    Math.floor(environment.floodRisk / 10) * 8 +
+    Math.floor(Math.max(0, environment.pollution - 40) / 10) * 5;
+  const healthDividend = Math.floor(environment.publicHealth / 20) * 8;
   const taxIncome =
     180 +
     residentialBlocks * 18 +
     region.upgrades.workers * 55 +
-    region.upgrades.infrastructure * 20;
-  const tradeIncome =
-    commercialBlocks * 35 +
-    region.upgrades.transit * 90;
+    region.upgrades.infrastructure * 20 +
+    healthDividend;
+  const tradeIncome = Math.max(
+    0,
+    commercialBlocks * 35 + region.upgrades.transit * 90 - tradeDisruption
+  );
   const operatingCosts =
     140 +
     region.upgrades.workers * 45 +
-    region.upgrades.transit * 55;
+    region.upgrades.transit * 55 +
+    Math.floor(environment.pollution / 20) * 12 +
+    Math.floor(environment.floodRisk / 25) * 10;
   const maintenanceCosts =
-    35 + region.upgrades.infrastructure * 35;
+    35 + region.upgrades.infrastructure * 35 +
+    Math.floor(environment.floodRisk / 15) * 12;
   return {
     taxIncome,
     tradeIncome,
@@ -264,21 +274,34 @@ export function advanceCityDay(save: LivingRealmSave): {
   const region = save.regions[save.activeRegionId];
   const report = calculateDailyBudget(region);
   const canCoverCosts = region.metrics.cash + report.netBalance >= 0;
+  const environment = normalizeEnvironment(region.environment);
   const infrastructureDividend = Math.floor(region.upgrades.infrastructure / 2);
   const workforceMomentum = Math.floor(region.upgrades.workers / 2);
+  const environmentalPressure =
+    Math.floor(environment.pollution / 30) +
+    Math.floor(environment.floodRisk / 35) +
+    (environment.publicHealth < 40 ? 2 : 0) -
+    Math.floor(environment.greenery / 40);
   const nextMetrics: CoreMetrics = {
     ...region.metrics,
     cash: Math.max(0, region.metrics.cash + report.netBalance),
-    // Reliable infrastructure improves public confidence over time; an
-    // adequately staffed city converts investment into civic momentum.
     stability: clamp(
-      region.metrics.stability + (canCoverCosts ? 1 : -2) + infrastructureDividend
+      region.metrics.stability + (canCoverCosts ? 1 : -2) +
+      infrastructureDividend - environmentalPressure
     ),
     trust: clamp(
-      region.metrics.trust + (canCoverCosts ? 1 : -2) + infrastructureDividend
+      region.metrics.trust + (canCoverCosts ? 1 : -2) +
+      infrastructureDividend - environmentalPressure +
+      (environment.publicHealth >= 70 ? 1 : 0)
     ),
-    momentum: clamp(region.metrics.momentum + workforceMomentum),
-    reputation: region.metrics.reputation + (region.upgrades.transit >= 4 ? 1 : 0),
+    momentum: clamp(
+      region.metrics.momentum + workforceMomentum -
+      (environment.publicHealth < 40 ? 2 : 0) -
+      (environment.waterSecurity < 30 ? 2 : 0)
+    ),
+    reputation: region.metrics.reputation +
+      (region.upgrades.transit >= 4 ? 1 : 0) +
+      (environment.greenery >= 70 && environment.pollution <= 30 ? 1 : 0),
   };
   const updatedRegion: CityRegionState = {
     ...region,
