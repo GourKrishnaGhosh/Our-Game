@@ -28,7 +28,9 @@ import {
   advanceSimulationDay,
   claimContract,
   purchaseUpgrade,
+  recordCouncilQuestion,
   resolveCouncilDecision,
+  switchActiveRegion,
 } from "./simulation/SimulationEngine";
 import type {
   FactionId,
@@ -85,6 +87,12 @@ export function App() {
   const activeRegion = save.regions[save.activeRegionId];
   const activeRegionRef = useRef(activeRegion);
   activeRegionRef.current = activeRegion;
+  const saveRef = useRef(save);
+  saveRef.current = save;
+  const commitSave = (next: LivingRealmSave) => {
+    saveRef.current = next;
+    setSave(next);
+  };
 
   const quota = useMemo(() => refreshDailyQuota(save.quota), [save.quota]);
   const canAskToday = canAskDilemmaToday(save);
@@ -170,20 +178,7 @@ export function App() {
 
       // Count the question when it is generated, not only when an option is resolved.
       // This prevents repeatedly requesting new dilemmas without using the daily quota.
-      setSave((prev) => {
-        if (prev.judgeDemoMode) return prev;
-        const freshQuota = refreshDailyQuota(prev.quota);
-        return {
-          ...prev,
-          quota: {
-            ...freshQuota,
-            questionsUsed: Math.min(
-              freshQuota.maxQuestionsPerDay,
-              freshQuota.questionsUsed + 1
-            ),
-          },
-        };
-      });
+      commitSave(recordCouncilQuestion(saveRef.current));
     } finally {
       setLoadingDilemma(false);
     }
@@ -203,43 +198,40 @@ export function App() {
         }
       : undefined;
 
-    setSave((prev) =>
-      resolveCouncilDecision(prev, {
-        question: dilemma.question,
-        chosenStance: `${option.id}: ${option.stanceLabel}`,
-        advisorPushback: option.advisorPushback,
-        consequenceSummary: option.consequenceSummary,
-        pillarDelta: option.pillarDelta,
-        factionDelta: option.factionDelta,
-        erectedMonument: monument,
-      })
-    );
+    commitSave(resolveCouncilDecision(saveRef.current, {
+      question: dilemma.question,
+      chosenStance: `${option.id}: ${option.stanceLabel}`,
+      advisorPushback: option.advisorPushback,
+      consequenceSummary: option.consequenceSummary,
+      pillarDelta: option.pillarDelta,
+      factionDelta: option.factionDelta,
+      erectedMonument: monument,
+    }));
     setCouncilOpen(false);
     setHasPendingDilemma(false);
   }
 
   function handleAdvanceDay() {
-    const result = advanceSimulationDay(save);
+    const result = advanceSimulationDay(saveRef.current);
     setBudgetReport(result.report);
-    setSave(result.save);
+    commitSave(result.save);
     setStatusNote("New city day started · Budget settled");
   }
 
   function handlePurchaseUpgrade(category: UpgradeCategory) {
-    setSave((prev) => {
-      const result = purchaseUpgrade(prev, category);
-      if (!result.ok) setStatusNote(result.message);
-      else setStatusNote(result.message);
-      return result.save;
-    });
+    const result = purchaseUpgrade(saveRef.current, category);
+    setStatusNote(result.message);
+    if (result.ok) commitSave(result.save);
   }
 
   function handleClaimContract(contractId: string) {
-    setSave((prev) => {
-      const result = claimContract(prev, contractId, hasInspectedBlock ? selectedBlock : null);
-      setStatusNote(result.message);
-      return result.save;
-    });
+    const result = claimContract(
+      saveRef.current,
+      contractId,
+      hasInspectedBlock ? selectedBlock : null
+    );
+    setStatusNote(result.message);
+    if (result.ok) commitSave(result.save);
   }
 
   function handleExportSave() {
@@ -260,7 +252,7 @@ export function App() {
     reader.onload = () => {
       const text = typeof reader.result === "string" ? reader.result : "";
       const imported = importRealmSaveJson(text);
-      if (imported) setSave(imported);
+      if (imported) commitSave(imported);
     };
     reader.readAsText(file);
     e.target.value = "";
@@ -268,7 +260,7 @@ export function App() {
 
   function handleResetRealm() {
     const fresh = createDefaultRealmSave(save.governor);
-    setSave(fresh);
+    commitSave(fresh);
     setDilemma(buildFallbackDilemma(topicInput, fresh.governor, fresh.regions.sunlit_valley));
   }
 
@@ -505,9 +497,11 @@ export function App() {
                       key={rId}
                       type="button"
                       disabled={!open}
-                      onClick={() =>
-                        setSave((prev) => ({ ...prev, activeRegionId: rId }))
-                      }
+                      onClick={() => {
+                        const result = switchActiveRegion(saveRef.current, rId);
+                        setStatusNote(result.message);
+                        if (result.ok) commitSave(result.save);
+                      }}
                       className={`w-full flex justify-between px-2 py-1 rounded text-left ${
                         rId === save.activeRegionId
                           ? "bg-amber-400/25 text-amber-200 font-bold"
