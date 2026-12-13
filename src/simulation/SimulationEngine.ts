@@ -114,3 +114,12 @@ export function switchActiveRegion(save: LivingRealmSave, regionId: RegionId): S
     message: `Now governing ${target.name}.`,
   };
 }
+
+/** Demo access is an explicit save-state transition, never a UI-only bypass. */
+export function setDemoMode(save: LivingRealmSave, enabled: boolean): LivingRealmSave {
+  return {
+    ...save,
+    judgeDemoMode: enabled,
+    lastSavedAt: Date.now(),
+  };
+}
