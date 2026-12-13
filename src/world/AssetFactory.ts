@@ -751,8 +751,8 @@ export function buildTownBuilding(
     );
     portico.position.set(0, Math.min(2.8, h * 0.48) + 0.42, d / 2 + 0.62);
     fallback.add(portico);
-  } else if (!isShop && !isFlatBlock) {
-    // Small chimney and porch details add a domestic silhouette to houses.
+  } else if (!isShop && !isFlatBlock && !isApartment && !isModernHouse && !isCivic) {
+    // Small chimney and porch details add a domestic silhouette to traditional houses.
     const chimney = new THREE.Mesh(
       new THREE.BoxGeometry(0.62, 1.15, 0.62),
       mats.brickWarm
