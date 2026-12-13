@@ -63,7 +63,7 @@ You are now collaborating on **The War Room**, a shared 3D AI-directed city-buil
 
 The project has established a shared coordination system in the private GitHub repository:
 
-https://github.com/GourKrishnaGhosh/Our-Game/tree/main/AI_COORDINATION
+https://github.com/GourKrishnaGhosh/Our-Game/tree/docs/ai-coordination-system/AI_COORDINATION
 
 Please read these files before doing substantial work:
 - `PROJECT_CONTEXT.md`
