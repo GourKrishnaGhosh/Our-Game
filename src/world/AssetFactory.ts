@@ -162,24 +162,45 @@ export function buildStreetLamp(mats: StylizedMaterialSet): THREE.Group {
 
 export function buildPedestrian(mats: StylizedMaterialSet, seed: number): THREE.Group {
   const g = new THREE.Group();
-  const fallback = new THREE.Group();
   const rand = seededRand(seed);
   const shirtMat = rand() > 0.5 ? mats.stuccoCream : mats.brickWarm;
+  const trouserMat = rand() > 0.5 ? mats.metalSteel : mats.glassWindow;
 
-  const legs = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.56, 0.2), mats.glassWindow);
-  legs.position.y = 0.28;
-  fallback.add(legs);
+  // Keep pedestrians procedurally modelled so they remain visible even when
+  // optional external character assets are unavailable or poorly scaled.
+  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.58, 0.27), shirtMat);
+  torso.position.y = 0.98;
+  g.add(torso);
 
-  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.5, 0.24), shirtMat);
-  torso.position.y = 0.81;
-  fallback.add(torso);
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.17, 12, 10), mats.stuccoSand);
+  head.position.y = 1.39;
+  g.add(head);
 
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.15, 10, 10), mats.stuccoSand);
-  head.position.y = 1.22;
-  fallback.add(head);
+  const arms: THREE.Mesh[] = [];
+  const legs: THREE.Mesh[] = [];
+  for (const side of [-1, 1]) {
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.5, 0.16), shirtMat);
+    arm.position.set(side * 0.29, 0.96, 0);
+    arm.rotation.z = side * -0.08;
+    g.add(arm);
+    arms.push(arm);
 
-  g.add(fallback);
-  attachGlbModel(g, fallback, "/models/pedestrian_small.glb", 1.5, 0.6);
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.58, 0.19), trouserMat);
+    leg.position.set(side * 0.11, 0.29, 0);
+    g.add(leg);
+    legs.push(leg);
+  }
+
+  g.userData.walkCycle = {
+    leftArm: arms[0],
+    rightArm: arms[1],
+    leftLeg: legs[0],
+    rightLeg: legs[1],
+  };
+
+  // Slight variation prevents the crowd from looking like identical clones.
+  g.rotation.y = (rand() - 0.5) * 0.8;
+  g.scale.setScalar(1.25);
   return shadowMesh(g);
 }
 
@@ -259,13 +280,104 @@ export function buildVehicle(
     body.position.y = 0.44;
     g.add(body);
   } else if (kind === "bus") {
-    const body = new THREE.Mesh(new THREE.BoxGeometry(1.9, 1.85, 5.6), mats.stuccoSand);
-    body.position.y = 1.22;
+    // Compact low-floor town bus: chassis, passenger cabin, glazing, wheels,
+    // bumpers and destination display. The vehicle's forward direction is +Z.
+    const chassis = new THREE.Mesh(new THREE.BoxGeometry(1.82, 0.42, 5.35), mats.metalSteel);
+    chassis.position.y = 0.48;
+    g.add(chassis);
+
+    const body = new THREE.Mesh(new THREE.BoxGeometry(1.9, 1.62, 5.45), mats.stuccoSand);
+    body.position.y = 1.42;
     g.add(body);
+
+    const lowerBand = new THREE.Mesh(new THREE.BoxGeometry(1.93, 0.28, 5.48), mats.brickTerracotta);
+    lowerBand.position.set(0, 0.88, 0);
+    g.add(lowerBand);
+
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(1.84, 0.12, 5.25), mats.stuccoCream);
+    roof.position.y = 2.3;
+    g.add(roof);
+
+    // Large side windows, separated by visible body pillars.
+    for (const side of [-1, 1]) {
+      for (let i = 0; i < 5; i++) {
+        const window = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.68, 0.78), mats.glassWindow);
+        window.position.set(side * 0.956, 1.68, -1.82 + i * 0.82);
+        g.add(window);
+      }
+      const wheelPositions = [-1.72, 1.72];
+      wheelPositions.forEach((z) => {
+        const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.16, 16), mats.rubberTire);
+        wheel.rotation.z = Math.PI / 2;
+        wheel.position.set(side * 0.91, 0.42, z);
+        g.add(wheel);
+      });
+    }
+
+    const windshield = new THREE.Mesh(new THREE.BoxGeometry(1.42, 0.68, 0.055), mats.glassWindow);
+    windshield.position.set(0, 1.72, 2.74);
+    g.add(windshield);
+    const rearGlass = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.55, 0.05), mats.glassWindow);
+    rearGlass.position.set(0, 1.7, -2.74);
+    g.add(rearGlass);
+
+    const destination = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.2, 0.06), mats.metalSteel);
+    destination.position.set(0, 2.13, 2.78);
+    g.add(destination);
+    for (const x of [-0.58, 0.58]) {
+      const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.13, 0.07), mats.stuccoCream);
+      lamp.position.set(x, 1.02, 2.77);
+      g.add(lamp);
+    }
+    const frontBumper = new THREE.Mesh(new THREE.BoxGeometry(1.78, 0.16, 0.16), mats.metalSteel);
+    frontBumper.position.set(0, 0.55, 2.78);
+    g.add(frontBumper);
   } else {
-    const hull = new THREE.Mesh(new THREE.BoxGeometry(1.8, 1.9, 6.4), mats.stuccoCream);
-    hull.position.y = 1.25;
-    g.add(hull);
+    // Two articulated tram sections with continuous side glazing and visible bogies.
+    const tram = new THREE.Group();
+    const buildSection = (z: number) => {
+      const section = new THREE.Group();
+      const base = new THREE.Mesh(new THREE.BoxGeometry(1.72, 0.38, 4.15), mats.metalSteel);
+      base.position.y = 0.48;
+      section.add(base);
+      const shell = new THREE.Mesh(new THREE.BoxGeometry(1.82, 1.55, 4.2), mats.stuccoCream);
+      shell.position.y = 1.42;
+      section.add(shell);
+      const lowerStripe = new THREE.Mesh(new THREE.BoxGeometry(1.86, 0.24, 4.22), mats.brickTerracotta);
+      lowerStripe.position.y = 0.88;
+      section.add(lowerStripe);
+      for (const side of [-1, 1]) {
+        for (let i = 0; i < 4; i++) {
+          const window = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.66, 0.72), mats.glassWindow);
+          window.position.set(side * 0.916, 1.65, -1.45 + i * 0.9);
+          section.add(window);
+        }
+        for (const wheelZ of [-1.35, 1.35]) {
+          const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.27, 0.27, 0.14, 14), mats.rubberTire);
+          wheel.rotation.z = Math.PI / 2;
+          wheel.position.set(side * 0.88, 0.38, wheelZ);
+          section.add(wheel);
+        }
+      }
+      const front = new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.66, 0.05), mats.glassWindow);
+      front.position.set(0, 1.68, 2.12);
+      section.add(front);
+      section.position.z = z;
+      tram.add(section);
+    };
+    buildSection(2.15);
+    buildSection(-2.15);
+    const connector = new THREE.Mesh(new THREE.BoxGeometry(1.15, 1.45, 0.45), mats.metalSteel);
+    connector.position.y = 1.35;
+    tram.add(connector);
+    const roof = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.12, 8.3), mats.stuccoSand);
+    roof.position.y = 2.24;
+    tram.add(roof);
+    const destination = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.18, 0.06), mats.metalSteel);
+    destination.position.set(0, 2.02, 4.27);
+    tram.add(destination);
+    tram.position.y = 0.08;
+    g.add(tram);
   }
 
   return shadowMesh(g);

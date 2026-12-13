@@ -1,10 +1,9 @@
-﻿import { GoogleGenAI, Type, type Schema } from "@google/genai";
 import type {
-  ChronicleEntry,
   CityRegionState,
   CoreMetrics,
   FactionId,
   GovernorProfile,
+  WorldEffectDelta,
 } from "../types/city";
 
 export interface DilemmaOption {
@@ -15,6 +14,7 @@ export interface DilemmaOption {
   consequenceSummary: string;
   pillarDelta: Partial<CoreMetrics>;
   factionDelta: Partial<Record<FactionId, number>>;
+  worldEffects?: WorldEffectDelta;
   erectsMonument?: {
     title: string;
     inscription: string;
@@ -28,79 +28,6 @@ export interface GeneratedDilemma {
   chronicleEcho: string | null;
   options: [DilemmaOption, DilemmaOption, DilemmaOption];
   source: "gemini" | "fallback";
-}
-
-const GEMINI_MODELS = [
-  "gemini-3.5-flash-lite",
-  "gemini-2.5-flash-lite",
-  "gemini-3.6-flash",
-  "gemini-2.5-flash",
-];
-
-const dilemmaSchema: Schema = {
-  type: Type.OBJECT,
-  properties: {
-    question: { type: Type.STRING },
-    councilContext: { type: Type.STRING },
-    chronicleEcho: { type: Type.STRING, nullable: true },
-    options: {
-      type: Type.ARRAY,
-      items: {
-        type: Type.OBJECT,
-        properties: {
-          id: { type: Type.STRING, enum: ["A", "B", "C"] },
-          stanceLabel: { type: Type.STRING },
-          summary: { type: Type.STRING },
-          advisorPushback: { type: Type.STRING },
-          consequenceSummary: { type: Type.STRING },
-          cashDelta: { type: Type.NUMBER },
-          reputationDelta: { type: Type.NUMBER },
-          momentumDelta: { type: Type.NUMBER },
-          stabilityDelta: { type: Type.NUMBER },
-          trustDelta: { type: Type.NUMBER },
-          guildLoyaltyDelta: { type: Type.NUMBER },
-          commonsLoyaltyDelta: { type: Type.NUMBER },
-          directorateLoyaltyDelta: { type: Type.NUMBER },
-          monumentTitle: { type: Type.STRING, nullable: true },
-          monumentInscription: { type: Type.STRING, nullable: true },
-        },
-        required: [
-          "id",
-          "stanceLabel",
-          "summary",
-          "advisorPushback",
-          "consequenceSummary",
-          "cashDelta",
-          "reputationDelta",
-          "momentumDelta",
-          "stabilityDelta",
-          "trustDelta",
-          "guildLoyaltyDelta",
-          "commonsLoyaltyDelta",
-          "directorateLoyaltyDelta",
-        ],
-      },
-    },
-  },
-  required: ["question", "councilContext", "options"],
-};
-
-function getApiKey(): string | undefined {
-  const env = import.meta.env as Record<string, string | undefined>;
-  return env.VITE_GEMINI_API_KEY || env.GEMINI_API_KEY;
-}
-
-function buildChronicleMemorySummary(chronicle: ChronicleEntry[]): string {
-  if (chronicle.length === 0) {
-    return "No prior decrees recorded in this city yet.";
-  }
-  return chronicle
-    .slice(0, 5)
-    .map(
-      (item, idx) =>
-        `#${idx + 1} (Day ${item.day}): Question "${item.question}" -> Chose "${item.chosenStance}" (${item.consequenceSummary})`
-    )
-    .join(" | ");
 }
 
 export function buildFallbackDilemma(
@@ -142,6 +69,7 @@ export function buildFallbackDilemma(
           stability: -5,
           trust: -7,
         },
+        worldEffects: { weather: "smog", weatherDays: 2, pollution: 10, waterSecurity: -4, greenery: -8, cleanliness: -6, energySecurity: -3, floodRisk: 5, publicHealth: -6 },
         factionDelta: {
           guild: 12,
           commons: -8,
@@ -163,6 +91,7 @@ export function buildFallbackDilemma(
           stability: 10,
           trust: 12,
         },
+        worldEffects: { weather: "clear", weatherDays: 2, pollution: -5, waterSecurity: 4, greenery: 8, cleanliness: 7, energySecurity: 4, floodRisk: -4, publicHealth: 7 },
         factionDelta: {
           guild: -8,
           commons: 12,
@@ -188,6 +117,7 @@ export function buildFallbackDilemma(
           stability: 6,
           trust: 5,
         },
+        worldEffects: { weather: "cloudy", weatherDays: 1, pollution: -2, waterSecurity: 2, greenery: 3, cleanliness: 2, energySecurity: 2, floodRisk: -2, publicHealth: 3 },
         factionDelta: {
           guild: 3,
           commons: 4,
@@ -205,145 +135,60 @@ export async function generateCouncilDilemma(
   region: CityRegionState
 ): Promise<GeneratedDilemma> {
   const fallback = buildFallbackDilemma(topicPrompt, governor, region);
-  const apiKey = getApiKey();
-  if (!apiKey) {
+  try {
+    const response = await fetch("/api/world-director", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        topicPrompt: fallback.question,
+        governor,
+        region: {
+          id: region.id,
+          name: region.name,
+          tier: region.tier,
+          dayCount: region.dayCount,
+          metrics: region.metrics,
+          upgrades: region.upgrades,
+          factions: region.factions,
+          environment: region.environment,
+          chronicle: region.chronicle.slice(0, 5),
+        },
+      }),
+    });
+    if (!response.ok) return fallback;
+    const payload = await response.json() as Partial<GeneratedDilemma>;
+    if (
+      typeof payload.question !== "string" ||
+      !Array.isArray(payload.options) ||
+      payload.options.length !== 3
+    ) return fallback;
+
+    const options = (["A", "B", "C"] as const).map((id, index) => {
+      const candidate = payload.options?.find((item) => item.id === id) ?? payload.options?.[index];
+      const base = fallback.options[index];
+      if (!candidate || typeof candidate.stanceLabel !== "string") return base;
+      const worldEffects = candidate.worldEffects && typeof candidate.worldEffects === "object"
+        ? candidate.worldEffects
+        : base.worldEffects;
+      return {
+        ...base,
+        ...candidate,
+        id,
+        worldEffects,
+        pillarDelta: candidate.pillarDelta ?? base.pillarDelta,
+        factionDelta: candidate.factionDelta ?? base.factionDelta,
+      };
+    }) as [DilemmaOption, DilemmaOption, DilemmaOption];
+
+    return {
+      id: typeof payload.id === "string" ? payload.id : `dilemma_${Date.now()}`,
+      question: payload.question,
+      councilContext: typeof payload.councilContext === "string" ? payload.councilContext : fallback.councilContext,
+      chronicleEcho: typeof payload.chronicleEcho === "string" ? payload.chronicleEcho : fallback.chronicleEcho,
+      options,
+      source: payload.source === "fallback" ? "fallback" : "gemini",
+    };
+  } catch {
     return fallback;
   }
-
-  const ai = new GoogleGenAI({ apiKey });
-  const memorySummary = buildChronicleMemorySummary(region.chronicle);
-
-  const systemInstruction = [
-    "You are the Adversarial Council of The Living Realm, a high-stakes city-tycoon and decision-stress-testing simulation.",
-    "Never flatter the player. Reference the Living Chronicle when prior decisions exist, highlight contradictions or past promises, and create meaningful tension across three factions:",
-    `1. Guild (${region.factions.guild.name}) — loyalty ${region.factions.guild.loyalty}/100, resistance: ${region.factions.guild.resistance}`,
-    `2. Commons (${region.factions.commons.name}) — loyalty ${region.factions.commons.loyalty}/100, resistance: ${region.factions.commons.resistance}`,
-    `3. Directorate (${region.factions.directorate.name}) — loyalty ${region.factions.directorate.loyalty}/100, resistance: ${region.factions.directorate.resistance}`,
-    "Return strictly 3 distinct options (A, B, C) with realistic trade-offs.",
-  ].join("\n");
-
-  const prompt = JSON.stringify({
-    governor,
-    region: {
-      id: region.id,
-      name: region.name,
-      tier: region.tier,
-      day: region.dayCount,
-      metrics: region.metrics,
-    },
-    chronicleMemory: memorySummary,
-    requestedTopic: fallback.question,
-  });
-
-  for (const model of GEMINI_MODELS) {
-    try {
-      const response = await ai.models.generateContent({
-        model,
-        contents: prompt,
-        config: {
-          systemInstruction,
-          responseMimeType: "application/json",
-          responseSchema: dilemmaSchema,
-        },
-      });
-
-      const raw = response.text?.trim();
-      if (!raw) continue;
-
-      const parsed = JSON.parse(raw) as {
-        question?: string;
-        councilContext?: string;
-        chronicleEcho?: string | null;
-        options?: Array<{
-          id: "A" | "B" | "C";
-          stanceLabel: string;
-          summary: string;
-          advisorPushback: string;
-          consequenceSummary: string;
-          cashDelta?: number;
-          reputationDelta?: number;
-          momentumDelta?: number;
-          stabilityDelta?: number;
-          trustDelta?: number;
-          guildLoyaltyDelta?: number;
-          commonsLoyaltyDelta?: number;
-          directorateLoyaltyDelta?: number;
-          monumentTitle?: string | null;
-          monumentInscription?: string | null;
-        }>;
-      };
-
-      if (!parsed.options || parsed.options.length < 3) continue;
-
-      const mappedOptions = (["A", "B", "C"] as const).map((optId, idx) => {
-        const src = parsed.options?.find((o) => o.id === optId) ?? parsed.options?.[idx];
-        const baseOpt = fallback.options[idx];
-        if (!src) return baseOpt;
-
-        const option: DilemmaOption = {
-          id: optId,
-          stanceLabel: src.stanceLabel || baseOpt.stanceLabel,
-          summary: src.summary || baseOpt.summary,
-          advisorPushback: src.advisorPushback || baseOpt.advisorPushback,
-          consequenceSummary: src.consequenceSummary || baseOpt.consequenceSummary,
-          pillarDelta: {
-            cash: typeof src.cashDelta === "number" ? Math.round(src.cashDelta) : baseOpt.pillarDelta.cash,
-            reputation:
-              typeof src.reputationDelta === "number"
-                ? Math.round(src.reputationDelta)
-                : baseOpt.pillarDelta.reputation,
-            momentum:
-              typeof src.momentumDelta === "number"
-                ? Math.round(src.momentumDelta)
-                : baseOpt.pillarDelta.momentum,
-            stability:
-              typeof src.stabilityDelta === "number"
-                ? Math.round(src.stabilityDelta)
-                : baseOpt.pillarDelta.stability,
-            trust:
-              typeof src.trustDelta === "number" ? Math.round(src.trustDelta) : baseOpt.pillarDelta.trust,
-          },
-          factionDelta: {
-            guild:
-              typeof src.guildLoyaltyDelta === "number"
-                ? Math.round(src.guildLoyaltyDelta)
-                : baseOpt.factionDelta.guild,
-            commons:
-              typeof src.commonsLoyaltyDelta === "number"
-                ? Math.round(src.commonsLoyaltyDelta)
-                : baseOpt.factionDelta.commons,
-            directorate:
-              typeof src.directorateLoyaltyDelta === "number"
-                ? Math.round(src.directorateLoyaltyDelta)
-                : baseOpt.factionDelta.directorate,
-          },
-        };
-
-        if (src.monumentTitle && src.monumentInscription) {
-          option.erectsMonument = {
-            title: src.monumentTitle,
-            inscription: src.monumentInscription,
-          };
-        }
-
-        return option;
-      }) as [DilemmaOption, DilemmaOption, DilemmaOption];
-
-      return {
-        id: `dilemma_${Date.now()}`,
-        question: parsed.question || fallback.question,
-        councilContext: parsed.councilContext || fallback.councilContext,
-        chronicleEcho:
-          typeof parsed.chronicleEcho === "string"
-            ? parsed.chronicleEcho
-            : fallback.chronicleEcho,
-        options: mappedOptions,
-        source: "gemini",
-      };
-    } catch {
-      // Try next model in waterfall
-    }
-  }
-
-  return fallback;
 }

@@ -1,35 +1,34 @@
-﻿import type {
-  ChronicleEntry,
+import { createDailyContracts, getTodayDateKey, MAX_DAILY_AI_QUESTIONS, refreshDailyQuota } from "../simulation/SimulationRules";
+import { createInitialEnvironment } from "../simulation/WorldEnvironment";
+export {
+  applyChronicleResolution,
+  applyTierAndUpgradesToGrid,
+  calculateDailyBudget,
+  clamp,
+  computeCityTier,
+  createDailyContracts,
+  deriveRegionProgression,
+  evaluateFactionResistance,
+  getTodayDateKey,
+  getUpgradeCost,
+  MAX_DAILY_AI_QUESTIONS,
+  refreshDailyQuota,
+  advanceCityDay,
+  type DailyBudgetReport,
+} from "../simulation/SimulationRules";
+
+import type {
   CityBlock,
   CityRegionState,
-  CityTier,
-  CivicContract,
-  CoreMetrics,
-  DailyQuotaState,
   FactionId,
   FactionStanding,
   GovernorProfile,
   LivingRealmSave,
   QuarterId,
   RegionId,
-  ResistanceKind,
-  UpgradeCategory,
 } from "../types/city";
 
 export const REALM_SAVE_KEY = "arioron_living_realm_save_v2";
-export const MAX_DAILY_AI_QUESTIONS = 3;
-
-export function getTodayDateKey(): string {
-  const now = new Date();
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, "0");
-  const d = String(now.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
-}
-
-export function clamp(value: number, min = 0, max = 100): number {
-  return Math.max(min, Math.min(max, Math.round(value)));
-}
 
 function classifyQuarter(row: number, col: number): {
   quarter: QuarterId;
@@ -137,44 +136,6 @@ export function createInitialFactions(regionId: RegionId): Record<FactionId, Fac
   };
 }
 
-export function createDailyContracts(regionId: RegionId): CivicContract[] {
-  return [
-    {
-      id: `${regionId}_c1`,
-      title: "Inspect Central Fountain & Stone Benches",
-      quarter: "civic_square",
-      description: "Verify masonry and water pressure in the central park square.",
-      cashReward: 120,
-      reputationReward: 6,
-      row: 5,
-      col: 5,
-      completed: false,
-    },
-    {
-      id: `${regionId}_c2`,
-      title: "Audit North-West Shopfront Awnings",
-      quarter: "commercial_nw",
-      description: "Resolve street-vendor encroachment along the brick market lane.",
-      cashReward: 150,
-      reputationReward: 8,
-      row: 4,
-      col: 4,
-      completed: false,
-    },
-    {
-      id: `${regionId}_c3`,
-      title: "Service South-East Pickup & Bus Depot",
-      quarter: "transit_se",
-      description: "Clear delivery congestion at the neighborhood workshop corner.",
-      cashReward: 140,
-      reputationReward: 7,
-      row: 7,
-      col: 7,
-      completed: false,
-    },
-  ];
-}
-
 function createRegionState(
   id: RegionId,
   name: string,
@@ -189,7 +150,7 @@ function createRegionState(
     tier: 1,
     dayCount: 1,
     metrics: {
-      cash: unlocked ? 650 : 500,
+      cash: 10000,
       reputation: unlocked ? 15 : 0,
       momentum: 52,
       stability: 58,
@@ -204,6 +165,7 @@ function createRegionState(
     grid: generate12x12Grid(),
     contracts: createDailyContracts(id),
     chronicle: [],
+    environment: createInitialEnvironment(id),
   };
 }
 
@@ -252,16 +214,7 @@ export function createDefaultRealmSave(
       ),
     },
     lastSavedAt: Date.now(),
-  };
-}
-
-export function refreshDailyQuota(quota: DailyQuotaState): DailyQuotaState {
-  const today = getTodayDateKey();
-  if (quota.dateKey === today) return quota;
-  return {
-    dateKey: today,
-    questionsUsed: 0,
-    maxQuestionsPerDay: MAX_DAILY_AI_QUESTIONS,
+    testStartingCashApplied: true,
   };
 }
 
@@ -269,246 +222,6 @@ export function canAskDilemmaToday(save: LivingRealmSave): boolean {
   if (save.judgeDemoMode) return true;
   const fresh = refreshDailyQuota(save.quota);
   return fresh.questionsUsed < fresh.maxQuestionsPerDay;
-}
-
-export function evaluateFactionResistance(
-  factions: Record<FactionId, FactionStanding>
-): Record<FactionId, FactionStanding> {
-  const mapResistance = (id: FactionId, loyalty: number): ResistanceKind => {
-    if (loyalty >= 30) return "none";
-    if (id === "guild") return "construction_strike";
-    if (id === "commons") return "plaza_protest";
-    return "maintenance_decay";
-  };
-
-  return {
-    guild: {
-      ...factions.guild,
-      resistance: mapResistance("guild", factions.guild.loyalty),
-    },
-    commons: {
-      ...factions.commons,
-      resistance: mapResistance("commons", factions.commons.loyalty),
-    },
-    directorate: {
-      ...factions.directorate,
-      resistance: mapResistance("directorate", factions.directorate.loyalty),
-    },
-  };
-}
-
-export function getUpgradeCost(
-  region: CityRegionState,
-  category: UpgradeCategory
-): number {
-  const currentLevel = region.upgrades[category];
-  const baseCost = 320 + currentLevel * 280;
-  const strikeMultiplier =
-    region.factions.guild.resistance === "construction_strike" ? 1.4 : 1.0;
-  return Math.round(baseCost * strikeMultiplier);
-}
-
-export function computeCityTier(region: CityRegionState): CityTier {
-  const totalUpgrades =
-    region.upgrades.infrastructure +
-    region.upgrades.transit +
-    region.upgrades.workers;
-  const avgPillar =
-    (region.metrics.momentum +
-      region.metrics.stability +
-      region.metrics.trust) /
-    3;
-
-  if (totalUpgrades >= 9 && avgPillar >= 68 && region.metrics.reputation >= 120) {
-    return 4;
-  }
-  if (totalUpgrades >= 6 && avgPillar >= 58 && region.metrics.reputation >= 75) {
-    return 3;
-  }
-  if (totalUpgrades >= 3 && region.metrics.reputation >= 35) {
-    return 2;
-  }
-  return 1;
-}
-
-export function applyTierAndUpgradesToGrid(
-  region: CityRegionState
-): CityBlock[] {
-  const tier = computeCityTier(region);
-  const hasProtests =
-    region.factions.commons.resistance === "plaza_protest";
-
-  return region.grid.map((block) => {
-    const ringDist = Math.max(
-      Math.abs(block.row - 5.5),
-      Math.abs(block.col - 5.5)
-    );
-    const unlocked =
-      tier === 1
-        ? ringDist <= 2.5
-        : tier === 2
-          ? ringDist <= 3.5
-          : tier === 3
-            ? ringDist <= 4.5
-            : true;
-
-    const quarter =
-      block.quarter === "outskirts" && unlocked
-        ? block.row <= 5 && block.col <= 5
-          ? "commercial_nw"
-          : block.row <= 5 && block.col >= 6
-            ? "residential_ne"
-            : block.row >= 6 && block.col <= 5
-              ? "waterfront_sw"
-              : "transit_se"
-        : block.quarter;
-
-    const kind: CityBlock["kind"] =
-      quarter === "civic_square"
-        ? "plaza"
-        : quarter === "commercial_nw"
-          ? "commercial"
-          : quarter === "residential_ne"
-            ? "residential"
-            : quarter === "waterfront_sw"
-              ? "park"
-              : quarter === "transit_se"
-                ? "transit"
-                : "outskirts";
-
-    return {
-      ...block,
-      unlocked,
-      quarter,
-      kind,
-      blockTier: unlocked ? tier : 1,
-      hasSolarRoof:
-        unlocked &&
-        region.upgrades.infrastructure >= 2 &&
-        (kind === "residential" || kind === "commercial"),
-      hasBusLane:
-        unlocked &&
-        region.upgrades.transit >= 1 &&
-        (block.row === 5 || block.col === 6),
-      hasTramTrack:
-        unlocked &&
-        region.upgrades.transit >= 3 &&
-        (block.row === 4 || block.row === 7),
-      hasProtest:
-        hasProtests && quarter === "civic_square" && block.row === 5 && block.col === 6,
-    };
-  });
-}
-
-export function applyChronicleResolution(
-  save: LivingRealmSave,
-  entry: Omit<ChronicleEntry, "id" | "day" | "timestamp" | "regionId">,
-  countTowardDailyQuota = true
-): LivingRealmSave {
-  const quota = refreshDailyQuota(save.quota);
-  const region = save.regions[save.activeRegionId];
-
-  const nextMetrics: CoreMetrics = {
-    cash: Math.max(0, region.metrics.cash + (entry.pillarDelta.cash ?? 0)),
-    reputation: Math.max(
-      0,
-      region.metrics.reputation + (entry.pillarDelta.reputation ?? 0)
-    ),
-    momentum: clamp(region.metrics.momentum + (entry.pillarDelta.momentum ?? 0)),
-    stability: clamp(
-      region.metrics.stability + (entry.pillarDelta.stability ?? 0)
-    ),
-    trust: clamp(region.metrics.trust + (entry.pillarDelta.trust ?? 0)),
-  };
-
-  if (region.factions.directorate.resistance === "maintenance_decay") {
-    nextMetrics.cash = Math.max(0, nextMetrics.cash - 60);
-  }
-
-  const rawFactions: Record<FactionId, FactionStanding> = {
-    guild: {
-      ...region.factions.guild,
-      loyalty: clamp(
-        region.factions.guild.loyalty + (entry.factionDelta.guild ?? 0)
-      ),
-    },
-    commons: {
-      ...region.factions.commons,
-      loyalty: clamp(
-        region.factions.commons.loyalty + (entry.factionDelta.commons ?? 0)
-      ),
-    },
-    directorate: {
-      ...region.factions.directorate,
-      loyalty: clamp(
-        region.factions.directorate.loyalty + (entry.factionDelta.directorate ?? 0)
-      ),
-    },
-  };
-
-  const evaluatedFactions = evaluateFactionResistance(rawFactions);
-
-  const fullEntry: ChronicleEntry = {
-    ...entry,
-    id: `chr_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-    day: region.dayCount,
-    timestamp: Date.now(),
-    regionId: region.id,
-  };
-
-  const updatedRegionDraft: CityRegionState = {
-    ...region,
-    metrics: nextMetrics,
-    factions: evaluatedFactions,
-    chronicle: [fullEntry, ...region.chronicle],
-  };
-
-  const nextTier = computeCityTier(updatedRegionDraft);
-  const nextGrid = applyTierAndUpgradesToGrid({
-    ...updatedRegionDraft,
-    tier: nextTier,
-  });
-
-  if (fullEntry.erectedMonument) {
-    const m = fullEntry.erectedMonument;
-    const idx = nextGrid.findIndex((b) => b.row === m.row && b.col === m.col);
-    if (idx !== -1) {
-      nextGrid[idx] = { ...nextGrid[idx], monumentId: m.id };
-    }
-  }
-
-  const finalizedRegion: CityRegionState = {
-    ...updatedRegionDraft,
-    tier: nextTier,
-    grid: nextGrid,
-  };
-
-  const nextRegions = { ...save.regions, [region.id]: finalizedRegion };
-  if (nextTier === 4) {
-    const order: RegionId[] = [
-      "sunlit_valley",
-      "coastal_harbor",
-      "alpine_hub",
-      "arid_oasis",
-    ];
-    const currentIdx = order.indexOf(region.id);
-    const nextRegionId = order[currentIdx + 1];
-    if (nextRegionId && !nextRegions[nextRegionId].unlocked) {
-      nextRegions[nextRegionId] = {
-        ...nextRegions[nextRegionId],
-        unlocked: true,
-      };
-    }
-  }
-
-  return {
-    ...save,
-    quota: countTowardDailyQuota
-      ? { ...quota, questionsUsed: quota.questionsUsed + 1 }
-      : quota,
-    regions: nextRegions,
-    lastSavedAt: Date.now(),
-  };
 }
 
 export function loadRealmSave(): LivingRealmSave {
@@ -519,8 +232,38 @@ export function loadRealmSave(): LivingRealmSave {
     if (parsed?.version !== 2 || !parsed.regions?.sunlit_valley) {
       return createDefaultRealmSave();
     }
+    if (!parsed.testStartingCashApplied) {
+      const activeRegion = parsed.regions[parsed.activeRegionId];
+      const testSave: LivingRealmSave = {
+        ...parsed,
+        regions: {
+          ...parsed.regions,
+          sunlit_valley: { ...parsed.regions.sunlit_valley, environment: parsed.regions.sunlit_valley.environment ?? createInitialEnvironment("sunlit_valley") },
+          coastal_harbor: { ...parsed.regions.coastal_harbor, environment: parsed.regions.coastal_harbor.environment ?? createInitialEnvironment("coastal_harbor") },
+          alpine_hub: { ...parsed.regions.alpine_hub, environment: parsed.regions.alpine_hub.environment ?? createInitialEnvironment("alpine_hub") },
+          arid_oasis: { ...parsed.regions.arid_oasis, environment: parsed.regions.arid_oasis.environment ?? createInitialEnvironment("arid_oasis") },
+          [parsed.activeRegionId]: {
+            ...activeRegion,
+            metrics: { ...activeRegion.metrics, cash: 10000 },
+          },
+        },
+        testStartingCashApplied: true,
+        quota: refreshDailyQuota(parsed.quota),
+        lastSavedAt: Date.now(),
+      };
+      persistRealmSave(testSave);
+      return testSave;
+    }
+    const regions: Record<RegionId, CityRegionState> = {
+      ...parsed.regions,
+      sunlit_valley: { ...parsed.regions.sunlit_valley, environment: parsed.regions.sunlit_valley.environment ?? createInitialEnvironment("sunlit_valley") },
+      coastal_harbor: { ...parsed.regions.coastal_harbor, environment: parsed.regions.coastal_harbor.environment ?? createInitialEnvironment("coastal_harbor") },
+      alpine_hub: { ...parsed.regions.alpine_hub, environment: parsed.regions.alpine_hub.environment ?? createInitialEnvironment("alpine_hub") },
+      arid_oasis: { ...parsed.regions.arid_oasis, environment: parsed.regions.arid_oasis.environment ?? createInitialEnvironment("arid_oasis") },
+    };
     return {
       ...parsed,
+      regions,
       quota: refreshDailyQuota(parsed.quota),
     };
   } catch {
@@ -549,10 +292,19 @@ export function importRealmSaveJson(rawJson: string): LivingRealmSave | null {
     if (parsed?.version !== 2 || !parsed.regions?.sunlit_valley) {
       return null;
     }
+    const hydratedRegions: Record<RegionId, CityRegionState> = {
+      ...parsed.regions,
+      sunlit_valley: { ...parsed.regions.sunlit_valley, environment: parsed.regions.sunlit_valley.environment ?? createInitialEnvironment("sunlit_valley") },
+      coastal_harbor: { ...parsed.regions.coastal_harbor, environment: parsed.regions.coastal_harbor.environment ?? createInitialEnvironment("coastal_harbor") },
+      alpine_hub: { ...parsed.regions.alpine_hub, environment: parsed.regions.alpine_hub.environment ?? createInitialEnvironment("alpine_hub") },
+      arid_oasis: { ...parsed.regions.arid_oasis, environment: parsed.regions.arid_oasis.environment ?? createInitialEnvironment("arid_oasis") },
+    };
     const hydrated: LivingRealmSave = {
       ...parsed,
+      regions: hydratedRegions,
       quota: refreshDailyQuota(parsed.quota),
       lastSavedAt: Date.now(),
+      testStartingCashApplied: true,
     };
     persistRealmSave(hydrated);
     return hydrated;

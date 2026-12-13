@@ -1,4 +1,4 @@
-﻿import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronLeft,
   ChevronRight,
@@ -14,10 +14,8 @@ import {
   type GeneratedDilemma,
 } from "./ai/dilemmaEngine";
 import {
-  applyChronicleResolution,
-  applyTierAndUpgradesToGrid,
+  calculateDailyBudget,
   canAskDilemmaToday,
-  computeCityTier,
   createDefaultRealmSave,
   exportRealmSaveJson,
   getUpgradeCost,
@@ -26,6 +24,15 @@ import {
   persistRealmSave,
   refreshDailyQuota,
 } from "./state/cityStore";
+import {
+  advanceSimulationDay,
+  claimContract,
+  purchaseUpgrade,
+  recordCouncilQuestion,
+  resolveCouncilDecision,
+  switchActiveRegion,
+  setDemoMode,
+} from "./simulation/SimulationEngine";
 import type {
   FactionId,
   LivingRealmSave,
@@ -34,6 +41,7 @@ import type {
   UpgradeCategory,
 } from "./types/city";
 import { createCityWorld, type CityWorldController } from "./world/CityWorldBuilder";
+import { normalizeEnvironment } from "./simulation/WorldEnvironment";
 import type { PreviewTierOption } from "./world/PrototypePreviewControl";
 
 const REGION_ORDER: RegionId[] = [
@@ -70,15 +78,25 @@ export function App() {
   const [menuOpen, setMenuOpen] = useState<boolean>(true);
   const [councilOpen, setCouncilOpen] = useState<boolean>(false);
   const [previewTier, setPreviewTier] = useState<PreviewTierOption>("region");
+  const [hasInspectedBlock, setHasInspectedBlock] = useState<boolean>(false);
+  const [inspectedLandmarks, setInspectedLandmarks] = useState<string[]>([]);
   const [selectedBlock, setSelectedBlock] = useState<{ row: number; col: number }>({
     row: 5,
     col: 5,
   });
   const [statusNote, setStatusNote] = useState<string>("Last Saved: Just Now (Auto)");
+  const [budgetReport, setBudgetReport] = useState<ReturnType<typeof calculateDailyBudget> | null>(null);
 
   const activeRegion = save.regions[save.activeRegionId];
+  const environment = normalizeEnvironment(activeRegion.environment, activeRegion.id);
   const activeRegionRef = useRef(activeRegion);
   activeRegionRef.current = activeRegion;
+  const saveRef = useRef(save);
+  saveRef.current = save;
+  const commitSave = (next: LivingRealmSave) => {
+    saveRef.current = next;
+    setSave(next);
+  };
 
   const quota = useMemo(() => refreshDailyQuota(save.quota), [save.quota]);
   const canAskToday = canAskDilemmaToday(save);
@@ -100,12 +118,15 @@ export function App() {
   }, [save]);
 
   useEffect(() => {
+    setHasInspectedBlock(false);
+    setInspectedLandmarks([]);
     const host = canvasHostRef.current;
     if (!host) return;
 
     const ctrl = createCityWorld(host, activeRegionRef.current, {
       onSelectBlock: (row, col) => {
         setSelectedBlock({ row, col });
+        setHasInspectedBlock(true);
         const currentReg = activeRegionRef.current;
         const blk =
           currentReg.grid[row * 12 + col] ??
@@ -114,6 +135,21 @@ export function App() {
           setStatusNote(
             `${QUARTER_LABELS[blk.quarter]} (${row + 1},${col + 1}) · Tier ${blk.blockTier}`
           );
+        }
+      },
+      onInspectLandmark: (landmarkId) => {
+        setInspectedLandmarks((current) =>
+          current.includes(landmarkId) ? current : [...current, landmarkId]
+        );
+        if (landmarkId === "central_fountain") {
+          const fountainContract = activeRegionRef.current.contracts.find((item) =>
+            item.id.endsWith("_c1")
+          );
+          if (fountainContract) {
+            setSelectedBlock({ row: fountainContract.row, col: fountainContract.col });
+            setHasInspectedBlock(true);
+          }
+          setStatusNote("Central fountain inspected · Mission objective recorded");
         }
       },
     });
@@ -163,20 +199,7 @@ export function App() {
 
       // Count the question when it is generated, not only when an option is resolved.
       // This prevents repeatedly requesting new dilemmas without using the daily quota.
-      setSave((prev) => {
-        if (prev.judgeDemoMode) return prev;
-        const freshQuota = refreshDailyQuota(prev.quota);
-        return {
-          ...prev,
-          quota: {
-            ...freshQuota,
-            questionsUsed: Math.min(
-              freshQuota.maxQuestionsPerDay,
-              freshQuota.questionsUsed + 1
-            ),
-          },
-        };
-      });
+      commitSave(recordCouncilQuestion(saveRef.current));
     } finally {
       setLoadingDilemma(false);
     }
@@ -196,94 +219,43 @@ export function App() {
         }
       : undefined;
 
-    setSave((prev) =>
-      applyChronicleResolution(
-        prev,
-        {
-          question: dilemma.question,
-          chosenStance: `${option.id}: ${option.stanceLabel}`,
-          advisorPushback: option.advisorPushback,
-          consequenceSummary: option.consequenceSummary,
-          pillarDelta: option.pillarDelta,
-          factionDelta: option.factionDelta,
-          erectedMonument: monument,
-        },
-        false
-      )
-    );
+    commitSave(resolveCouncilDecision(saveRef.current, {
+      question: dilemma.question,
+      chosenStance: `${option.id}: ${option.stanceLabel}`,
+      advisorPushback: option.advisorPushback,
+      consequenceSummary: option.consequenceSummary,
+      pillarDelta: option.pillarDelta,
+      factionDelta: option.factionDelta,
+      worldEffects: option.worldEffects,
+      erectedMonument: monument,
+    }));
     setCouncilOpen(false);
     setHasPendingDilemma(false);
   }
 
+  function handleAdvanceDay() {
+    const result = advanceSimulationDay(saveRef.current);
+    setBudgetReport(result.report);
+    setHasInspectedBlock(false);
+    setInspectedLandmarks([]);
+    commitSave(result.save);
+    setStatusNote("New city day started · Daily mission sites refreshed");
+  }
+
   function handlePurchaseUpgrade(category: UpgradeCategory) {
-    const cost = getUpgradeCost(activeRegion, category);
-    const currentLevel = activeRegion.upgrades[category];
-    if (currentLevel >= 4 || activeRegion.metrics.cash < cost) return;
-
-    setSave((prev) => {
-      const reg = prev.regions[prev.activeRegionId];
-      const nextUpgrades = {
-        ...reg.upgrades,
-        [category]: reg.upgrades[category] + 1,
-      };
-      const nextMetrics = {
-        ...reg.metrics,
-        cash: reg.metrics.cash - cost,
-        momentum: Math.min(100, reg.metrics.momentum + 4),
-        stability: Math.min(100, reg.metrics.stability + 4),
-      };
-      const draftRegion = {
-        ...reg,
-        upgrades: nextUpgrades,
-        metrics: nextMetrics,
-      };
-      const nextTier = computeCityTier(draftRegion);
-      const nextGrid = applyTierAndUpgradesToGrid({
-        ...draftRegion,
-        tier: nextTier,
-      });
-
-      return {
-        ...prev,
-        regions: {
-          ...prev.regions,
-          [reg.id]: {
-            ...draftRegion,
-            tier: nextTier,
-            grid: nextGrid,
-          },
-        },
-        lastSavedAt: Date.now(),
-      };
-    });
+    const result = purchaseUpgrade(saveRef.current, category);
+    setStatusNote(result.message);
+    if (result.ok) commitSave(result.save);
   }
 
   function handleClaimContract(contractId: string) {
-    setSave((prev) => {
-      const reg = prev.regions[prev.activeRegionId];
-      const target = reg.contracts.find((c) => c.id === contractId);
-      if (!target || target.completed) return prev;
-
-      return {
-        ...prev,
-        regions: {
-          ...prev.regions,
-          [reg.id]: {
-            ...reg,
-            contracts: reg.contracts.map((c) =>
-              c.id === contractId ? { ...c, completed: true } : c
-            ),
-            metrics: {
-              ...reg.metrics,
-              cash: reg.metrics.cash + target.cashReward,
-              reputation: reg.metrics.reputation + target.reputationReward,
-              trust: Math.min(100, reg.metrics.trust + 3),
-            },
-          },
-        },
-        lastSavedAt: Date.now(),
-      };
-    });
+    const result = claimContract(
+      saveRef.current,
+      contractId,
+      hasInspectedBlock ? selectedBlock : null
+    );
+    setStatusNote(result.message);
+    if (result.ok) commitSave(result.save);
   }
 
   function handleExportSave() {
@@ -304,7 +276,7 @@ export function App() {
     reader.onload = () => {
       const text = typeof reader.result === "string" ? reader.result : "";
       const imported = importRealmSaveJson(text);
-      if (imported) setSave(imported);
+      if (imported) commitSave(imported);
     };
     reader.readAsText(file);
     e.target.value = "";
@@ -312,7 +284,7 @@ export function App() {
 
   function handleResetRealm() {
     const fresh = createDefaultRealmSave(save.governor);
-    setSave(fresh);
+    commitSave(fresh);
     setDilemma(buildFallbackDilemma(topicInput, fresh.governor, fresh.regions.sunlit_valley));
   }
 
@@ -341,7 +313,55 @@ export function App() {
         <div className="text-xs font-semibold text-amber-100">
           CASH: {activeRegion.metrics.cash.toLocaleString()}
         </div>
+        <div className="mt-1 border-t border-white/10 pt-1.5 grid grid-cols-2 gap-x-3 gap-y-1 text-[10px] font-semibold uppercase tracking-wide">
+          <span className="text-sky-200">Weather: {environment.weather.replace("_", " ")}</span>
+          <span className="text-orange-200">Pollution: {environment.pollution}/100</span>
+          <span className="text-cyan-200">Water: {environment.waterSecurity}/100</span>
+          <span className="text-emerald-200">Greenery: {environment.greenery}/100</span>
+          <span className="text-amber-200">Flood risk: {environment.floodRisk}/100</span>
+          <span className="text-rose-200">Public health: {environment.publicHealth}/100</span>
+        </div>
+        <div className="mt-1 border-t border-white/10 pt-1.5 grid grid-cols-2 gap-x-3 gap-y-1 text-[10px] font-semibold uppercase tracking-wide">
+          <span className="text-sky-200">Weather: {environment.weather.replace("_", " ")}</span>
+          <span className="text-orange-200">Pollution: {environment.pollution}/100</span>
+          <span className="text-cyan-200">Water: {environment.waterSecurity}/100</span>
+          <span className="text-emerald-200">Greenery: {environment.greenery}/100</span>
+          <span className="text-amber-200">Flood risk: {environment.floodRisk}/100</span>
+          <span className="text-rose-200">Public health: {environment.publicHealth}/100</span>
+        </div>
       </div>
+
+      <div className="absolute top-[5.6rem] left-3 z-20 flex items-center gap-2">
+        <div className="rounded-xl bg-slate-900/80 backdrop-blur-md border border-white/15 px-3 py-2 text-[11px] text-stone-200 shadow-lg">
+          DAY {activeRegion.dayCount}
+        </div>
+        <button
+          type="button"
+          onClick={handleAdvanceDay}
+          className="rounded-xl bg-emerald-500 hover:bg-emerald-400 px-3 py-2 text-[11px] font-bold text-slate-950 shadow-lg transition"
+        >
+          END DAY →
+        </button>
+      </div>
+
+      {budgetReport && (
+        <div className="absolute top-1/2 left-3 z-30 w-64 -translate-y-1/2 rounded-2xl bg-slate-950/95 backdrop-blur-md border border-emerald-300/30 p-3.5 shadow-2xl space-y-2 text-xs">
+          <div className="flex items-center justify-between">
+            <span className="font-bold text-emerald-200">Daily Budget · Settled</span>
+            <button type="button" onClick={() => setBudgetReport(null)} className="text-stone-400 hover:text-white">Close</button>
+          </div>
+          <div className="flex justify-between"><span>Tax income</span><span className="text-emerald-200">+{budgetReport.taxIncome.toLocaleString()}</span></div>
+          <div className="flex justify-between"><span>Trade income</span><span className="text-emerald-200">+{budgetReport.tradeIncome.toLocaleString()}</span></div>
+          <div className="flex justify-between"><span>Operating costs</span><span className="text-rose-200">−{budgetReport.operatingCosts.toLocaleString()}</span></div>
+          <div className="flex justify-between"><span>Maintenance</span><span className="text-rose-200">−{budgetReport.maintenanceCosts.toLocaleString()}</span></div>
+          <div className="border-t border-white/15 pt-2 flex justify-between font-bold">
+            <span>Net balance</span>
+            <span className={budgetReport.netBalance >= 0 ? "text-emerald-200" : "text-rose-200"}>
+              {budgetReport.netBalance >= 0 ? "+" : ""}{budgetReport.netBalance.toLocaleString()}
+            </span>
+          </div>
+        </div>
+      )}
 
       {/* Top-Right HUD Pill: Auto-Save + Tier/Quota */}
       <div className="absolute top-3 right-3 z-20 flex items-center gap-2">
@@ -456,8 +476,17 @@ export function App() {
                   ) : (
                     <Sparkles className="w-3.5 h-3.5 text-sky-300 shrink-0" />
                   )}
-                  <span className="truncate font-medium text-stone-100">
-                    {c.completed ? `${c.title} ✓` : c.title}
+                  <span className="flex min-w-0 flex-col items-start gap-0.5">
+                    <span className="truncate font-medium text-stone-100">
+                      {c.completed ? `${c.title} ✓` : c.title}
+                    </span>
+                    <span className="text-[9px] leading-tight text-stone-400">
+                      {c.id.endsWith("_c1")
+                        ? inspectedLandmarks.includes("central_fountain")
+                          ? "Fountain inspected · Claim reward"
+                          : "Mission: click the central fountain in the town"
+                        : `Inspect block ${c.row + 1}, ${c.col + 1} · Claim reward`}
+                    </span>
                   </span>
                 </button>
               ))}
@@ -466,6 +495,27 @@ export function App() {
                 {(["infrastructure", "transit", "workers"] as UpgradeCategory[]).map((cat) => {
                   const lvl = activeRegion.upgrades[cat];
                   const cost = getUpgradeCost(activeRegion, cat);
+                  const nextEffect =
+                    cat === "infrastructure"
+                      ? [
+                          "Public lighting · safer streets",
+                          "Solar power · stronger civic reliability",
+                          "Maintenance resilience",
+                          "Pedestrian crossings · civic access",
+                        ][lvl]
+                      : cat === "transit"
+                        ? [
+                            "Bus stops · higher trade capacity",
+                            "Bus service · commuter access",
+                            "Tram service · expanded commerce",
+                            "Transit hub · daily reputation growth",
+                          ][lvl]
+                        : [
+                            "Larger workforce · higher tax output",
+                            "Productive teams · daily momentum",
+                            "Skilled services · stronger operations",
+                            "Full workforce · daily momentum growth",
+                          ][lvl];
                   return (
                     <button
                       key={cat}
@@ -474,9 +524,14 @@ export function App() {
                       onClick={() => handlePurchaseUpgrade(cat)}
                       className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/12 disabled:opacity-40 text-[11px]"
                     >
-                      <span className="capitalize">{cat}</span>
+                      <span className="flex min-w-0 flex-col items-start">
+                        <span className="capitalize">{cat} · L{lvl}/4</span>
+                        {lvl < 4 && (
+                          <span className="text-[9px] text-stone-400">{nextEffect}</span>
+                        )}
+                      </span>
                       <span className="text-amber-200 font-semibold">
-                        {lvl >= 4 ? "MAX" : `$${cost}`}
+                        {lvl >= 4 ? "MAX" : `${cost}`}
                       </span>
                     </button>
                   );
@@ -506,9 +561,14 @@ export function App() {
                       key={rId}
                       type="button"
                       disabled={!open}
-                      onClick={() =>
-                        setSave((prev) => ({ ...prev, activeRegionId: rId }))
-                      }
+                      onClick={() => {
+                        const result = switchActiveRegion(saveRef.current, rId);
+                        setStatusNote(result.message);
+                        if (result.ok) {
+                          setHasInspectedBlock(false);
+                          commitSave(result.save);
+                        }
+                      }}
                       className={`w-full flex justify-between px-2 py-1 rounded text-left ${
                         rId === save.activeRegionId
                           ? "bg-amber-400/25 text-amber-200 font-bold"
@@ -578,7 +638,7 @@ export function App() {
               <button
                 type="button"
                 onClick={() =>
-                  setSave((prev) => ({ ...prev, judgeDemoMode: !prev.judgeDemoMode }))
+                  commitSave(setDemoMode(saveRef.current, !saveRef.current.judgeDemoMode))
                 }
                 className="px-2 py-0.5 rounded bg-white/10 text-[10px] font-semibold"
               >
