@@ -88,3 +88,16 @@ When a check is run, record:
 - Follow-up issue/PR if it failed.
 
 Never convert "implemented", "documented", "test exists", or "looks plausible" into "verified" without evidence.
+
+
+## 8. Graphics workstream — foliage asset PR
+
+- **Date:** 2026-12-13
+- **PR:** [#6 — Upgrade tree canopy and foliage materials](https://github.com/GourKrishnaGhosh/Our-Game/pull/6)
+- **Branch:** `feat/graphics-foliage-materials-20261213`
+- **Head:** `c3d0b4ebfda99c1b39d56e771028015ae0d69967`
+- **Changed files:** `public/models/tree_canopy.glb`, `tools/generate_town_glbs.py`, `src/world/TownTexturePack.ts`, `src/world/MaterialLibrary.ts`.
+- **Scope:** Replaces the live tree GLB at the same URL with a branching, multi-cluster stylized tree; updates the Blender source generator; adds separate canopy texture/material assets while preserving existing grass material keys.
+- **Review state:** Open, GitHub reports clean/mergeable. Not merged.
+- **Verification:** GLB v2 container and geometry structure created/uploaded; no Actions runs available on current main; local build/test/lint/browser validation remains pending.
+- **Important integration boundary:** New `canopyLush`, `canopyOlive`, and `canopyGold` materials are additive and not yet used by `buildStylizedTree`. Coordinate before changing `AssetFactory.ts`, which is also modified by open PR #2.
