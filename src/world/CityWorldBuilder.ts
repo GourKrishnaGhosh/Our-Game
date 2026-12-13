@@ -1556,6 +1556,8 @@ export function createCityWorld(
       renderer.domElement.removeEventListener("wheel", onWheel);
 
       disposePrototypeInstance();
+      trafficActors.forEach((actor) => scene.remove(actor.mesh));
+      trafficActors.length = 0;
       townHitMeshes.length = 0;
       blockHitMeshes.length = 0;
       scene.remove(prototypeGroup);
