@@ -134,7 +134,7 @@ export function App() {
   const [focusAdvisor, setFocusAdvisor] = useState<FactionId | "all">("all");
   const [loadingDilemma, setLoadingDilemma] = useState<boolean>(false);
   const [menuPage, setMenuPage] = useState<1 | 2>(2);
-  const [menuOpen, setMenuOpen] = useState<boolean>(true);
+  const [menuOpen, setMenuOpen] = useState<boolean>(false);
   const [councilOpen, setCouncilOpen] = useState<boolean>(false);
   const [chronicleOpen, setChronicleOpen] = useState<boolean>(false);
   const [builderOpen, setBuilderOpen] = useState<boolean>(true);
@@ -590,67 +590,32 @@ export function App() {
 
       {/* Pointer-Isolated HUD Layer (never leaks clicks or drags to WebGL) */}
       <div className="pointer-events-none absolute inset-0 z-20">
-        {/* Top-Left HUD: Authoritative Metrics, Population, Services & Environment */}
+        {/* Compact primary HUD: only the decisions players need at a glance */}
         <div
           onPointerDown={stopCanvasPropagation}
           onPointerUp={stopCanvasPropagation}
           onWheel={stopCanvasPropagation}
-          className="pointer-events-auto absolute top-3 left-3 rounded-xl bg-slate-950/[0.94] border border-white/15 px-3.5 py-2 shadow-xl space-y-1 max-w-[min(660px,calc(100vw-24px))] tabular-nums"
+          className="pointer-events-auto absolute top-3 left-3 rounded-xl bg-slate-950/[0.94] border border-white/15 px-3.5 py-2 shadow-xl tabular-nums"
         >
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-semibold tracking-wide">
-            <span className="text-amber-300 font-bold">
-              {activeRegion.name} · Day {activeRegion.dayCount} · Tier {activeRegion.tier}
-            </span>
-            <span
-              className={
-                activeRegion.metrics.cash < 0
-                  ? "text-rose-300 font-bold"
-                  : "text-emerald-300 font-bold"
-              }
-            >
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-semibold">
+            <span className="text-amber-300 font-bold">{activeRegion.name} · Day {activeRegion.dayCount}</span>
+            <span className={activeRegion.metrics.cash < 0 ? "text-rose-300" : "text-emerald-300"}>
               {activeRegion.metrics.cash < 0
                 ? `Debt -$${Math.abs(activeRegion.metrics.cash).toLocaleString()}`
-                : `Cash $${activeRegion.metrics.cash.toLocaleString()}`}
+                : `$${activeRegion.metrics.cash.toLocaleString()}`}
             </span>
-            <span className="text-amber-200">Rep {activeRegion.metrics.reputation}</span>
-            <span className="text-stone-200">Mom {activeRegion.metrics.momentum}%</span>
-            <span className="text-sky-200">Stab {activeRegion.metrics.stability}%</span>
-            <span className="text-teal-200">Trust {activeRegion.metrics.trust}%</span>
+            <span className="text-sky-200">Pop {pop.total.toLocaleString()}</span>
+            <span className={env.publicHealth < 50 ? "text-rose-300" : "text-teal-200"}>Health {env.publicHealth}%</span>
+            <span className="text-stone-400">T{activeRegion.tier}</span>
           </div>
-
-          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-stone-300">
-            <span className="flex items-center gap-1 text-stone-100">
-              <Users className="w-3 h-3 text-sky-300 shrink-0" />
-              Pop {pop.total}/{pop.housingCapacity} ({pop.employed} emp · {wf?.workerEfficiency ?? 100}% staff)
-            </span>
-            <span aria-hidden="true" className="text-stone-600">·</span>
-            <span className={env.publicHealth < 50 ? "text-rose-300 font-semibold" : "text-emerald-200"}>
-              Health {env.publicHealth}%
-            </span>
-            <span className={services.healthcareCoverage < 55 ? "text-amber-300" : "text-stone-300"}>
-              Care {services.healthcareCoverage}%
-            </span>
-            <span className={services.educationCoverage < 55 ? "text-amber-300" : "text-stone-300"}>
-              Edu {services.educationCoverage}%
-            </span>
-            <span aria-hidden="true" className="text-stone-600">·</span>
-            <span className={services.waterSupply < services.waterDemand ? "text-rose-300 font-semibold" : "text-sky-200"}>
-              Water {services.waterDemand}/{services.waterSupply} ({env.waterSecurity}%)
-            </span>
-            <span className={services.powerSupply < services.powerDemand ? "text-rose-300 font-semibold" : "text-amber-200"}>
-              Power {services.powerDemand}/{services.powerSupply} ({env.energySecurity}%)
-            </span>
-            <span className={env.pollution >= 55 ? "text-amber-300 font-semibold" : "text-stone-300"}>
-              Smog {env.pollution}%
-            </span>
-            <span className="flex items-center gap-1 capitalize text-amber-100">
-              {env.weather === "clear" || env.weather === "heatwave" ? (
-                <Sun className="w-3 h-3 text-amber-300 shrink-0" />
-              ) : (
-                <CloudRain className="w-3 h-3 text-sky-300 shrink-0" />
-              )}
-              {env.weather}
-            </span>
+          <div className="mt-1 flex items-center gap-2 text-[10px] text-stone-400">
+            <span>Trust {activeRegion.metrics.trust}%</span>
+            <span>·</span>
+            <span>Power {services.powerSupply - services.powerDemand >= 0 ? "+" : ""}{services.powerSupply - services.powerDemand}</span>
+            <span>·</span>
+            <span>Water {services.waterSupply - services.waterDemand >= 0 ? "+" : ""}{services.waterSupply - services.waterDemand}</span>
+            <span>·</span>
+            <span className="capitalize">{env.weather}</span>
           </div>
         </div>
 
