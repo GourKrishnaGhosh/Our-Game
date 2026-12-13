@@ -1,5 +1,6 @@
 ﻿import * as THREE from "three";
 import type { CityRegionState, CityTier } from "../types/city";
+import { projectRegionToWorld } from "./WorldProjection";
 import {
   BLOCK_SIZE,
   buildPedestrian,
@@ -420,6 +421,7 @@ export function createCityWorld(
   };
 
   const rebuildTown = (region: CityRegionState) => {
+    const world = projectRegionToWorld(region);
     pedestrianActors.length = 0;
     roadCorridors.length = 0;
     while (townGroup.children.length > 0) {
@@ -428,8 +430,8 @@ export function createCityWorld(
     townHitMeshes.length = 0;
 
     const seed =
-      region.id.split("").reduce((acc, ch) => acc + ch.charCodeAt(0), 0) +
-      region.tier * 37;
+      world.regionId.split("").reduce((acc, ch) => acc + ch.charCodeAt(0), 0) +
+      world.tier * 37;
     const rand = seededRand(seed);
 
     // Central Town Square (olive lawn, garden beds, diagonal/cross paths, fountain, leafy trees)
@@ -495,7 +497,7 @@ export function createCityWorld(
     flowerBed2.receiveShadow = true;
     townGroup.add(flowerBed2);
 
-    const fountain = buildStoneFountain(mats, region.tier);
+    const fountain = buildStoneFountain(mats, world.tier);
     fountain.position.set(sqCenterX + 1.5, 0.1, sqCenterZ + 0.5);
     townGroup.add(fountain);
 
@@ -709,7 +711,7 @@ export function createCityWorld(
         registerPedestrian(ped, blockIdx);
       }
 
-      const fallbackBlock = region.grid[blockIdx % Math.max(1, region.grid.length)];
+      const fallbackBlock = world.blocks[blockIdx % Math.max(1, world.blocks.length)];
       const row = fallbackBlock ? fallbackBlock.row : 0;
       const col = fallbackBlock ? fallbackBlock.col : 0;
       bGroup.userData = { row, col };
@@ -937,9 +939,9 @@ export function createCityWorld(
 
     // Upgrade-driven town development. Every milestone is derived from the
     // persisted upgrade level, so it survives region rebuilds and reloads.
-    const infrastructureLevel = Math.max(0, Math.min(4, region.upgrades.infrastructure));
-    const transitLevel = Math.max(0, Math.min(4, region.upgrades.transit));
-    const workersLevel = Math.max(0, Math.min(4, region.upgrades.workers));
+    const infrastructureLevel = world.infrastructureLevel;
+    const transitLevel = world.transitLevel;
+    const workersLevel = world.workersLevel;
 
     // INFRASTRUCTURE
     const upgradeLampSpots: Array<[number, number]> = [
