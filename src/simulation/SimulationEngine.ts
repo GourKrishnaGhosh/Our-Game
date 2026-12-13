@@ -60,7 +60,7 @@ export function claimContract(
   const block = region.grid.find((item) => item.row === contract.row && item.col === contract.col);
   if (!block?.unlocked) return { ok: false, save, message: "The contract site is not unlocked yet." };
 
-  const nextRegion = {
+  const updatedRegion: CityRegionState = {
     ...region,
     contracts: region.contracts.map((item) => item.id === contractId ? { ...item, completed: true } : item),
     metrics: {
@@ -70,7 +70,14 @@ export function claimContract(
       trust: Math.min(100, region.metrics.trust + 3),
     },
   };
-  return { ok: true, save: replaceActiveRegion(save, nextRegion), message: `Contract completed: +$${contract.cashReward} and +${contract.reputationReward} reputation.` };
+  // Contract rewards can unlock a new tier; keep the tier and grid projection atomic.
+  const nextTier = computeCityTier(updatedRegion);
+  const nextRegion: CityRegionState = {
+    ...updatedRegion,
+    tier: nextTier,
+    grid: applyTierAndUpgradesToGrid({ ...updatedRegion, tier: nextTier }),
+  };
+  return { ok: true, save: replaceActiveRegion(save, nextRegion), message: `Contract completed: +${contract.cashReward} and +${contract.reputationReward} reputation.` };
 }
 
 /** Council options are proposals; only this command applies their deltas to authoritative state. */
