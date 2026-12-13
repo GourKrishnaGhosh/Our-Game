@@ -1,6 +1,6 @@
 import react from "@vitejs/plugin-react";
 import { defineConfig, loadEnv, type Plugin } from "vite";
-import worldDirector from "./api/world-director";
+import worldDirector from "./api/world-director.js";
 
 function localWorldDirector(): Plugin {
   return {
