@@ -1854,7 +1854,8 @@ function addFacadeTrim(
   d: number,
   h: number,
   mats: StylizedMaterialSet,
-  isShop: boolean
+  isShop: boolean,
+  floorsOverride?: number
 ) {
   // Continuous plinth and corner pilasters establish a stronger architectural silhouette.
   const pilasterGeo = new THREE.BoxGeometry(0.2, h, 0.2);
@@ -1902,9 +1903,13 @@ function addFacadeTrim(
     addPanel(new THREE.BoxGeometry(width + 0.24, 0.1, 0.25), mats.slateRoof, 0, -height / 2 - 0.1, 0.08);
   };
 
-  const floors = Math.max(1, Math.min(3, Math.floor((h - 0.25) / 2.25)));
-  const rows = Array.from({ length: floors }, (_, index) => 1.52 + index * 2.12)
-    .filter((y) => y + 0.72 < h - 0.18);
+  const floors = floorsOverride ?? (h >= 7.2 ? 3 : h >= 3.2 ? 2 : 1);
+  const rows =
+    floors === 1
+      ? [h * 0.43]
+      : floors === 2
+        ? [h * 0.28, h * 0.72]
+        : [h * 0.2, h * 0.48, h * 0.76];
 
   // Front and rear windows, plus windows on both side elevations.
   rows.forEach((y) => {
@@ -2070,7 +2075,7 @@ export function buildTownBuilding(
   foundation.position.y = 0.13;
   fallback.add(foundation);
 
-  addFacadeTrim(fallback, w, d, h, mats, isShop);
+  addFacadeTrim(fallback, w, d, h, mats, isShop, isLuxuryVilla ? 2 : undefined);
 
   if (isLuxuryVilla) {
     // Covered entrance portico.
@@ -2256,11 +2261,11 @@ export function buildFacilityBuilding(
         g.add(estateLawn);
 
         const villaA = buildTownBuilding("luxury_villa", mats, seed + 301, 0.66);
-        villaA.position.set(-4.7, 0.1, -4.25);
+        villaA.position.set(-5.6, 0.1, -5.4);
         g.add(villaA);
 
         const villaB = buildTownBuilding("luxury_villa", mats, seed + 337, 0.59);
-        villaB.position.set(4.45, 0.1, 4.15);
+        villaB.position.set(5.5, 0.1, 5.4);
         villaB.rotation.y = Math.PI;
         g.add(villaB);
 
