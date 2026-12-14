@@ -329,7 +329,89 @@ export interface FacilityLevelStats {
   powerDemand: number;
   requiredWorkers: number;
   requiredSkilledWorkers: number;
+  upgradeNote: string;
 }
+
+const FACILITY_UPGRADE_PROFILES: Record<
+  Exclude<FacilityType, "none">,
+  {
+    l2: {
+      costMult: number;
+      requiredInfra: number;
+      upkeepMult: number;
+      revMult: number;
+      housingMult: number;
+      jobsMult: number;
+      careMult: number;
+      eduMult: number;
+      waterSupMult: number;
+      powerSupMult: number;
+      waterDemMult: number;
+      powerDemMult: number;
+      workerMult: number;
+      skilledMin: number;
+      note: string;
+    };
+    l3: {
+      costMult: number;
+      requiredInfra: number;
+      upkeepMult: number;
+      revMult: number;
+      housingMult: number;
+      jobsMult: number;
+      careMult: number;
+      eduMult: number;
+      waterSupMult: number;
+      powerSupMult: number;
+      waterDemMult: number;
+      powerDemMult: number;
+      workerMult: number;
+      skilledMin: number;
+      note: string;
+    };
+  }
+> = {
+  housing: {
+    l2: { costMult: 0.75, requiredInfra: 1, upkeepMult: 1.4, revMult: 1.72, housingMult: 1.7, jobsMult: 1.5, careMult: 1, eduMult: 1, waterSupMult: 1, powerSupMult: 1, waterDemMult: 1.4, powerDemMult: 1.4, workerMult: 1.5, skilledMin: 1, note: "Mid-rise residential apartments (+44 housing)" },
+    l3: { costMult: 1.15, requiredInfra: 2, upkeepMult: 1.9, revMult: 2.55, housingMult: 2.6, jobsMult: 2.0, careMult: 1, eduMult: 1, waterSupMult: 1, powerSupMult: 1, waterDemMult: 1.85, powerDemMult: 1.85, workerMult: 2.0, skilledMin: 2, note: "High-density civic tower (+68 housing)" },
+  },
+  market: {
+    l2: { costMult: 0.75, requiredInfra: 1, upkeepMult: 1.45, revMult: 1.75, housingMult: 1, jobsMult: 1.6, careMult: 1, eduMult: 1, waterSupMult: 1, powerSupMult: 1, waterDemMult: 1.35, powerDemMult: 1.4, workerMult: 1.45, skilledMin: 3, note: "Covered arcade & trade exchange (+$77/d)" },
+    l3: { costMult: 1.15, requiredInfra: 2, upkeepMult: 1.95, revMult: 2.55, housingMult: 1, jobsMult: 2.3, careMult: 1, eduMult: 1, waterSupMult: 1, powerSupMult: 1, waterDemMult: 1.75, powerDemMult: 1.8, workerMult: 1.9, skilledMin: 6, note: "Grand regional marketplace (+$112/d)" },
+  },
+  workshop: {
+    l2: { costMult: 0.8, requiredInfra: 1, upkeepMult: 1.5, revMult: 1.78, housingMult: 1, jobsMult: 1.7, careMult: 1, eduMult: 1, waterSupMult: 1, powerSupMult: 1, waterDemMult: 1.45, powerDemMult: 1.55, workerMult: 1.5, skilledMin: 6, note: "Mechanized tooling bay (+34 jobs, +$103/d)" },
+    l3: { costMult: 1.2, requiredInfra: 3, upkeepMult: 2.05, revMult: 2.68, housingMult: 1, jobsMult: 2.4, careMult: 1, eduMult: 1, waterSupMult: 1, powerSupMult: 1, waterDemMult: 1.95, powerDemMult: 2.1, workerMult: 2.0, skilledMin: 10, note: "Precision engineering works (+48 jobs, +$155/d)" },
+  },
+  clinic: {
+    l2: { costMult: 0.8, requiredInfra: 1, upkeepMult: 1.45, revMult: 1, housingMult: 1, jobsMult: 1.75, careMult: 1.78, eduMult: 1, waterSupMult: 1, powerSupMult: 1, waterDemMult: 1.4, powerDemMult: 1.45, workerMult: 1.5, skilledMin: 7, note: "Expanded urgent care wing (+116 care)" },
+    l3: { costMult: 1.2, requiredInfra: 3, upkeepMult: 1.95, revMult: 1, housingMult: 1, jobsMult: 2.6, careMult: 2.7, eduMult: 1, waterSupMult: 1, powerSupMult: 1, waterDemMult: 1.8, powerDemMult: 1.9, workerMult: 2.1, skilledMin: 11, note: "District medical hospital (+176 care)" },
+  },
+  school: {
+    l2: { costMult: 0.75, requiredInfra: 1, upkeepMult: 1.45, revMult: 1, housingMult: 1, jobsMult: 1.65, careMult: 1, eduMult: 1.78, waterSupMult: 1, powerSupMult: 1, waterDemMult: 1.35, powerDemMult: 1.35, workerMult: 1.45, skilledMin: 7, note: "Technical secondary wing (+116 edu)" },
+    l3: { costMult: 1.15, requiredInfra: 2, upkeepMult: 1.9, revMult: 1, housingMult: 1, jobsMult: 2.4, careMult: 1, eduMult: 2.7, waterSupMult: 1, powerSupMult: 1, waterDemMult: 1.7, powerDemMult: 1.75, workerMult: 2.0, skilledMin: 11, note: "Civic polytechnic institute (+176 edu)" },
+  },
+  water_plant: {
+    l2: { costMult: 0.78, requiredInfra: 1, upkeepMult: 1.4, revMult: 1.5, housingMult: 1, jobsMult: 1.5, careMult: 1, eduMult: 1, waterSupMult: 1.72, powerSupMult: 1, waterDemMult: 1, powerDemMult: 1.4, workerMult: 1.45, skilledMin: 4, note: "High-pressure filtration mains (+95 Water)" },
+    l3: { costMult: 1.2, requiredInfra: 3, upkeepMult: 1.85, revMult: 2.25, housingMult: 1, jobsMult: 2.15, careMult: 1, eduMult: 1, waterSupMult: 2.65, powerSupMult: 1, waterDemMult: 1, powerDemMult: 1.8, workerMult: 1.9, skilledMin: 7, note: "Regional desalination & pump station (+146 Water)" },
+  },
+  solar_array: {
+    l2: { costMult: 0.78, requiredInfra: 1, upkeepMult: 1.35, revMult: 1.65, housingMult: 1, jobsMult: 1.5, careMult: 1, eduMult: 1, waterSupMult: 1, powerSupMult: 1.7, waterDemMult: 1, powerDemMult: 1, workerMult: 1.4, skilledMin: 4, note: "Dual-axis solar + grid batteries (+94 Power)" },
+    l3: { costMult: 1.18, requiredInfra: 3, upkeepMult: 1.8, revMult: 2.45, housingMult: 1, jobsMult: 2.2, careMult: 1, eduMult: 1, waterSupMult: 1, powerSupMult: 2.65, waterDemMult: 1, powerDemMult: 1, workerMult: 1.85, skilledMin: 7, note: "Smart utility storage microgrid (+146 Power)" },
+  },
+  park: {
+    l2: { costMult: 0.7, requiredInfra: 1, upkeepMult: 1.35, revMult: 1, housingMult: 1, jobsMult: 1.5, careMult: 1, eduMult: 1, waterSupMult: 1, powerSupMult: 1, waterDemMult: 1.25, powerDemMult: 1, workerMult: 1.4, skilledMin: 1, note: "Botanical promenade & bioswales (-pollution, -flood)" },
+    l3: { costMult: 1.05, requiredInfra: 2, upkeepMult: 1.75, revMult: 1, housingMult: 1, jobsMult: 2.5, careMult: 1, eduMult: 1, waterSupMult: 1, powerSupMult: 1, waterDemMult: 1.5, powerDemMult: 1.5, workerMult: 1.9, skilledMin: 2, note: "Central arboretum & flood basin (+greenery)" },
+  },
+  recycling: {
+    l2: { costMult: 0.75, requiredInfra: 1, upkeepMult: 1.4, revMult: 1.8, housingMult: 1, jobsMult: 1.65, careMult: 1, eduMult: 1, waterSupMult: 1, powerSupMult: 1, waterDemMult: 1.35, powerDemMult: 1.35, workerMult: 1.45, skilledMin: 4, note: "Automated materials recovery hub (-smog, +clean)" },
+    l3: { costMult: 1.12, requiredInfra: 2, upkeepMult: 1.85, revMult: 2.6, housingMult: 1, jobsMult: 2.3, careMult: 1, eduMult: 1, waterSupMult: 1, powerSupMult: 1, waterDemMult: 1.7, powerDemMult: 1.75, workerMult: 1.9, skilledMin: 6, note: "Zero-waste circular plant (+$26/d, deep scrub)" },
+  },
+  transit_hub: {
+    l2: { costMult: 0.78, requiredInfra: 1, upkeepMult: 1.45, revMult: 1.8, housingMult: 1, jobsMult: 1.6, careMult: 1, eduMult: 1, waterSupMult: 1, powerSupMult: 1, waterDemMult: 1.35, powerDemMult: 1.45, workerMult: 1.45, skilledMin: 4, note: "Multi-bay commuter interchange (+$36/d)" },
+    l3: { costMult: 1.2, requiredInfra: 3, upkeepMult: 1.95, revMult: 2.75, housingMult: 1, jobsMult: 2.4, careMult: 1, eduMult: 1, waterSupMult: 1, powerSupMult: 1, waterDemMult: 1.75, powerDemMult: 1.9, workerMult: 1.95, skilledMin: 7, note: "Central rail & bus concourse (+$55/d)" },
+  },
+};
 
 export function getFacilityLevelStats(
   facility: Exclude<FacilityType, "none">,
@@ -354,58 +436,32 @@ export function getFacilityLevelStats(
       powerDemand: base.powerDemand,
       requiredWorkers: base.requiredWorkers,
       requiredSkilledWorkers: base.requiredSkilledWorkers,
+      upgradeNote: base.summary,
     };
   }
 
-  const isHeavyFacility =
-    facility === "clinic" ||
-    facility === "workshop" ||
-    facility === "water_plant" ||
-    facility === "solar_array" ||
-    facility === "transit_hub";
-
-  if (level === 2) {
-    return {
-      level: 2,
-      upgradeCost: Math.round(base.cost * 0.75 * strikeMultiplier),
-      requiredInfraLevel: 1,
-      dailyUpkeep: Math.round(base.dailyUpkeep * 1.45),
-      dailyRevenue: Math.round(base.dailyRevenue * 1.65),
-      housingBonus: Math.round(base.housingBonus * 1.65),
-      jobsBonus: Math.round(base.jobsBonus * 1.6),
-      healthcareCapacity: Math.round(base.healthcareCapacity * 1.65),
-      educationCapacity: Math.round(base.educationCapacity * 1.65),
-      waterSupply: Math.round(base.waterSupply * 1.65),
-      waterDemand: Math.round(base.waterDemand * 1.4),
-      powerSupply: Math.round(base.powerSupply * 1.65),
-      powerDemand: Math.round(base.powerDemand * 1.4),
-      requiredWorkers: Math.round(base.requiredWorkers * 1.45),
-      requiredSkilledWorkers:
-        base.requiredSkilledWorkers > 0
-          ? Math.max(base.requiredSkilledWorkers + 2, Math.round(base.requiredSkilledWorkers * 1.6))
-          : 1,
-    };
-  }
+  const profile =
+    level === 2
+      ? FACILITY_UPGRADE_PROFILES[facility].l2
+      : FACILITY_UPGRADE_PROFILES[facility].l3;
 
   return {
-    level: 3,
-    upgradeCost: Math.round(base.cost * 1.15 * strikeMultiplier),
-    requiredInfraLevel: isHeavyFacility ? 3 : 2,
-    dailyUpkeep: Math.round(base.dailyUpkeep * 1.95),
-    dailyRevenue: Math.round(base.dailyRevenue * 2.35),
-    housingBonus: Math.round(base.housingBonus * 2.35),
-    jobsBonus: Math.round(base.jobsBonus * 2.2),
-    healthcareCapacity: Math.round(base.healthcareCapacity * 2.35),
-    educationCapacity: Math.round(base.educationCapacity * 2.35),
-    waterSupply: Math.round(base.waterSupply * 2.35),
-    waterDemand: Math.round(base.waterDemand * 1.8),
-    powerSupply: Math.round(base.powerSupply * 2.35),
-    powerDemand: Math.round(base.powerDemand * 1.8),
-    requiredWorkers: Math.round(base.requiredWorkers * 1.9),
-    requiredSkilledWorkers:
-      base.requiredSkilledWorkers > 0
-        ? Math.max(base.requiredSkilledWorkers + 4, Math.round(base.requiredSkilledWorkers * 2.3))
-        : 2,
+    level,
+    upgradeCost: Math.round(base.cost * profile.costMult * strikeMultiplier),
+    requiredInfraLevel: profile.requiredInfra,
+    dailyUpkeep: Math.round(base.dailyUpkeep * profile.upkeepMult),
+    dailyRevenue: Math.round(base.dailyRevenue * profile.revMult),
+    housingBonus: Math.round(base.housingBonus * profile.housingMult),
+    jobsBonus: Math.round(base.jobsBonus * profile.jobsMult),
+    healthcareCapacity: Math.round(base.healthcareCapacity * profile.careMult),
+    educationCapacity: Math.round(base.educationCapacity * profile.eduMult),
+    waterSupply: Math.round(base.waterSupply * profile.waterSupMult),
+    waterDemand: Math.round(base.waterDemand * profile.waterDemMult),
+    powerSupply: Math.round(base.powerSupply * profile.powerSupMult),
+    powerDemand: Math.round(base.powerDemand * profile.powerDemMult),
+    requiredWorkers: Math.round(base.requiredWorkers * profile.workerMult),
+    requiredSkilledWorkers: profile.skilledMin,
+    upgradeNote: profile.note,
   };
 }
 
@@ -691,6 +747,87 @@ export function computeRegionServicesAndWorkforce(
   return { services, workforce };
 }
 
+export interface VehicleTierSpec {
+  level: number;
+  label: string;
+  primaryVehicle: "scooter" | "pickup" | "bus" | "tram";
+  requiredInfraLevel: number;
+  baseFleetCount: number;
+  capacityPerUnit: number;
+  reliabilityBase: number;
+  dailyUpkeep: number;
+  revenuePerLevel: number;
+  emissionsReduction: number;
+}
+
+export const VEHICLE_TIER_CATALOG: readonly VehicleTierSpec[] = [
+  {
+    level: 0,
+    label: "Local Scooters & Pickups",
+    primaryVehicle: "pickup",
+    requiredInfraLevel: 0,
+    baseFleetCount: 4,
+    capacityPerUnit: 8,
+    reliabilityBase: 55,
+    dailyUpkeep: 0,
+    revenuePerLevel: 0,
+    emissionsReduction: 0,
+  },
+  {
+    level: 1,
+    label: "Dedicated Bus Corridors",
+    primaryVehicle: "bus",
+    requiredInfraLevel: 0,
+    baseFleetCount: 6,
+    capacityPerUnit: 12,
+    reliabilityBase: 64,
+    dailyUpkeep: 8,
+    revenuePerLevel: 16,
+    emissionsReduction: 1,
+  },
+  {
+    level: 2,
+    label: "Expanded Municipal Fleet",
+    primaryVehicle: "bus",
+    requiredInfraLevel: 1,
+    baseFleetCount: 8,
+    capacityPerUnit: 15,
+    reliabilityBase: 73,
+    dailyUpkeep: 16,
+    revenuePerLevel: 32,
+    emissionsReduction: 2,
+  },
+  {
+    level: 3,
+    label: "Light Rail & Tram Network",
+    primaryVehicle: "tram",
+    requiredInfraLevel: 1,
+    baseFleetCount: 10,
+    capacityPerUnit: 17,
+    reliabilityBase: 82,
+    dailyUpkeep: 24,
+    revenuePerLevel: 48,
+    emissionsReduction: 3,
+  },
+  {
+    level: 4,
+    label: "Integrated Metro Mobility",
+    primaryVehicle: "tram",
+    requiredInfraLevel: 2,
+    baseFleetCount: 12,
+    capacityPerUnit: 19,
+    reliabilityBase: 91,
+    dailyUpkeep: 32,
+    revenuePerLevel: 64,
+    emissionsReduction: 4,
+  },
+];
+
+export function getTransitUpgradeRequiredInfra(nextTransitLevel: number): number {
+  const clamped = Math.min(4, Math.max(0, Math.round(nextTransitLevel)));
+  return VEHICLE_TIER_CATALOG[clamped]?.requiredInfraLevel ?? 0;
+}
+
 export function computeTransitFromState(
   grid: CityBlock[],
   transitLevel: number,
@@ -705,19 +842,13 @@ export function computeTransitFromState(
     }
   }
 
-  const tierLabels = [
-    "Local Scooters & Pickups",
-    "Dedicated Bus Corridors",
-    "Expanded Municipal Fleet",
-    "Light Rail & Tram Network",
-    "Integrated Metro Mobility",
-  ];
-
-  const fleetVehicles = 4 + transitLevel * 2 + hubCount;
-  const passengerCapacity = 30 + transitLevel * 42 + hubCount * 35;
+  const clampedLevel = Math.min(4, Math.max(0, Math.round(transitLevel)));
+  const tierSpec = VEHICLE_TIER_CATALOG[clampedLevel];
+  const fleetVehicles = tierSpec.baseFleetCount + hubCount;
+  const passengerCapacity =
+    tierSpec.baseFleetCount * tierSpec.capacityPerUnit + hubCount * 35;
   const reliability = clamp(
-    55 +
-      transitLevel * 9 +
+    tierSpec.reliabilityBase +
       Math.min(18, hubCount * 6) +
       Math.round((workerEfficiency - 70) * 0.25) -
       (commonsResistance === "plaza_protest" ? 18 : 0) -
@@ -725,12 +856,15 @@ export function computeTransitFromState(
     25,
     100
   );
-  const dailyTransitRevenue = Math.round((transitLevel * 16 + hubCount * 10) * (reliability / 100));
-  const dailyTransitUpkeep = transitLevel * 8;
-  const emissionsReduction = transitLevel + Math.min(3, Math.floor(hubCount / 2));
+  const dailyTransitRevenue = Math.round(
+    (tierSpec.revenuePerLevel + hubCount * 10) * (reliability / 100)
+  );
+  const dailyTransitUpkeep = tierSpec.dailyUpkeep;
+  const emissionsReduction =
+    tierSpec.emissionsReduction + Math.min(3, Math.floor(hubCount / 2));
 
   return {
-    level: transitLevel,
+    level: clampedLevel,
     hubCount,
     fleetVehicles,
     passengerCapacity,
@@ -738,7 +872,124 @@ export function computeTransitFromState(
     dailyTransitRevenue,
     dailyTransitUpkeep,
     emissionsReduction,
-    tierLabel: tierLabels[Math.min(4, Math.max(0, transitLevel))],
+    tierLabel: tierSpec.label,
+  };
+}
+
+export interface FacilityOperationalReport {
+  operationalStatus:
+    | "operational"
+    | "understaffed"
+    | "brownout"
+    | "water_shortage"
+    | "protest_disrupted"
+    | "offline";
+  efficiencyPct: number;
+  shortfallNotes: string[];
+}
+
+export function getFacilityOperationalReport(
+  region: CityRegionState,
+  block: CityBlock
+): FacilityOperationalReport {
+  if (!block.unlocked || block.facility === "none" || block.quarter === "civic_square") {
+    return {
+      operationalStatus: block.unlocked ? "operational" : "offline",
+      efficiencyPct: block.unlocked ? 100 : 0,
+      shortfallNotes: [],
+    };
+  }
+
+  const stats = getFacilityLevelStats(block.facility, block.facilityLevel ?? 1);
+  const services =
+    region.services ??
+    computeServicesFromGrid(region.grid, region.population.total, region.upgrades.infrastructure);
+  const waterSurplus = services.waterSupply - services.waterDemand;
+  const powerSurplus = services.powerSupply - services.powerDemand;
+  const wf = region.workforce;
+
+  const shortfallNotes: string[] = [];
+  let efficiency = wf?.workerEfficiency ?? 100;
+  let status: FacilityOperationalReport["operationalStatus"] = "operational";
+
+  const hasProtest =
+    region.factions.commons.resistance === "plaza_protest" &&
+    (block.facility === "transit_hub" ||
+      block.facility === "market" ||
+      block.facility === "workshop");
+  if (hasProtest) {
+    shortfallNotes.push("Commons protest slows operations");
+    efficiency = Math.min(efficiency, 72);
+    status = "protest_disrupted";
+  }
+
+  const powerDeficit =
+    powerSurplus < 0 && block.facility !== "solar_array" && stats.powerDemand > 0;
+  if (powerDeficit) {
+    shortfallNotes.push(`Power brownout (${powerSurplus} P grid deficit)`);
+    efficiency = Math.min(efficiency, 72);
+    status = "brownout";
+  }
+
+  const waterDeficit =
+    waterSurplus < 0 && block.facility !== "water_plant" && stats.waterDemand > 0;
+  if (waterDeficit) {
+    shortfallNotes.push(`Water shortage (${waterSurplus} W grid deficit)`);
+    efficiency = Math.min(efficiency, 76);
+    if (status === "operational") status = "water_shortage";
+  }
+
+  const skilledShortfall =
+    wf &&
+    (wf.workerEfficiency < 90 ||
+      (stats.requiredSkilledWorkers > 0 && wf.skilledWorkers < stats.requiredSkilledWorkers));
+  if (skilledShortfall && wf) {
+    shortfallNotes.push(
+      `Understaffed (${wf.skilledWorkers}/${wf.requiredSkilledWorkers} skilled, ${wf.workerEfficiency}% district staffing)`
+    );
+    if (status === "operational") status = "understaffed";
+  }
+
+  return {
+    operationalStatus: status,
+    efficiencyPct: clamp(efficiency, 45, 100),
+    shortfallNotes,
+  };
+}
+
+export function evaluateFacilityOperationalSummary(region: CityRegionState): {
+  totalBuilt: number;
+  operational: number;
+  understaffed: number;
+  brownout: number;
+  waterShortage: number;
+  protestDisrupted: number;
+} {
+  let totalBuilt = 0;
+  let operational = 0;
+  let understaffed = 0;
+  let brownout = 0;
+  let waterShortage = 0;
+  let protestDisrupted = 0;
+
+  for (const b of region.grid) {
+    if (!b.unlocked || b.quarter === "civic_square" || b.facility === "none") continue;
+    totalBuilt++;
+    const report = getFacilityOperationalReport(region, b);
+    if (report.operationalStatus === "operational") operational++;
+    else if (report.operationalStatus === "understaffed") understaffed++;
+    else if (report.operationalStatus === "brownout") brownout++;
+    else if (report.operationalStatus === "water_shortage") waterShortage++;
+    else if (report.operationalStatus === "protest_disrupted") protestDisrupted++;
+  }
+
+  return {
+    totalBuilt,
+    operational,
+    understaffed,
+    brownout,
+    waterShortage,
+    protestDisrupted,
   };
 }
 
@@ -2184,25 +2435,17 @@ export function attemptUpgradeDistrict(
   category: UpgradeCategory
 ): TransactionResult & { newLevel?: number } {
   const reg = save.regions[save.activeRegionId];
-  const currentLevel = reg.upgrades[category];
-  const cost = getUpgradeCost(reg, category);
-
-  if (currentLevel >= MAX_UPGRADE_LEVEL) {
+  const check = getDistrictUpgradeValidation(reg, category);
+  if (!check.permitted) {
     return {
       save,
       ok: false,
-      reason: `${category} is already at Max Level ${MAX_UPGRADE_LEVEL}`,
-      cost: 0,
+      reason: check.reason ?? `Cannot upgrade ${category}`,
+      cost: check.cost,
     };
   }
-  if (reg.metrics.cash < cost) {
-    return {
-      save,
-      ok: false,
-      reason: `Need $${cost} to upgrade ${category} (short $${cost - reg.metrics.cash})`,
-      cost,
-    };
-  }
+  const currentLevel = check.level;
+  const cost = check.cost;
 
   const nextLevel = currentLevel + 1;
   const nextUpgrades = {
@@ -2767,8 +3010,14 @@ export function applyWorldCommands(
         break;
       }
       case "ERECT_MONUMENT": {
-        const r = typeof cmd.row === "number" ? cmd.row : 5;
-        const c = typeof cmd.col === "number" ? cmd.col : 5;
+        const r =
+          typeof cmd.row === "number" && Number.isFinite(cmd.row)
+            ? Math.max(0, Math.min(11, Math.round(cmd.row)))
+            : 5;
+        const c =
+          typeof cmd.col === "number" && Number.isFinite(cmd.col)
+            ? Math.max(0, Math.min(11, Math.round(cmd.col)))
+            : 5;
         const monId = `mon_${Date.now()}`;
         reg = {
           ...reg,
@@ -2862,21 +3111,48 @@ export function appendCouncilHistory(
 export function getDistrictUpgradeValidation(
   region: CityRegionState,
   category: UpgradeCategory
-): { permitted: boolean; level: number; cost: number; reason: string | null } {
+): {
+  permitted: boolean;
+  level: number;
+  cost: number;
+  requiredInfraLevel: number;
+  reason: string | null;
+} {
   const level = region.upgrades[category];
   const cost = getUpgradeCost(region, category);
   if (level >= MAX_UPGRADE_LEVEL) {
-    return { permitted: false, level, cost: 0, reason: `Max Level ${MAX_UPGRADE_LEVEL}` };
+    return {
+      permitted: false,
+      level,
+      cost: 0,
+      requiredInfraLevel: 0,
+      reason: `Max Level ${MAX_UPGRADE_LEVEL}`,
+    };
   }
+
+  const nextLevel = level + 1;
+  const requiredInfraLevel =
+    category === "transit" ? getTransitUpgradeRequiredInfra(nextLevel) : 0;
+  if (requiredInfraLevel > region.upgrades.infrastructure) {
+    return {
+      permitted: false,
+      level,
+      cost,
+      requiredInfraLevel,
+      reason: `Requires Infrastructure Level ${requiredInfraLevel}`,
+    };
+  }
+
   if (region.metrics.cash < cost) {
     return {
       permitted: false,
       level,
       cost,
+      requiredInfraLevel,
       reason: `Need $${cost} (short $${cost - region.metrics.cash})`,
     };
   }
-  return { permitted: true, level, cost, reason: null };
+  return { permitted: true, level, cost, requiredInfraLevel, reason: null };
 }
 
 export function loadRealmSave(): LivingRealmSave {

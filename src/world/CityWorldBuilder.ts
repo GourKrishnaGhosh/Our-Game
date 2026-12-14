@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import type { CityRegionState, CityTier, RegionId, WeatherType } from "../types/city";
+import type { GraphicsWorldContractSnapshot } from "../types/graphics";
 import {
   BLOCK_SIZE,
   buildFacilityBuilding,
@@ -17,6 +18,7 @@ import {
 import { createStylizedMaterialSet, type StylizedMaterialSet } from "./MaterialLibrary";
 import { buildSpatialPrototype, type SpatialPrototypeResult } from "./SpatialPrototype";
 import type { PreviewTierOption } from "./PrototypePreviewControl";
+import { buildGraphicsWorldSnapshot } from "./graphicsContract";
 import { gridCellCenter } from "./StreetNetwork";
 
 export interface CityWorldCallbacks {
@@ -25,6 +27,7 @@ export interface CityWorldCallbacks {
 
 export interface CityWorldController {
   updateRegion: (region: CityRegionState) => void;
+  getGraphicsSnapshot: () => GraphicsWorldContractSnapshot;
   setSelectedBlock: (row: number, col: number) => void;
   focusBlock: (row: number, col: number) => void;
   setZoningOverlay: (enabled: boolean) => void;
@@ -319,8 +322,8 @@ export function createCityWorld(
   prototypeGroup.visible = false;
   scene.add(prototypeGroup);
 
-  let currentTier: CityTier = initialRegion.tier;
   let currentRegionState: CityRegionState = initialRegion;
+  let graphicsSnapshot: GraphicsWorldContractSnapshot = buildGraphicsWorldSnapshot(initialRegion);
   let previewTierOverride: CityTier | null = null;
   let activePrototype: SpatialPrototypeResult | null = null;
   let selectedCell = { row: 4, col: 6 };
@@ -342,6 +345,7 @@ export function createCityWorld(
     speed: number;
     minTransitLevel: number;
     minTier?: CityTier;
+    kind: "pickup" | "scooter" | "bus" | "tram";
   }
 
   interface PedestrianActor {
@@ -355,17 +359,14 @@ export function createCityWorld(
   const pedestrianActors: PedestrianActor[] = [];
   const pedestrianPaths = buildValidatedPedestrianPaths();
 
-  const countTransitHubs = (region: CityRegionState): number =>
-    region.grid.filter((b) => b.facility === "transit_hub").length;
-
   const shouldShowTrafficActor = (actor: TrafficActor) => {
     if (previewTierOverride !== null) return false;
-    if (actor.minTier && currentTier < actor.minTier) return false;
-    const transitPower = currentRegionState.upgrades.transit + countTransitHubs(currentRegionState);
-    return (
-      actor.minTransitLevel === 0 ||
-      currentRegionState.upgrades.transit >= actor.minTransitLevel ||
-      transitPower >= actor.minTransitLevel + 1
+    return graphicsSnapshot.vehicles.some(
+      (v) =>
+        v.vehicleType === actor.kind &&
+        v.route.axis === actor.axis &&
+        Math.abs(v.route.laneCoord - actor.laneCoord) < 0.01 &&
+        v.route.direction === actor.dir
     );
   };
 
@@ -390,7 +391,7 @@ export function createCityWorld(
     });
     const targetActivePeds = Math.min(
       pedestrianActors.length,
-      Math.max(4, Math.floor(currentRegionState.population.total / 10))
+      graphicsSnapshot.citizens.length
     );
     pedestrianActors.forEach((p, idx) => {
       p.mesh.visible = !inPreviewMode && idx < targetActivePeds;
@@ -749,7 +750,8 @@ export function createCityWorld(
         continue;
       }
 
-      // Unlocked urban parcel
+      // Unlocked urban parcel (position, rotation, level & assetId synced with Graphics Contract)
+      const buildingContract = graphicsSnapshot.buildings[block.row * 12 + block.col];
       if (block.facility && block.facility !== "none") {
         const bGroup = buildFacilityBuilding(
           block.facility,
@@ -759,8 +761,13 @@ export function createCityWorld(
           block.hasSolarRoof,
           block.facilityLevel ?? 1
         );
-        bGroup.position.set(x, 0.05, z);
-        bGroup.rotation.y = ((block.row + block.col) % 4) * (Math.PI / 2);
+        bGroup.position.set(x, buildingContract?.position.y ?? 0.05, z);
+        bGroup.rotation.y = buildingContract?.rotationY ?? ((block.row + block.col) % 4) * (Math.PI / 2);
+        bGroup.userData = {
+          instanceId: buildingContract?.instanceId,
+          assetId: buildingContract?.assetId,
+          operationalStatus: buildingContract?.operationalStatus,
+        };
         bGroup.traverse((child) => {
           if (child instanceof THREE.Mesh) {
             child.userData = { row: block.row, col: block.col };
@@ -905,6 +912,7 @@ export function createCityWorld(
         speed: cfg.speed,
         minTransitLevel: cfg.minTransitLevel,
         minTier: cfg.minTier,
+        kind: cfg.kind,
       });
     });
 
@@ -1182,11 +1190,19 @@ export function createCityWorld(
     const roadExtent = BLOCK_SIZE * getHalfSpanIdxForTier(currentRegionState.tier);
 
     trafficActors.forEach((actor) => {
-      actor.mesh.visible = shouldShowTrafficActor(actor);
-      if (!actor.mesh.visible) return;
+      const contractVehicle = graphicsSnapshot.vehicles.find(
+        (v) =>
+          v.vehicleType === actor.kind &&
+          v.route.axis === actor.axis &&
+          Math.abs(v.route.laneCoord - actor.laneCoord) < 0.01 &&
+          v.route.direction === actor.dir
+      );
+      actor.mesh.visible = previewTierOverride === null && Boolean(contractVehicle);
+      if (!actor.mesh.visible || !contractVehicle) return;
 
+      const brownoutMult = contractVehicle.operationalState === "paused_brownout" ? 0.25 : 1.0;
       const effectiveSpeed =
-        actor.speed * transitReliabilityScale * protestSlowdown * weatherSlowdown;
+        actor.speed * transitReliabilityScale * protestSlowdown * weatherSlowdown * brownoutMult;
       if (actor.axis === "x") {
         actor.mesh.position.x += actor.dir * effectiveSpeed * dt;
         if (actor.mesh.position.x > roadExtent) {
@@ -1230,10 +1246,11 @@ export function createCityWorld(
   return {
     updateRegion: (nextRegion: CityRegionState) => {
       currentRegionState = nextRegion;
-      currentTier = nextRegion.tier;
+      graphicsSnapshot = buildGraphicsWorldSnapshot(nextRegion);
       applyEnvironmentAtmosphere(nextRegion);
       rebuildTown(nextRegion);
     },
+    getGraphicsSnapshot: () => graphicsSnapshot,
     setSelectedBlock: (row: number, col: number) => {
       selectedCell = { row, col };
       updateSelectionRingPos();

@@ -245,6 +245,11 @@ function detectFocusFromQuestionAndState(
     q.includes("traffic")
   ) {
     const nextTransit = Math.min(4, region.upgrades.transit + 1);
+    const reqInfra = nextTransit >= 4 ? 2 : nextTransit >= 2 ? 1 : 0;
+    const infraNote =
+      reqInfra > region.upgrades.infrastructure
+        ? ` Note: Transit L${nextTransit} requires District Infrastructure L${reqInfra} first.`
+        : "";
     return {
       category: "transit",
       facility: "transit_hub",
@@ -253,7 +258,7 @@ function detectFocusFromQuestionAndState(
       upgradeKey: "transit",
       upgradeTarget: nextTransit,
       headline: "Connected Transit & Commuter Network",
-      diagnosis: `Transit operates at L${region.upgrades.transit} (${region.transit?.tierLabel ?? "Local Fleet"}, ${region.transit?.reliability ?? 65}% reliability). Expanding stops and corridors lifts revenue and cuts traffic smog.`,
+      diagnosis: `Transit operates at L${region.upgrades.transit} (${region.transit?.tierLabel ?? "Local Fleet"}, ${region.transit?.reliability ?? 65}% reliability). Expanding stops and corridors lifts revenue and cuts traffic smog.${infraNote}`,
     };
   }
   if (
