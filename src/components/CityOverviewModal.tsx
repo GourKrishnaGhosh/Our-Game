@@ -74,6 +74,13 @@ export function CityOverviewModal({
   const env = region.environment;
   const wf = region.workforce;
   const tr = region.transit;
+  const coreMeters = region.coreMeters ?? {
+    environment: 50,
+    publicHealth: 50,
+    prosperity: 50,
+    order: 50,
+  };
+  const damagedCount = region.grid.filter((b) => b.unlocked && b.damaged).length;
   const activeResistances = (["guild", "commons", "directorate"] as FactionId[])
     .map((id) => region.factions[id])
     .filter((f) => f.resistance !== "none");
@@ -135,12 +142,60 @@ export function CityOverviewModal({
 
         <div className="overflow-y-auto pr-1 space-y-4">
           {tab === "services" && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="space-y-3">
+              {(region.recoveryTurnRequired || damagedCount > 0) && (
+                <div className="rounded-xl border border-rose-400/35 bg-rose-950/40 px-3.5 py-2.5 text-[11px] text-rose-200 flex flex-wrap items-center justify-between gap-2">
+                  <span>
+                    {region.recoveryTurnRequired
+                      ? "Recovery Turn active — stabilize Core Meters above 25 to lift Compound Collapse."
+                      : "Compound Collapse damage present."}
+                  </span>
+                  {damagedCount > 0 && (
+                    <span className="font-semibold">
+                      {damagedCount} damaged {damagedCount === 1 ? "facility" : "facilities"} (50% output — click parcel to repair)
+                    </span>
+                  )}
+                </div>
+              )}
+
+              <section className="rounded-xl bg-slate-900/90 border border-white/10 p-3.5 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="font-semibold text-stone-200">Core Council Meters & Personal Wallet</h3>
+                  <span className="text-[11px] text-amber-200 font-semibold">
+                    Wallet: ${save.playerWallet.balance.toLocaleString()} (Total Earned: ${save.playerWallet.totalEarned.toLocaleString()})
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+                  {[
+                    { label: "Environment", val: coreMeters.environment, tone: "text-emerald-300" },
+                    { label: "Public Health", val: coreMeters.publicHealth, tone: "text-sky-300" },
+                    { label: "Prosperity", val: coreMeters.prosperity, tone: "text-amber-300" },
+                    { label: "Order", val: coreMeters.order, tone: "text-purple-300" },
+                  ].map((m) => (
+                    <div
+                      key={m.label}
+                      className="rounded-lg bg-slate-950/70 border border-white/10 px-2.5 py-2 flex items-center justify-between"
+                    >
+                      <span className="text-stone-400">{m.label}</span>
+                      <span className={`font-semibold ${m.val < 25 ? "text-rose-300" : m.tone}`}>
+                        {m.val}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+                {save.playerWallet.ledger.length > 0 && (
+                  <div className="text-[11px] text-stone-400 pt-0.5 truncate">
+                    Latest Stipend: +${save.playerWallet.ledger[0].amount} on Day {save.playerWallet.ledger[0].day} ({save.playerWallet.ledger[0].reasonCode})
+                  </div>
+                )}
+              </section>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <section className="rounded-xl bg-slate-900/90 border border-white/10 p-3.5 space-y-2">
                 <h3 className="font-semibold text-stone-200">Governance & Economy</h3>
                 <div className="space-y-1.5 text-[11px]">
                   <div className="flex justify-between">
-                    <span className="text-stone-400">Treasury</span>
+                    <span className="text-stone-400">Municipal Treasury</span>
                     <span className={region.metrics.cash < 0 ? "text-rose-300 font-semibold" : "text-emerald-300 font-semibold"}>
                       {region.metrics.cash < 0
                         ? `-$${Math.abs(region.metrics.cash).toLocaleString()}`
@@ -255,6 +310,7 @@ export function CityOverviewModal({
                   </div>
                 </div>
               </section>
+              </div>
             </div>
           )}
 

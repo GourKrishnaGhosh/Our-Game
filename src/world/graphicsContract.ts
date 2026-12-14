@@ -10,6 +10,7 @@ import type {
 } from "../types/graphics";
 import {
   computeServicesFromGrid,
+  createDefaultCoreMeters,
   getDistrictUpgradeValidation,
   getFacilityOperationalReport,
   MAX_UPGRADE_LEVEL,
@@ -52,6 +53,7 @@ function buildBuildingContract(
           ? `facility.${block.facility}.l${level}`
           : "parcel.vacant";
 
+    const damaged = Boolean(block.damaged);
     return {
       instanceId,
       parcelId,
@@ -65,6 +67,8 @@ function buildBuildingContract(
       constructionStatus,
       operationalStatus: opReport.operationalStatus,
       efficiencyPct: opReport.efficiencyPct,
+      damaged,
+      buildingCondition: damaged ? "damaged" : "healthy",
       hasSolarRoof: block.hasSolarRoof,
       monumentId: block.monumentId,
       assetId,
@@ -343,6 +347,38 @@ function buildInfrastructureNodes(
 export function buildGraphicsWorldSnapshot(
   region: CityRegionState
 ): GraphicsWorldContractSnapshot {
+  const coreMeters = region.coreMeters ?? createDefaultCoreMeters();
+  const recoveryActive = Boolean(region.recoveryTurnRequired);
+  const w = region.environment.weather;
+  const pollution = region.environment.pollution;
+
+  const skyState: GraphicsWorldContractSnapshot["skyState"] = recoveryActive
+    ? "crisis"
+    : w === "storm" || w === "flooding"
+      ? "storm"
+      : w === "smog" || coreMeters.environment < 35 || pollution >= 60
+        ? "smog"
+        : w === "cloudy" || w === "rain" || coreMeters.environment < 50
+          ? "hazy"
+          : "clear";
+
+  const foliageHealth: GraphicsWorldContractSnapshot["foliageHealth"] =
+    coreMeters.environment >= 60 && region.environment.greenery >= 50
+      ? "thriving"
+      : coreMeters.environment < 35 || region.environment.greenery < 38
+        ? "wilted"
+        : "stressed";
+
+  const activeDisaster: GraphicsWorldContractSnapshot["activeDisaster"] = recoveryActive
+    ? "compound_collapse"
+    : coreMeters.environment < 30 || w === "smog"
+      ? "ecological"
+      : coreMeters.publicHealth < 30
+        ? "health"
+        : coreMeters.order < 30 || region.factions.commons.resistance === "plaza_protest"
+          ? "civic"
+          : "none";
+
   return {
     contractVersion: "1.0",
     regionId: region.id,
@@ -350,6 +386,12 @@ export function buildGraphicsWorldSnapshot(
     dayCount: region.dayCount,
     environment: region.environment,
     metrics: region.metrics,
+    coreMeters,
+    skyState,
+    foliageHealth,
+    activeDisaster,
+    recoveryActive,
+    pollution,
     buildings: buildBuildingContract(region),
     vehicles: buildVehicleContracts(region),
     citizens: buildCitizenContracts(region),

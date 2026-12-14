@@ -1,14 +1,25 @@
 import type {
+  AppliedSimulationChange,
   BuildingLevel,
   ChronicleEntry,
+  ChronicleTransactionRecord,
   CityBlock,
   CityRegionState,
   CityServicesState,
   CityTier,
   CivicContract,
+  CoreFourMeters,
+  CoreMeterKey,
   CoreMetrics,
+  CouncilAdvisorId,
+  CouncilDeliberationPackage,
+  CouncilOption,
+  CouncilSelectionInput,
   CouncilTurnRecord,
   DailyQuotaState,
+  DeliberationResolutionResult,
+  DisasterEvaluationResult,
+  DisasterRiskRoll,
   EnvironmentState,
   FacilityCategory,
   FacilityType,
@@ -16,19 +27,60 @@ import type {
   FactionStanding,
   GovernorProfile,
   LivingRealmSave,
+  MeterResolutionResult,
   MissionState,
+  PlayerRewardBreakdown,
+  PlayerWalletState,
   PopulationState,
   QuarterId,
   RegionId,
   ResistanceKind,
+  RewardLedgerEntry,
+  SynergyEvaluationResult,
   TransitState,
   UpgradeCategory,
   WeatherType,
   WorkforceState,
   WorldCommand,
-} from "../types/city";
+} from "../types/city.ts";
+import {
+  calculatePlayerReward,
+  deriveDeterministicSeed,
+  fnv1a32,
+  mulberry32,
+} from "./rewardRules.ts";
 
 export const REALM_SAVE_KEY = "arioron_living_realm_save_v2";
+export const CORE_METER_DEFAULT = 50;
+export const CORE_METER_KEYS: readonly CoreMeterKey[] = [
+  "environment",
+  "publicHealth",
+  "prosperity",
+  "order",
+] as const;
+
+export function createDefaultCoreMeters(): CoreFourMeters {
+  return {
+    environment: CORE_METER_DEFAULT,
+    publicHealth: CORE_METER_DEFAULT,
+    prosperity: CORE_METER_DEFAULT,
+    order: CORE_METER_DEFAULT,
+  };
+}
+
+export function createDefaultPlayerWallet(): PlayerWalletState {
+  return {
+    balance: 0,
+    totalEarned: 0,
+    completedDeliberationIds: [],
+    ledger: [],
+  };
+}
+
+export function deriveDefaultSimSeed(regionId: RegionId, createdAt: number): number {
+  return fnv1a32(`${regionId}:${Math.trunc(createdAt)}`);
+}
+
 export const MAX_DAILY_AI_QUESTIONS = 3;
 export const MAX_BUILDING_LEVEL: BuildingLevel = 3;
 export const MAX_UPGRADE_LEVEL = 4;
@@ -606,8 +658,9 @@ export function computePopulationFromGrid(
   for (const b of grid) {
     if (!b.unlocked || !b.facility || b.facility === "none") continue;
     const stats = getFacilityLevelStats(b.facility, b.facilityLevel ?? 1);
-    housingCapacity += stats.housingBonus;
-    jobsAvailable += stats.jobsBonus;
+    const mult = b.damaged ? 0.5 : 1;
+    housingCapacity += Math.round(stats.housingBonus * mult);
+    jobsAvailable += Math.round(stats.jobsBonus * mult);
   }
 
   const satisfaction = clamp(
@@ -692,11 +745,12 @@ export function computeServicesFromGrid(
   for (const b of grid) {
     if (!b.unlocked || !b.facility || b.facility === "none") continue;
     const stats = getFacilityLevelStats(b.facility, b.facilityLevel ?? 1);
-    rawHealthcareCapacity += stats.healthcareCapacity;
-    rawEducationCapacity += stats.educationCapacity;
-    rawWaterSupply += stats.waterSupply;
+    const mult = b.damaged ? 0.5 : 1;
+    rawHealthcareCapacity += Math.round(stats.healthcareCapacity * mult);
+    rawEducationCapacity += Math.round(stats.educationCapacity * mult);
+    rawWaterSupply += Math.round(stats.waterSupply * mult);
     waterDemand += stats.waterDemand;
-    rawPowerSupply += stats.powerSupply;
+    rawPowerSupply += Math.round(stats.powerSupply * mult);
     powerDemand += stats.powerDemand;
   }
 
@@ -879,6 +933,7 @@ export function computeTransitFromState(
 export interface FacilityOperationalReport {
   operationalStatus:
     | "operational"
+    | "damaged"
     | "understaffed"
     | "brownout"
     | "water_shortage"
@@ -912,6 +967,13 @@ export function getFacilityOperationalReport(
   let efficiency = wf?.workerEfficiency ?? 100;
   let status: FacilityOperationalReport["operationalStatus"] = "operational";
 
+  if (block.damaged) {
+    const repairCost = getFacilityRepairCost(block.facility);
+    shortfallNotes.push(`Damaged (50% output) — repair for $${repairCost}`);
+    efficiency = Math.min(efficiency, 50);
+    status = "damaged";
+  }
+
   const hasProtest =
     region.factions.commons.resistance === "plaza_protest" &&
     (block.facility === "transit_hub" ||
@@ -920,7 +982,7 @@ export function getFacilityOperationalReport(
   if (hasProtest) {
     shortfallNotes.push("Commons protest slows operations");
     efficiency = Math.min(efficiency, 72);
-    status = "protest_disrupted";
+    if (status === "operational") status = "protest_disrupted";
   }
 
   const powerDeficit =
@@ -928,7 +990,7 @@ export function getFacilityOperationalReport(
   if (powerDeficit) {
     shortfallNotes.push(`Power brownout (${powerSurplus} P grid deficit)`);
     efficiency = Math.min(efficiency, 72);
-    status = "brownout";
+    if (status === "operational") status = "brownout";
   }
 
   const waterDeficit =
@@ -960,6 +1022,7 @@ export function getFacilityOperationalReport(
 export function evaluateFacilityOperationalSummary(region: CityRegionState): {
   totalBuilt: number;
   operational: number;
+  damaged: number;
   understaffed: number;
   brownout: number;
   waterShortage: number;
@@ -967,6 +1030,7 @@ export function evaluateFacilityOperationalSummary(region: CityRegionState): {
 } {
   let totalBuilt = 0;
   let operational = 0;
+  let damaged = 0;
   let understaffed = 0;
   let brownout = 0;
   let waterShortage = 0;
@@ -977,6 +1041,7 @@ export function evaluateFacilityOperationalSummary(region: CityRegionState): {
     totalBuilt++;
     const report = getFacilityOperationalReport(region, b);
     if (report.operationalStatus === "operational") operational++;
+    else if (report.operationalStatus === "damaged") damaged++;
     else if (report.operationalStatus === "understaffed") understaffed++;
     else if (report.operationalStatus === "brownout") brownout++;
     else if (report.operationalStatus === "water_shortage") waterShortage++;
@@ -986,6 +1051,7 @@ export function evaluateFacilityOperationalSummary(region: CityRegionState): {
   return {
     totalBuilt,
     operational,
+    damaged,
     understaffed,
     brownout,
     waterShortage,
@@ -1561,7 +1627,8 @@ function createRegionState(
   id: RegionId,
   name: string,
   subtitle: string,
-  unlocked: boolean
+  unlocked: boolean,
+  createdAt = Date.now()
 ): CityRegionState {
   const grid = generate12x12Grid();
   const environment = createInitialEnvironment(id);
@@ -1612,20 +1679,24 @@ function createRegionState(
     contracts: createDailyContracts(id, 1),
     chronicle: [],
     councilHistory: [],
+    coreMeters: createDefaultCoreMeters(),
+    recoveryTurnRequired: false,
+    simSeed: deriveDefaultSimSeed(id, createdAt),
   };
 }
 
 export function createDefaultRealmSave(
   governor?: Partial<GovernorProfile>
 ): LivingRealmSave {
+  const createdAt = Date.now();
   return {
-    version: 2,
+    version: 3,
     activeRegionId: "sunlit_valley",
     governor: {
       name: governor?.name?.trim() || "Governor",
       title: governor?.title?.trim() || "Steward of the Realm",
       principle: governor?.principle ?? "pragmatic_strategist",
-      createdAt: Date.now(),
+      createdAt,
     },
     quota: {
       dateKey: getTodayDateKey(),
@@ -1638,28 +1709,56 @@ export function createDefaultRealmSave(
         "sunlit_valley",
         "Sunlit Valley",
         "Heartland Starter Town -> Balanced Metropolis",
-        true
+        true,
+        createdAt
       ),
       coastal_harbor: createRegionState(
         "coastal_harbor",
         "Coastal Harbor Port",
         "Maritime Trade & Storm-Resilient Docks",
-        false
+        false,
+        createdAt
       ),
       alpine_hub: createRegionState(
         "alpine_hub",
         "Highland Alpine Tech Hub",
         "Terraced Innovation & Clean Hydro Grid",
-        false
+        false,
+        createdAt
       ),
       arid_oasis: createRegionState(
         "arid_oasis",
         "Arid Oasis Outpost",
         "Solar Engineering & Water Logistics",
-        false
+        false,
+        createdAt
       ),
     },
-    lastSavedAt: Date.now(),
+    playerWallet: createDefaultPlayerWallet(),
+    lastSavedAt: createdAt,
+  };
+}
+
+function hydrateCoreMeters(raw?: Partial<CoreFourMeters> | null): CoreFourMeters {
+  const defaults = createDefaultCoreMeters();
+  if (!raw || typeof raw !== "object") return defaults;
+  return {
+    environment:
+      typeof raw.environment === "number" && Number.isFinite(raw.environment)
+        ? clamp(raw.environment)
+        : defaults.environment,
+    publicHealth:
+      typeof raw.publicHealth === "number" && Number.isFinite(raw.publicHealth)
+        ? clamp(raw.publicHealth)
+        : defaults.publicHealth,
+    prosperity:
+      typeof raw.prosperity === "number" && Number.isFinite(raw.prosperity)
+        ? clamp(raw.prosperity)
+        : defaults.prosperity,
+    order:
+      typeof raw.order === "number" && Number.isFinite(raw.order)
+        ? clamp(raw.order)
+        : defaults.order,
   };
 }
 
@@ -1682,6 +1781,7 @@ function hydrateRegion(reg: CityRegionState): CityRegionState {
         ...b,
         facility,
         facilityLevel: facility !== "none" ? (b.facilityLevel ?? 1) : undefined,
+        damaged: facility !== "none" ? Boolean(b.damaged) : false,
       };
     }
   );
@@ -1717,6 +1817,13 @@ function hydrateRegion(reg: CityRegionState): CityRegionState {
     ? reg.councilHistory
     : [];
 
+  const coreMeters = hydrateCoreMeters(reg.coreMeters);
+  const recoveryTurnRequired = Boolean(reg.recoveryTurnRequired);
+  const simSeed =
+    typeof reg.simSeed === "number" && Number.isFinite(reg.simSeed)
+      ? (reg.simSeed >>> 0) || 1
+      : deriveDefaultSimSeed(reg.id, 1);
+
   return {
     ...reg,
     upgrades,
@@ -1731,6 +1838,9 @@ function hydrateRegion(reg: CityRegionState): CityRegionState {
     contracts,
     chronicle,
     councilHistory,
+    coreMeters,
+    recoveryTurnRequired,
+    simSeed,
   };
 }
 
@@ -2526,6 +2636,7 @@ export function attemptDemolishFacility(
           ...b,
           facility: "none" as const,
           facilityLevel: undefined,
+          damaged: false,
           appliedMetricBonus: undefined,
           appliedEnvDelta: undefined,
         }
@@ -2579,6 +2690,79 @@ export function demolishFacilityOnBlock(
   col: number
 ): LivingRealmSave {
   return attemptDemolishFacility(save, row, col).save;
+}
+
+export function getFacilityRepairCost(facility: Exclude<FacilityType, "none">): number {
+  return Math.round(0.35 * FACILITY_CATALOG[facility].cost);
+}
+
+export function attemptRepairFacility(
+  save: LivingRealmSave,
+  row: number,
+  col: number
+): TransactionResult {
+  const reg = save.regions[save.activeRegionId];
+  const blockIdx = reg.grid.findIndex((b) => b.row === row && b.col === col);
+  if (blockIdx === -1) {
+    return { save, ok: false, reason: "Invalid parcel coordinates", cost: 0 };
+  }
+  const block = reg.grid[blockIdx];
+  if (!block.unlocked || block.quarter === "civic_square" || block.facility === "none") {
+    return { save, ok: false, reason: "Parcel has no repairable facility", cost: 0 };
+  }
+  if (!block.damaged) {
+    return { save, ok: false, reason: "Facility is already undamaged", cost: 0 };
+  }
+
+  const spec = FACILITY_CATALOG[block.facility];
+  const cost = getFacilityRepairCost(block.facility);
+  if (reg.metrics.cash < cost) {
+    return {
+      save,
+      ok: false,
+      reason: `Need $${cost} to repair ${spec.label} (short $${cost - reg.metrics.cash})`,
+      cost,
+    };
+  }
+
+  const nextMetrics = applyMetricDeltas(reg.metrics, { cash: -cost });
+  const nextGrid = reg.grid.map((b, i) =>
+    i === blockIdx ? { ...b, damaged: false } : b
+  );
+  const nextPop = computePopulationFromGrid(nextGrid, reg.environment, nextMetrics, reg.population.total);
+  const { services: nextServices, workforce: nextWorkforce } =
+    computeRegionServicesAndWorkforce(nextGrid, nextPop.total, reg.upgrades);
+
+  const entry: ChronicleEntry = {
+    id: `chr_rep_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    day: reg.dayCount,
+    timestamp: Date.now(),
+    regionId: reg.id,
+    kind: "construction",
+    question: `Emergency Repair at Parcel (${row + 1},${col + 1})`,
+    chosenStance: `Repaired ${spec.label}`,
+    advisorPushback: `Restored ${spec.label} to 100% operating output.`,
+    consequenceSummary: `Spent $${cost} from municipal treasury repairing ${spec.label} at (${row + 1},${col + 1}).`,
+    pillarDelta: { cash: -cost },
+    factionDelta: {},
+  };
+
+  const nextSave = finalizeRegionUpdate(save, {
+    ...reg,
+    grid: nextGrid,
+    metrics: nextMetrics,
+    population: nextPop,
+    services: nextServices,
+    workforce: nextWorkforce,
+    chronicle: [entry, ...reg.chronicle],
+  });
+
+  return {
+    save: nextSave,
+    ok: true,
+    reason: `Repaired ${spec.label} at (${row + 1},${col + 1}) for $${cost}`,
+    cost,
+  };
 }
 
 export function attemptCompleteContract(
@@ -2686,7 +2870,8 @@ export function advanceDay(save: LivingRealmSave): LivingRealmSave {
     if (!b.unlocked || !b.facility || b.facility === "none") continue;
     const stats = getFacilityLevelStats(b.facility, b.facilityLevel ?? 1);
     const level = b.facilityLevel ?? 1;
-    grossRevenue += Math.round(stats.dailyRevenue * staffRevenueMult * brownoutMult);
+    const dmgMult = b.damaged ? 0.5 : 1.0;
+    grossRevenue += Math.round(stats.dailyRevenue * staffRevenueMult * brownoutMult * dmgMult);
     totalUpkeep += stats.dailyUpkeep;
     if (b.facility === "workshop" || b.facility === "market") {
       dailyPollution += b.facility === "workshop" ? 2 + level : level;
@@ -2845,6 +3030,10 @@ export function advanceDay(save: LivingRealmSave): LivingRealmSave {
     factionDelta: inDebtAfter ? { directorate: -3 } : {},
   };
 
+  const currentMeters = reg.coreMeters ?? createDefaultCoreMeters();
+  const metersBelow25 = CORE_METER_KEYS.filter((m) => currentMeters[m] < 25).length;
+  const nextRecoveryTurnRequired = reg.recoveryTurnRequired ? metersBelow25 >= 2 : false;
+
   return finalizeRegionUpdate(save, {
     ...reg,
     dayCount: nextDay,
@@ -2855,6 +3044,7 @@ export function advanceDay(save: LivingRealmSave): LivingRealmSave {
     services: nextServices,
     workforce: nextWorkforce,
     contracts: nextContracts,
+    recoveryTurnRequired: nextRecoveryTurnRequired,
     chronicle: [summaryEntry, ...reg.chronicle],
   });
 }
@@ -3108,6 +3298,782 @@ export function appendCouncilHistory(
   };
 }
 
+export function evaluateSynergy(
+  combinedRawDeltas: CoreFourMeters,
+  afterBaseClamp: CoreFourMeters,
+  recoveryTurnRequired: boolean
+): SynergyEvaluationResult {
+  const deltaValues = CORE_METER_KEYS.map((m) => combinedRawDeltas[m]);
+  const netDeltaTotal = deltaValues.reduce((sum, v) => sum + v, 0);
+  const positiveCount = deltaValues.filter((v) => v > 0).length;
+  const minIndividualDelta = Math.min(...deltaValues);
+  const maxIndividualDelta = Math.max(...deltaValues);
+  const deltaSpread = maxIndividualDelta - minIndividualDelta;
+  const minBaseMeterAfter = Math.min(...CORE_METER_KEYS.map((m) => afterBaseClamp[m]));
+
+  if (recoveryTurnRequired) {
+    return {
+      eligible: false,
+      bonusPerMeter: 0,
+      netDeltaTotal,
+      minIndividualDelta,
+      deltaSpread,
+      minBaseMeterAfter,
+      reason: "Recovery turn active after Compound Collapse — Thriving Synergy blocked.",
+    };
+  }
+  if (netDeltaTotal < 12) {
+    return {
+      eligible: false,
+      bonusPerMeter: 0,
+      netDeltaTotal,
+      minIndividualDelta,
+      deltaSpread,
+      minBaseMeterAfter,
+      reason: `Net meter delta (${netDeltaTotal}) is below +12 threshold.`,
+    };
+  }
+  if (positiveCount < 3) {
+    return {
+      eligible: false,
+      bonusPerMeter: 0,
+      netDeltaTotal,
+      minIndividualDelta,
+      deltaSpread,
+      minBaseMeterAfter,
+      reason: `Only ${positiveCount}/4 meters gained positively (need at least 3).`,
+    };
+  }
+  if (minIndividualDelta < -2) {
+    return {
+      eligible: false,
+      bonusPerMeter: 0,
+      netDeltaTotal,
+      minIndividualDelta,
+      deltaSpread,
+      minBaseMeterAfter,
+      reason: `Minimum meter delta (${minIndividualDelta}) is below -2 floor.`,
+    };
+  }
+  if (deltaSpread > 18) {
+    return {
+      eligible: false,
+      bonusPerMeter: 0,
+      netDeltaTotal,
+      minIndividualDelta,
+      deltaSpread,
+      minBaseMeterAfter,
+      reason: `Meter delta spread (${deltaSpread}) exceeds 18 max.`,
+    };
+  }
+  if (minBaseMeterAfter <= 45) {
+    return {
+      eligible: false,
+      bonusPerMeter: 0,
+      netDeltaTotal,
+      minIndividualDelta,
+      deltaSpread,
+      minBaseMeterAfter,
+      reason: `Lowest meter after base resolution (${minBaseMeterAfter}) must exceed 45.`,
+    };
+  }
+
+  return {
+    eligible: true,
+    bonusPerMeter: 3,
+    netDeltaTotal,
+    minIndividualDelta,
+    deltaSpread,
+    minBaseMeterAfter,
+    reason: "Balanced multi-meter consensus achieved (+3 all meters, +$15 stipend).",
+  };
+}
+
+export function resolveCouncilDeliberation(
+  save: LivingRealmSave,
+  pkg: CouncilDeliberationPackage,
+  selectionInput: CouncilSelectionInput
+): DeliberationResolutionResult {
+  const safeSave = hydrateRealmSave(save) ?? save;
+  const wallet = safeSave.playerWallet ?? createDefaultPlayerWallet();
+
+  if (selectionInput.deliberationId !== pkg.deliberationId) {
+    return {
+      ok: false,
+      error: "Deliberation ID mismatch.",
+      save,
+      reward: {
+        baseReward: 60,
+        difficultyMultiplier: 1,
+        economicMultiplier: 1,
+        effortCostComponent: 0,
+        synergyBonus: 0,
+        collapsePenaltyMultiplier: 1,
+        finalReward: 0,
+        reasonCode: "REJECTED_INVALID",
+      },
+    };
+  }
+
+  if (wallet.completedDeliberationIds.includes(pkg.deliberationId)) {
+    return {
+      ok: false,
+      error: "This council deliberation has already been resolved.",
+      save,
+      reward: {
+        baseReward: 60,
+        difficultyMultiplier: 1,
+        economicMultiplier: 1,
+        effortCostComponent: 0,
+        synergyBonus: 0,
+        collapsePenaltyMultiplier: 1,
+        finalReward: 0,
+        reasonCode: "REJECTED_DUPLICATE",
+      },
+    };
+  }
+
+  const rawSelections = selectionInput.selections as Record<string, unknown> | undefined;
+  if (!rawSelections || typeof rawSelections !== "object") {
+    return {
+      ok: false,
+      error: "Missing advisor selections.",
+      save,
+      reward: {
+        baseReward: 60,
+        difficultyMultiplier: 1,
+        economicMultiplier: 1,
+        effortCostComponent: 0,
+        synergyBonus: 0,
+        collapsePenaltyMultiplier: 1,
+        finalReward: 0,
+        reasonCode: "REJECTED_INVALID",
+      },
+    };
+  }
+
+  const expectedKeys: readonly CouncilAdvisorId[] = ["guild", "commons", "directorate"];
+  const providedKeys = Object.keys(rawSelections);
+  if (
+    providedKeys.length !== 3 ||
+    expectedKeys.some((k) => typeof rawSelections[k] !== "string" || !rawSelections[k])
+  ) {
+    return {
+      ok: false,
+      error: "Exactly one option must be selected for Guild, Commons, and Directorate.",
+      save,
+      reward: {
+        baseReward: 60,
+        difficultyMultiplier: 1,
+        economicMultiplier: 1,
+        effortCostComponent: 0,
+        synergyBonus: 0,
+        collapsePenaltyMultiplier: 1,
+        finalReward: 0,
+        reasonCode: "REJECTED_INVALID",
+      },
+    };
+  }
+
+  const resolvedOptions: CouncilOption[] = [];
+  const seenOptionIds = new Set<string>();
+  for (const advId of expectedKeys) {
+    const advisor = pkg.advisors.find((a) => a.id === advId);
+    if (!advisor) {
+      return {
+        ok: false,
+        error: `Deliberation package missing advisor ${advId}.`,
+        save,
+        reward: {
+          baseReward: 60,
+          difficultyMultiplier: 1,
+          economicMultiplier: 1,
+          effortCostComponent: 0,
+          synergyBonus: 0,
+          collapsePenaltyMultiplier: 1,
+          finalReward: 0,
+          reasonCode: "REJECTED_INVALID",
+        },
+      };
+    }
+    const chosenId = rawSelections[advId] as string;
+    const option = advisor.options.find((o) => o.id === chosenId);
+    if (!option || option.advisorId !== advId || seenOptionIds.has(option.id)) {
+      return {
+        ok: false,
+        error: `Invalid option "${chosenId}" for advisor ${advId}.`,
+        save,
+        reward: {
+          baseReward: 60,
+          difficultyMultiplier: 1,
+          economicMultiplier: 1,
+          effortCostComponent: 0,
+          synergyBonus: 0,
+          collapsePenaltyMultiplier: 1,
+          finalReward: 0,
+          reasonCode: "REJECTED_INVALID",
+        },
+      };
+    }
+    seenOptionIds.add(option.id);
+    resolvedOptions.push(option);
+  }
+
+  const selectedTuple = resolvedOptions as [CouncilOption, CouncilOption, CouncilOption];
+  let workingSave = structuredClone(safeSave);
+  let reg = workingSave.regions[workingSave.activeRegionId];
+  const regBeforeCash = reg.metrics.cash;
+  const regBeforeWeather = reg.environment.weather;
+  const regBeforeMetrics = { ...reg.metrics };
+  const regBeforeEnv = { ...reg.environment };
+  const regBeforeTier = reg.tier;
+  const walletBeforeBalance = wallet.balance;
+  const recoveryBefore = Boolean(reg.recoveryTurnRequired);
+
+  // Apply secondary municipal effects cleanly (never debits playerWallet)
+  let validatedProjectCost = 0;
+  const secondaryNotes: string[] = [];
+  const appliedChanges: AppliedSimulationChange[] = [];
+
+  for (const opt of selectedTuple) {
+    const fx = opt.secondaryEffects;
+    if (!fx) continue;
+
+    if (typeof fx.cashProjectCost === "number" && fx.cashProjectCost > 0) {
+      const boundedCost = Math.min(1000, Math.round(fx.cashProjectCost));
+      if (reg.metrics.cash >= boundedCost) {
+        reg = {
+          ...reg,
+          metrics: applyMetricDeltas(reg.metrics, { cash: -boundedCost }),
+        };
+        workingSave = {
+          ...workingSave,
+          regions: { ...workingSave.regions, [reg.id]: reg },
+        };
+        validatedProjectCost += boundedCost;
+        secondaryNotes.push(`-$${boundedCost} project outlay`);
+        appliedChanges.push({
+          kind: "treasury",
+          label: `${opt.label} outlay`,
+          detail: `Invested $${boundedCost} from municipal treasury.`,
+          deltaText: `-$${boundedCost}`,
+          tone: "neutral",
+        });
+      } else {
+        secondaryNotes.push(`${opt.label}: deferred $${boundedCost} outlay (low cash)`);
+        appliedChanges.push({
+          kind: "deferred",
+          label: `${opt.label} deferred`,
+          detail: `Deferred $${boundedCost} project outlay because municipal cash ($${reg.metrics.cash}) was too low.`,
+          deltaText: "$0",
+          tone: "warning",
+        });
+      }
+    }
+
+    if (fx.constructFacility && fx.constructFacility !== "none") {
+      const openParcel = reg.grid.find(
+        (b) => b.unlocked && b.quarter !== "civic_square" && b.facility === "none"
+      );
+      if (openParcel) {
+        const tx = attemptConstructFacility(
+          workingSave,
+          openParcel.row,
+          openParcel.col,
+          fx.constructFacility
+        );
+        if (tx.ok) {
+          workingSave = tx.save;
+          reg = workingSave.regions[workingSave.activeRegionId];
+          validatedProjectCost += tx.cost;
+          secondaryNotes.push(
+            `Built ${FACILITY_CATALOG[fx.constructFacility].label} (-$${tx.cost})`
+          );
+          appliedChanges.push({
+            kind: "facility_built",
+            label: `${FACILITY_CATALOG[fx.constructFacility].label} Built`,
+            detail: `Constructed at parcel (${openParcel.row + 1},${openParcel.col + 1}) for $${tx.cost}.`,
+            deltaText: `-$${tx.cost}`,
+            tone: "positive",
+          });
+        } else {
+          appliedChanges.push({
+            kind: "deferred",
+            label: `${FACILITY_CATALOG[fx.constructFacility].label} Deferred`,
+            detail: `Could not construct facility (${tx.reason}).`,
+            tone: "warning",
+          });
+        }
+      } else {
+        appliedChanges.push({
+          kind: "deferred",
+          label: `${FACILITY_CATALOG[fx.constructFacility].label} Deferred`,
+          detail: "No open unlocked buildable parcel available at current tier.",
+          tone: "warning",
+        });
+      }
+    }
+
+    if (fx.weatherShift && fx.weatherShift !== "unchanged") {
+      const prevWeather = reg.environment.weather;
+      reg = {
+        ...reg,
+        environment: { ...reg.environment, weather: fx.weatherShift },
+      };
+      workingSave = {
+        ...workingSave,
+        regions: { ...workingSave.regions, [reg.id]: reg },
+      };
+      secondaryNotes.push(`Weather -> ${fx.weatherShift}`);
+      if (fx.weatherShift !== prevWeather) {
+        appliedChanges.push({
+          kind: "weather",
+          label: "Weather Shifted",
+          detail: `Regional weather shifted from ${regBeforeWeather} to ${fx.weatherShift}.`,
+          deltaText: fx.weatherShift,
+          tone:
+            fx.weatherShift === "storm" ||
+            fx.weatherShift === "flooding" ||
+            fx.weatherShift === "smog" ||
+            fx.weatherShift === "heatwave"
+              ? "warning"
+              : "neutral",
+        });
+      }
+    }
+  }
+
+  // Step 1 & 2: Sum raw meter deltas across all 3 advisors BEFORE clamping
+  const before: CoreFourMeters = { ...(reg.coreMeters ?? createDefaultCoreMeters()) };
+  const combinedRawDeltas: CoreFourMeters = {
+    environment:
+      selectedTuple[0].meterDeltas.environment +
+      selectedTuple[1].meterDeltas.environment +
+      selectedTuple[2].meterDeltas.environment,
+    publicHealth:
+      selectedTuple[0].meterDeltas.publicHealth +
+      selectedTuple[1].meterDeltas.publicHealth +
+      selectedTuple[2].meterDeltas.publicHealth,
+    prosperity:
+      selectedTuple[0].meterDeltas.prosperity +
+      selectedTuple[1].meterDeltas.prosperity +
+      selectedTuple[2].meterDeltas.prosperity,
+    order:
+      selectedTuple[0].meterDeltas.order +
+      selectedTuple[1].meterDeltas.order +
+      selectedTuple[2].meterDeltas.order,
+  };
+
+  const afterBaseClamp: CoreFourMeters = {
+    environment: clamp(before.environment + combinedRawDeltas.environment),
+    publicHealth: clamp(before.publicHealth + combinedRawDeltas.publicHealth),
+    prosperity: clamp(before.prosperity + combinedRawDeltas.prosperity),
+    order: clamp(before.order + combinedRawDeltas.order),
+  };
+
+  // Step 3: Evaluate Thriving Synergy (all 6 conditions)
+  const synergy = evaluateSynergy(
+    combinedRawDeltas,
+    afterBaseClamp,
+    Boolean(reg.recoveryTurnRequired)
+  );
+  const afterSynergy: CoreFourMeters = synergy.eligible
+    ? {
+        environment: clamp(afterBaseClamp.environment + synergy.bonusPerMeter),
+        publicHealth: clamp(afterBaseClamp.publicHealth + synergy.bonusPerMeter),
+        prosperity: clamp(afterBaseClamp.prosperity + synergy.bonusPerMeter),
+        order: clamp(afterBaseClamp.order + synergy.bonusPerMeter),
+      }
+    : { ...afterBaseClamp };
+
+  // Step 4: Deterministic seeded crisis & Compound Collapse evaluation
+  const simSeed = reg.simSeed || deriveDefaultSimSeed(reg.id, 1);
+  const seedUsed = deriveDeterministicSeed(
+    simSeed,
+    reg.dayCount,
+    pkg.deliberationId,
+    "disaster"
+  );
+  const rng = mulberry32(seedUsed);
+
+  const countLt25 = CORE_METER_KEYS.filter((m) => afterSynergy[m] < 25).length;
+  const minAfterSynergy = Math.min(...CORE_METER_KEYS.map((m) => afterSynergy[m]));
+  const compoundCollapseTriggered = countLt25 >= 2;
+
+  const afterDisasters: CoreFourMeters = { ...afterSynergy };
+  let nextEnv = { ...reg.environment };
+  let nextMetrics = { ...reg.metrics };
+  let nextGrid = reg.grid;
+
+  const singleMeterDefs: Array<{
+    meter: Exclude<CoreMeterKey, "prosperity">;
+    disasterKind: DisasterRiskRoll["disasterKind"];
+  }> = [
+    { meter: "environment", disasterKind: "ecological" },
+    { meter: "publicHealth", disasterKind: "health" },
+    { meter: "order", disasterKind: "civic" },
+  ];
+
+  const riskRolls: DisasterRiskRoll[] = singleMeterDefs.map(({ meter, disasterKind }) => {
+    const meterValue = afterSynergy[meter];
+    const probability =
+      meterValue >= 30
+        ? 0
+        : Math.max(0.35, Math.min(1.0, 0.35 + ((30 - meterValue) / 30) * 0.65));
+    const roll = rng();
+    const triggered = !compoundCollapseTriggered && probability > 0 && roll < probability;
+    return {
+      meter,
+      meterValue,
+      probability: Number(probability.toFixed(6)),
+      roll: Number(roll.toFixed(6)),
+      triggered,
+      disasterKind,
+    };
+  });
+
+  const disasterSummaryParts: string[] = [];
+  let severity: 0 | 1 | 2 | 3 = 0;
+  const damagedParcels: Array<{ row: number; col: number; facility: FacilityType }> = [];
+  let nextRecoveryTurnRequired = Boolean(reg.recoveryTurnRequired);
+
+  if (compoundCollapseTriggered) {
+    severity =
+      countLt25 >= 3 || minAfterSynergy < 15
+        ? 3
+        : minAfterSynergy < 20
+          ? 2
+          : 1;
+    nextRecoveryTurnRequired = true;
+
+    const parcelRng = mulberry32(
+      deriveDeterministicSeed(simSeed, reg.dayCount, pkg.deliberationId, "collapse_parcels")
+    );
+    const candidates = reg.grid
+      .filter(
+        (b) =>
+          b.unlocked &&
+          b.quarter !== "civic_square" &&
+          b.facility !== "none" &&
+          !b.damaged
+      )
+      .slice();
+
+    for (let i = candidates.length - 1; i > 0; i--) {
+      const j = Math.floor(parcelRng() * (i + 1));
+      const tmp = candidates[i];
+      candidates[i] = candidates[j];
+      candidates[j] = tmp;
+    }
+
+    const victims = candidates.slice(0, severity);
+    if (victims.length > 0) {
+      const victimKeys = new Set(victims.map((v) => `${v.row}:${v.col}`));
+      nextGrid = reg.grid.map((b) =>
+        victimKeys.has(`${b.row}:${b.col}`) ? { ...b, damaged: true } : b
+      );
+      for (const v of victims) {
+        damagedParcels.push({ row: v.row, col: v.col, facility: v.facility });
+      }
+    }
+
+    nextMetrics = applyMetricDeltas(nextMetrics, {
+      stability: -(3 * severity),
+      trust: -(3 * severity),
+    });
+    disasterSummaryParts.push(
+      `Compound Collapse (Severity ${severity}, ${damagedParcels.length} damaged)`
+    );
+  } else {
+    // Clear recoveryTurnRequired once fewer than 2 meters remain < 25
+    if (nextRecoveryTurnRequired && countLt25 < 2) {
+      nextRecoveryTurnRequired = false;
+    }
+
+    for (const r of riskRolls) {
+      if (!r.triggered) continue;
+      if (r.disasterKind === "ecological") {
+        afterDisasters.environment = clamp(afterDisasters.environment - 4);
+        nextEnv = applyEnvDeltas(nextEnv, { pollution: 8, greenery: -5 });
+        disasterSummaryParts.push("Ecological Crisis (smog spike)");
+      } else if (r.disasterKind === "health") {
+        afterDisasters.publicHealth = clamp(afterDisasters.publicHealth - 4);
+        nextEnv = applyEnvDeltas(nextEnv, { publicHealth: -6 });
+        disasterSummaryParts.push("Public Health Surge");
+      } else {
+        afterDisasters.order = clamp(afterDisasters.order - 4);
+        nextMetrics = applyMetricDeltas(nextMetrics, { stability: -5, trust: -5 });
+        disasterSummaryParts.push("Civic Unrest");
+      }
+    }
+  }
+
+  // Gentle coherence sync from core meter changes to legacy city indicators (never alters coreMeters or cash)
+  nextEnv = applyEnvDeltas(nextEnv, {
+    pollution: Math.round(-(afterDisasters.environment - before.environment) * 0.4),
+    publicHealth: Math.round((afterDisasters.publicHealth - before.publicHealth) * 0.5),
+  });
+  nextMetrics = applyMetricDeltas(nextMetrics, {
+    momentum: Math.round((afterDisasters.prosperity - before.prosperity) * 0.4),
+    stability: Math.round((afterDisasters.order - before.order) * 0.4),
+    trust: Math.round(
+      ((afterDisasters.publicHealth - before.publicHealth) +
+        (afterDisasters.order - before.order)) *
+        0.25
+    ),
+    reputation: synergy.eligible ? 4 : compoundCollapseTriggered ? -3 : 2,
+  });
+
+  const disasters: DisasterEvaluationResult = {
+    seedUsed,
+    riskRolls,
+    compoundCollapseTriggered,
+    severity,
+    damagedParcels,
+    recoveryTurnRequired: nextRecoveryTurnRequired,
+  };
+
+  // Step 5: Compute personal playerWallet payout (strictly separate from municipal treasury)
+  const reward: PlayerRewardBreakdown = calculatePlayerReward({
+    selectedOptions: selectedTuple,
+    prosperityAfterDisasters: afterDisasters.prosperity,
+    validatedProjectCost,
+    synergyEligible: synergy.eligible,
+    compoundCollapseTriggered,
+  });
+
+  const nowMs = Date.now();
+  const ledgerEntry: RewardLedgerEntry = {
+    deliberationId: pkg.deliberationId,
+    day: reg.dayCount,
+    amount: reward.finalReward,
+    reasonCode: reward.reasonCode,
+    timestamp: nowMs,
+  };
+
+  const nextWallet: PlayerWalletState = {
+    balance: wallet.balance + reward.finalReward,
+    totalEarned: wallet.totalEarned + reward.finalReward,
+    completedDeliberationIds: [...wallet.completedDeliberationIds, pkg.deliberationId].slice(-200),
+    ledger: [ledgerEntry, ...wallet.ledger].slice(0, 50),
+  };
+
+  const meterDiffSummary: CoreFourMeters = {
+    environment: afterDisasters.environment - before.environment,
+    publicHealth: afterDisasters.publicHealth - before.publicHealth,
+    prosperity: afterDisasters.prosperity - before.prosperity,
+    order: afterDisasters.order - before.order,
+  };
+
+  const formatSigned = (n: number) => (n >= 0 ? `+${n}` : `${n}`);
+  const disasterSummary =
+    disasterSummaryParts.length > 0 ? disasterSummaryParts.join("; ") : null;
+
+  const entryId = `chr_council_${nowMs}_${fnv1a32(pkg.deliberationId).toString(36).slice(0, 5)}`;
+  const chosenStance = selectedTuple.map((o) => o.label).join(" · ");
+  const advisorPushback = selectedTuple
+    .map((o) => `${o.advisorId.toUpperCase()}: ${o.chronicleSnippet}`)
+    .join(" | ");
+  const consequenceSummary = [
+    `Meters: Env ${formatSigned(meterDiffSummary.environment)}, Health ${formatSigned(meterDiffSummary.publicHealth)}, Pros ${formatSigned(meterDiffSummary.prosperity)}, Order ${formatSigned(meterDiffSummary.order)}`,
+    synergy.eligible ? "Thriving Synergy (+3 all)" : null,
+    disasterSummary,
+    ...secondaryNotes,
+    `Stipend: +$${reward.finalReward} (${reward.reasonCode})`,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+  const chronicleEntry: ChronicleEntry = {
+    id: entryId,
+    day: reg.dayCount,
+    timestamp: nowMs,
+    regionId: reg.id,
+    kind: "decree",
+    question: pkg.question,
+    chosenStance,
+    advisorPushback,
+    consequenceSummary,
+    pillarDelta: {
+      cash: -validatedProjectCost,
+      reputation: nextMetrics.reputation - reg.metrics.reputation,
+      momentum: nextMetrics.momentum - reg.metrics.momentum,
+      stability: nextMetrics.stability - reg.metrics.stability,
+      trust: nextMetrics.trust - reg.metrics.trust,
+    },
+    factionDelta: {},
+  };
+
+  const updatedReg: CityRegionState = {
+    ...reg,
+    metrics: nextMetrics,
+    environment: nextEnv,
+    grid: nextGrid,
+    coreMeters: afterDisasters,
+    recoveryTurnRequired: nextRecoveryTurnRequired,
+    chronicle: [chronicleEntry, ...reg.chronicle],
+  };
+
+  const finalizedSave = finalizeRegionUpdate(workingSave, updatedReg);
+  const quota = refreshDailyQuota(finalizedSave.quota);
+
+  const finalSave: LivingRealmSave = {
+    ...finalizedSave,
+    version: 3,
+    quota: finalizedSave.judgeDemoMode
+      ? quota
+      : { ...quota, questionsUsed: quota.questionsUsed + 1 },
+    playerWallet: nextWallet,
+    lastSavedAt: nowMs,
+  };
+
+  const meters: MeterResolutionResult = {
+    before,
+    combinedRawDeltas,
+    afterBaseClamp,
+    afterSynergy,
+    afterDisasters,
+  };
+
+  const chronicleRecord: ChronicleTransactionRecord = {
+    entryId,
+    deliberationId: pkg.deliberationId,
+    question: pkg.question,
+    selectedOptionLabels: {
+      guild: selectedTuple[0].label,
+      commons: selectedTuple[1].label,
+      directorate: selectedTuple[2].label,
+    },
+    meterDeltaSummary: meterDiffSummary,
+    synergyTriggered: synergy.eligible,
+    disasterSummary,
+    playerRewardEarned: reward.finalReward,
+    treasuryCashDelta: -validatedProjectCost,
+  };
+
+  const meterLabels: Record<CoreMeterKey, string> = {
+    environment: "Environment",
+    publicHealth: "Public Health",
+    prosperity: "Prosperity",
+    order: "Order",
+  };
+  for (const key of CORE_METER_KEYS) {
+    const diff = afterDisasters[key] - before[key];
+    appliedChanges.push({
+      kind: "meter",
+      label: meterLabels[key],
+      detail: `${meterLabels[key]} moved from ${before[key]} to ${afterDisasters[key]} (${formatSigned(diff)}).`,
+      deltaText: formatSigned(diff),
+      tone: diff > 0 ? "positive" : diff < 0 ? "negative" : "neutral",
+    });
+  }
+
+  if (synergy.eligible) {
+    appliedChanges.push({
+      kind: "synergy",
+      label: "Thriving Synergy",
+      detail: synergy.reason,
+      deltaText: "+3 all",
+      tone: "positive",
+    });
+  }
+
+  for (const r of riskRolls) {
+    if (!r.triggered) continue;
+    const crisisTitle =
+      r.disasterKind === "ecological"
+        ? "Ecological Crisis"
+        : r.disasterKind === "health"
+          ? "Public Health Surge"
+          : "Civic Unrest";
+    appliedChanges.push({
+      kind: "crisis",
+      label: crisisTitle,
+      detail: `${crisisTitle} triggered (${r.meter} at ${r.meterValue} before penalty).`,
+      deltaText: `-4 ${meterLabels[r.meter]}`,
+      tone: "negative",
+    });
+  }
+
+  if (compoundCollapseTriggered) {
+    appliedChanges.push({
+      kind: "collapse",
+      label: `Compound Collapse (Severity ${severity})`,
+      detail:
+        damagedParcels.length > 0
+          ? `Multiple meters fell below 25. Damaged ${damagedParcels
+              .map((p) => `${FACILITY_CATALOG[p.facility as Exclude<FacilityType, "none">]?.label ?? p.facility} (${p.row + 1},${p.col + 1})`)
+              .join(", ")} (50% output until repaired).`
+          : "Multiple meters fell below 25, reducing Stability & Trust and triggering Recovery Turn.",
+      deltaText: `Severity ${severity}`,
+      tone: "negative",
+    });
+  } else if (recoveryBefore && !nextRecoveryTurnRequired) {
+    appliedChanges.push({
+      kind: "recovery",
+      label: "Recovery Completed",
+      detail: "Recovery Turn requirement cleared as fewer than two Core Meters remain below 25.",
+      tone: "positive",
+    });
+  }
+
+  const finalReg = finalizedSave.regions[finalizedSave.activeRegionId];
+  const totalTreasuryDelta = finalReg.metrics.cash - regBeforeCash;
+  appliedChanges.push({
+    kind: "treasury",
+    label: "Municipal Treasury",
+    detail:
+      totalTreasuryDelta === 0
+        ? `Municipal Treasury held steady at $${finalReg.metrics.cash}.`
+        : `Municipal Treasury shifted from $${regBeforeCash} to $${finalReg.metrics.cash}.`,
+    deltaText: totalTreasuryDelta >= 0 ? `+$${totalTreasuryDelta}` : `-$${Math.abs(totalTreasuryDelta)}`,
+    tone: totalTreasuryDelta > 0 ? "positive" : totalTreasuryDelta < 0 ? "warning" : "neutral",
+  });
+
+  appliedChanges.push({
+    kind: "wallet",
+    label: "Personal Governor Stipend",
+    detail: `Personal Wallet credited from $${walletBeforeBalance} to $${nextWallet.balance} (${reward.reasonCode}).`,
+    deltaText: `+$${reward.finalReward}`,
+    tone: "positive",
+  });
+
+  const legacyDiffs: string[] = [];
+  const pollDiff = finalReg.environment.pollution - regBeforeEnv.pollution;
+  const legHealthDiff = finalReg.environment.publicHealth - regBeforeEnv.publicHealth;
+  const momDiff = finalReg.metrics.momentum - regBeforeMetrics.momentum;
+  const stabDiff = finalReg.metrics.stability - regBeforeMetrics.stability;
+  const trustDiff = finalReg.metrics.trust - regBeforeMetrics.trust;
+  const repDiff = finalReg.metrics.reputation - regBeforeMetrics.reputation;
+  if (pollDiff !== 0) legacyDiffs.push(`Smog ${formatSigned(pollDiff)}%`);
+  if (legHealthDiff !== 0) legacyDiffs.push(`Env Health ${formatSigned(legHealthDiff)}%`);
+  if (momDiff !== 0) legacyDiffs.push(`Momentum ${formatSigned(momDiff)}`);
+  if (stabDiff !== 0) legacyDiffs.push(`Stability ${formatSigned(stabDiff)}`);
+  if (trustDiff !== 0) legacyDiffs.push(`Trust ${formatSigned(trustDiff)}`);
+  if (repDiff !== 0) legacyDiffs.push(`Reputation ${formatSigned(repDiff)}`);
+  if (finalReg.tier !== regBeforeTier) legacyDiffs.push(`City Tier ${regBeforeTier} -> ${finalReg.tier}`);
+
+  if (legacyDiffs.length > 0) {
+    appliedChanges.push({
+      kind: "legacy_metric",
+      label: "City Indicators",
+      detail: legacyDiffs.join(" · "),
+      tone: "neutral",
+    });
+  }
+
+  return {
+    ok: true,
+    save: finalSave,
+    meters,
+    synergy,
+    disasters,
+    reward,
+    chronicleRecord,
+    appliedChanges,
+  };
+}
+
 export function getDistrictUpgradeValidation(
   region: CityRegionState,
   category: UpgradeCategory
@@ -3155,25 +4121,91 @@ export function getDistrictUpgradeValidation(
   return { permitted: true, level, cost, requiredInfraLevel, reason: null };
 }
 
+function hydratePlayerWallet(raw?: Partial<PlayerWalletState> | null): PlayerWalletState {
+  if (!raw || typeof raw !== "object") {
+    return createDefaultPlayerWallet();
+  }
+  const balance =
+    typeof raw.balance === "number" && Number.isFinite(raw.balance)
+      ? Math.max(0, Math.round(raw.balance))
+      : 0;
+  const totalEarned =
+    typeof raw.totalEarned === "number" && Number.isFinite(raw.totalEarned)
+      ? Math.max(balance, Math.round(raw.totalEarned))
+      : balance;
+  const completedDeliberationIds = Array.isArray(raw.completedDeliberationIds)
+    ? raw.completedDeliberationIds.filter((id): id is string => typeof id === "string")
+    : [];
+  const ledger = Array.isArray(raw.ledger)
+    ? raw.ledger.filter(
+        (item): item is RewardLedgerEntry =>
+          Boolean(item) &&
+          typeof item.deliberationId === "string" &&
+          typeof item.amount === "number" &&
+          Number.isFinite(item.amount)
+      )
+    : [];
+  return {
+    balance,
+    totalEarned,
+    completedDeliberationIds,
+    ledger,
+  };
+}
+
+export function hydrateRealmSave(raw: unknown): LivingRealmSave | null {
+  if (!raw || typeof raw !== "object") return null;
+  const parsed = raw as Partial<LivingRealmSave>;
+  if ((parsed.version !== 2 && parsed.version !== 3) || !parsed.regions?.sunlit_valley) {
+    return null;
+  }
+
+  const createdAt =
+    typeof parsed.governor?.createdAt === "number" && Number.isFinite(parsed.governor.createdAt)
+      ? parsed.governor.createdAt
+      : Date.now();
+  const baseDefaults = createDefaultRealmSave(parsed.governor);
+
+  return {
+    version: 3,
+    activeRegionId: parsed.activeRegionId ?? "sunlit_valley",
+    governor: parsed.governor
+      ? {
+          name: parsed.governor.name || "Governor",
+          title: parsed.governor.title || "Steward of the Realm",
+          principle: parsed.governor.principle ?? "pragmatic_strategist",
+          createdAt,
+        }
+      : baseDefaults.governor,
+    quota: parsed.quota ? refreshDailyQuota(parsed.quota) : baseDefaults.quota,
+    judgeDemoMode: Boolean(parsed.judgeDemoMode),
+    regions: {
+      sunlit_valley: hydrateRegion(parsed.regions.sunlit_valley),
+      coastal_harbor: hydrateRegion(
+        parsed.regions.coastal_harbor ?? baseDefaults.regions.coastal_harbor
+      ),
+      alpine_hub: hydrateRegion(
+        parsed.regions.alpine_hub ?? baseDefaults.regions.alpine_hub
+      ),
+      arid_oasis: hydrateRegion(
+        parsed.regions.arid_oasis ?? baseDefaults.regions.arid_oasis
+      ),
+    },
+    playerWallet: hydratePlayerWallet(parsed.playerWallet),
+    lastSavedAt:
+      typeof parsed.lastSavedAt === "number" && Number.isFinite(parsed.lastSavedAt)
+        ? parsed.lastSavedAt
+        : Date.now(),
+  };
+}
+
 export function loadRealmSave(): LivingRealmSave {
   try {
     if (typeof localStorage === "undefined") return createDefaultRealmSave();
     const raw = localStorage.getItem(REALM_SAVE_KEY);
     if (!raw) return createDefaultRealmSave();
-    const parsed = JSON.parse(raw) as LivingRealmSave;
-    if (parsed?.version !== 2 || !parsed.regions?.sunlit_valley) {
-      return createDefaultRealmSave();
-    }
-    return {
-      ...parsed,
-      quota: refreshDailyQuota(parsed.quota),
-      regions: {
-        sunlit_valley: hydrateRegion(parsed.regions.sunlit_valley),
-        coastal_harbor: hydrateRegion(parsed.regions.coastal_harbor),
-        alpine_hub: hydrateRegion(parsed.regions.alpine_hub),
-        arid_oasis: hydrateRegion(parsed.regions.arid_oasis),
-      },
-    };
+    const parsed = JSON.parse(raw) as unknown;
+    return hydrateRealmSave(parsed) ?? createDefaultRealmSave();
   } catch {
     return createDefaultRealmSave();
   }
@@ -3184,7 +4216,7 @@ export function persistRealmSave(save: LivingRealmSave): void {
     if (typeof localStorage === "undefined") return;
     localStorage.setItem(
       REALM_SAVE_KEY,
-      JSON.stringify({ ...save, lastSavedAt: Date.now() })
+      JSON.stringify({ ...save, version: 3, lastSavedAt: Date.now() })
     );
   } catch {
     // Ignore storage quota errors
@@ -3197,23 +4229,12 @@ export function exportRealmSaveJson(save: LivingRealmSave): string {
 
 export function importRealmSaveJson(rawJson: string): LivingRealmSave | null {
   try {
-    const parsed = JSON.parse(rawJson) as LivingRealmSave;
-    if (parsed?.version !== 2 || !parsed.regions?.sunlit_valley) {
-      return null;
-    }
-    const hydrated: LivingRealmSave = {
-      ...parsed,
-      quota: refreshDailyQuota(parsed.quota),
-      regions: {
-        sunlit_valley: hydrateRegion(parsed.regions.sunlit_valley),
-        coastal_harbor: hydrateRegion(parsed.regions.coastal_harbor),
-        alpine_hub: hydrateRegion(parsed.regions.alpine_hub),
-        arid_oasis: hydrateRegion(parsed.regions.arid_oasis),
-      },
-      lastSavedAt: Date.now(),
-    };
-    persistRealmSave(hydrated);
-    return hydrated;
+    const parsed = JSON.parse(rawJson) as unknown;
+    const hydrated = hydrateRealmSave(parsed);
+    if (!hydrated) return null;
+    const stamped: LivingRealmSave = { ...hydrated, lastSavedAt: Date.now() };
+    persistRealmSave(stamped);
+    return stamped;
   } catch {
     return null;
   }

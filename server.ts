@@ -9,6 +9,8 @@ import type {
   FactionId,
   GovernorProfile,
 } from "./src/types/city.ts";
+import { createCouncilService, type CouncilServiceConfig } from "./server/councilService.ts";
+import { getSessionSecretStatus } from "./server/security.ts";
 
 const PORT = Number(process.env.PORT || 3000);
 const HOST = "0.0.0.0";
@@ -498,18 +500,67 @@ export function createDilemmaRouter(options?: {
   return router;
 }
 
+export function createCouncilRouter(options?: CouncilServiceConfig) {
+  const router = express.Router();
+  const service = createCouncilService(options);
+
+  router.get("/challenge", (_req, res) => {
+    res.json(service.issueChallenge());
+  });
+
+  router.post("/session", (req, res) => {
+    void service.initSession(req, res);
+  });
+
+  router.post("/turn", (req, res) => {
+    void service.turn(req, res);
+  });
+
+  router.post("/deliberate", (req, res) => {
+    void service.deliberate(req, res);
+  });
+
+  router.post("/resolve", (req, res) => {
+    void service.resolve(req, res);
+  });
+
+  router.post("/narrate", (req, res) => {
+    void service.narrate(req, res);
+  });
+
+  router.get("/status", (_req, res) => {
+    res.json(service.getLimitsSummary());
+  });
+
+  return router;
+}
+
 export function createApp(options?: {
   maxRequestsPerMinute?: number;
   geminiClientFactory?: () => GoogleGenAI | null;
+  council?: CouncilServiceConfig;
 }) {
   const app = express();
   app.set("trust proxy", 1);
   app.use(express.json({ limit: "1mb" }));
+  app.use("/api/council", createCouncilRouter({
+    geminiClientFactory: options?.geminiClientFactory,
+    ...options?.council,
+  }));
   app.use("/api", createDilemmaRouter(options));
   return app;
 }
 
 async function startServer() {
+  const secretStatus = getSessionSecretStatus();
+  if (!secretStatus.configured) {
+    if (process.env.NODE_ENV === "production") {
+      console.error(`[security] WARNING: ${secretStatus.warning}`);
+    } else {
+      console.info(`[security] ${secretStatus.warning}`);
+    }
+  }
+
   const app = createApp();
 
   if (process.env.NODE_ENV !== "production") {

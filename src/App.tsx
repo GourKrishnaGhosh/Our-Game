@@ -1,25 +1,30 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Minus, Plus } from "lucide-react";
 import {
-  buildFallbackDilemma,
-  generateCouncilDilemma,
-  type DilemmaOption,
-  type GeneratedDilemma,
+  createDefaultCouncilBudget,
+  requestCouncilDeliberation,
+  requestCouncilNarrative,
+  requestCouncilResolution,
+  requestCouncilTurn,
 } from "./ai/dilemmaEngine";
 import { ChronicleModal } from "./components/ChronicleModal";
 import { CityOverviewModal } from "./components/CityOverviewModal";
+import {
+  HudNotifications,
+  type HudNotificationItem,
+} from "./components/HudNotifications";
 import { MissionsDrawer } from "./components/MissionsDrawer";
 import { ParcelDrawer } from "./components/ParcelDrawer";
+import { ResolutionGlassWindow } from "./components/ResolutionGlassWindow";
 import { TopHudBar } from "./components/TopHudBar";
 import { WorldDirectorModal } from "./components/WorldDirectorModal";
 import { deriveCityAlerts } from "./state/cityAlerts";
 import {
   advanceDay,
-  appendCouncilHistory,
-  applyChronicleResolution,
   attemptCompleteContract,
   attemptConstructFacility,
   attemptDemolishFacility,
+  attemptRepairFacility,
   attemptUpgradeDistrict,
   attemptUpgradeFacility,
   canAskDilemmaToday,
@@ -32,8 +37,10 @@ import {
   refreshDailyQuota,
 } from "./state/cityStore";
 import type {
+  CouncilActiveSession,
+  CouncilAdvisorId,
+  CouncilConversationTurn,
   FacilityType,
-  FactionId,
   LivingRealmSave,
   QuarterId,
   RegionId,
@@ -41,6 +48,10 @@ import type {
 } from "./types/city";
 import { createCityWorld, type CityWorldController } from "./world/CityWorldBuilder";
 import type { PreviewTierOption } from "./world/PrototypePreviewControl";
+
+const COUNCIL_SESSION_STORAGE_KEY = "the_war_room_council_session_v1";
+const DEFAULT_COUNCIL_QUESTION = "How can we improve residents' daily quality of life?";
+const ADVISOR_ORDER: readonly CouncilAdvisorId[] = ["guild", "commons", "directorate"];
 
 const QUARTER_LABELS: Record<QuarterId, string> = {
   civic_square: "Town Square",
@@ -63,26 +74,117 @@ function stopCanvasPropagation(e: React.SyntheticEvent) {
   e.stopPropagation();
 }
 
+function createFreshCouncilSession(
+  regionId: RegionId,
+  question = DEFAULT_COUNCIL_QUESTION
+): CouncilActiveSession {
+  return {
+    sessionId: `csess_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    regionId,
+    phase: "question",
+    question,
+    activeAdvisorIndex: 0,
+    turns: [],
+    budget: createDefaultCouncilBudget(),
+    offlineMode: false,
+    deliberationPackage: null,
+    selections: {},
+    resolutionResult: null,
+    narrative: null,
+    updatedAt: Date.now(),
+  };
+}
+
+function loadStoredCouncilSession(regionId: RegionId): CouncilActiveSession {
+  if (typeof window === "undefined") {
+    return createFreshCouncilSession(regionId);
+  }
+  try {
+    const raw = window.localStorage.getItem(COUNCIL_SESSION_STORAGE_KEY);
+    if (!raw) return createFreshCouncilSession(regionId);
+    const parsed = JSON.parse(raw) as Partial<CouncilActiveSession>;
+    if (
+      !parsed ||
+      typeof parsed.sessionId !== "string" ||
+      parsed.regionId !== regionId ||
+      !Array.isArray(parsed.turns) ||
+      !parsed.budget
+    ) {
+      return createFreshCouncilSession(regionId);
+    }
+    return {
+      sessionId: parsed.sessionId,
+      regionId: parsed.regionId,
+      phase:
+        parsed.phase === "dialogue" ||
+        parsed.phase === "options" ||
+        parsed.phase === "resolved"
+          ? parsed.phase
+          : "question",
+      question: typeof parsed.question === "string" ? parsed.question : DEFAULT_COUNCIL_QUESTION,
+      activeAdvisorIndex:
+        typeof parsed.activeAdvisorIndex === "number"
+          ? Math.max(0, Math.min(2, parsed.activeAdvisorIndex))
+          : 0,
+      turns: parsed.turns,
+      budget: {
+        targetCalls: parsed.budget.targetCalls ?? 5,
+        maxCalls: parsed.budget.maxCalls ?? 10,
+        geminiCallsUsed: parsed.budget.geminiCallsUsed ?? 0,
+        offlineFallbackCount: parsed.budget.offlineFallbackCount ?? 0,
+        budgetExhausted: Boolean(parsed.budget.budgetExhausted),
+      },
+      offlineMode: Boolean(parsed.offlineMode),
+      offlineReason: parsed.offlineReason,
+      deliberationPackage: parsed.deliberationPackage ?? null,
+      selections: parsed.selections ?? {},
+      resolutionResult: parsed.resolutionResult ?? null,
+      narrative: parsed.narrative ?? null,
+      updatedAt: parsed.updatedAt ?? Date.now(),
+    };
+  } catch {
+    return createFreshCouncilSession(regionId);
+  }
+}
+
+function persistCouncilSession(session: CouncilActiveSession): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(COUNCIL_SESSION_STORAGE_KEY, JSON.stringify(session));
+  } catch {
+    // Ignore quota errors in private browsing
+  }
+}
+
 export function App() {
   const [save, setSave] = useState<LivingRealmSave>(() => loadRealmSave());
-  const [topicInput, setTopicInput] = useState<string>(
-    "How can we improve residents' daily quality of life?"
+  const [councilSession, setCouncilSession] = useState<CouncilActiveSession>(() =>
+    loadStoredCouncilSession(loadRealmSave().activeRegionId)
   );
-  const [focusAdvisor, setFocusAdvisor] = useState<FactionId | "all">("all");
-  const [loadingDilemma, setLoadingDilemma] = useState<boolean>(false);
+  const [topicInput, setTopicInput] = useState<string>(() =>
+    loadStoredCouncilSession(loadRealmSave().activeRegionId).question || DEFAULT_COUNCIL_QUESTION
+  );
+
+  const [loadingTurn, setLoadingTurn] = useState<boolean>(false);
+  const [loadingOptions, setLoadingOptions] = useState<boolean>(false);
+  const [resolvingDeliberation, setResolvingDeliberation] = useState<boolean>(false);
+  const [loadingNarrative, setLoadingNarrative] = useState<boolean>(false);
+  const [councilError, setCouncilError] = useState<string | null>(null);
+  const [councilRetryAfterSec, setCouncilRetryAfterSec] = useState<number | null>(null);
 
   // Contextual panels: closed by default so the 3D city is the primary focus.
   const [selectedBlock, setSelectedBlock] = useState<{ row: number; col: number } | null>(null);
   const [missionsOpen, setMissionsOpen] = useState<boolean>(false);
   const [overviewOpen, setOverviewOpen] = useState<boolean>(false);
   const [councilOpen, setCouncilOpen] = useState<boolean>(false);
+  const [resolutionWindowOpen, setResolutionWindowOpen] = useState<boolean>(false);
   const [chronicleOpen, setChronicleOpen] = useState<boolean>(false);
 
   const [zoningOverlay, setZoningOverlay] = useState<boolean>(false);
   const [selectedBlueprint, setSelectedBlueprint] =
     useState<Exclude<FacilityType, "none">>("clinic");
   const [previewTier, setPreviewTier] = useState<PreviewTierOption>("region");
-  const [statusNote, setStatusNote] = useState<string>("");
+  const [notifications, setNotifications] = useState<HudNotificationItem[]>([]);
 
   const activeRegion = save.regions[save.activeRegionId];
   const activeRegionRef = useRef(activeRegion);
@@ -90,6 +192,37 @@ export function App() {
   const zoningOverlayRef = useRef<boolean>(zoningOverlay);
   const selectedBlockRef = useRef(selectedBlock);
   const txLockRef = useRef<boolean>(false);
+
+  const pushNotification = useCallback(
+    (
+      title: string,
+      options?: {
+        detail?: string;
+        deltaText?: string;
+        tone?: HudNotificationItem["tone"];
+      }
+    ) => {
+      const item: HudNotificationItem = {
+        id: `notif_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        title,
+        detail: options?.detail,
+        deltaText: options?.deltaText,
+        tone: options?.tone ?? "neutral",
+        createdAt: Date.now(),
+      };
+      setNotifications((prev) => [...prev.slice(-4), item]);
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (notifications.length === 0) return;
+    const timer = window.setInterval(() => {
+      const cutoff = Date.now() - 5500;
+      setNotifications((prev) => prev.filter((item) => item.createdAt > cutoff));
+    }, 800);
+    return () => window.clearInterval(timer);
+  }, [notifications.length]);
 
   useEffect(() => {
     activeRegionRef.current = activeRegion;
@@ -108,10 +241,12 @@ export function App() {
   }, [selectedBlock]);
 
   useEffect(() => {
-    if (!statusNote) return;
-    const timer = window.setTimeout(() => setStatusNote(""), 4500);
-    return () => window.clearTimeout(timer);
-  }, [statusNote]);
+    persistRealmSave(save);
+  }, [save]);
+
+  useEffect(() => {
+    persistCouncilSession(councilSession);
+  }, [councilSession]);
 
   const quota = useMemo(() => refreshDailyQuota(save.quota), [save.quota]);
   const canAskToday = canAskDilemmaToday(save);
@@ -119,17 +254,8 @@ export function App() {
     ? "∞"
     : `${quota.questionsUsed}/${quota.maxQuestionsPerDay}`;
 
-  const [dilemma, setDilemma] = useState<GeneratedDilemma>(() =>
-    buildFallbackDilemma(topicInput, save.governor, activeRegion)
-  );
-  const [hasPendingDilemma, setHasPendingDilemma] = useState<boolean>(false);
-
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
   const worldCtrlRef = useRef<CityWorldController | null>(null);
-
-  useEffect(() => {
-    persistRealmSave(save);
-  }, [save]);
 
   useEffect(() => {
     const host = canvasHostRef.current;
@@ -149,9 +275,10 @@ export function App() {
               : blk.unlocked
                 ? "Open Parcel"
                 : "Locked Outskirts";
-          setStatusNote(
-            `${QUARTER_LABELS[blk.quarter]} (${row + 1},${col + 1}) · ${facLabel}`
-          );
+          pushNotification(`${QUARTER_LABELS[blk.quarter]} (${row + 1},${col + 1})`, {
+            detail: facLabel,
+            tone: blk.damaged ? "warning" : "neutral",
+          });
         }
       },
     });
@@ -167,7 +294,7 @@ export function App() {
       ctrl.dispose();
       worldCtrlRef.current = null;
     };
-  }, [save.activeRegionId]);
+  }, [save.activeRegionId, pushNotification]);
 
   useEffect(() => {
     worldCtrlRef.current?.updateRegion(activeRegion);
@@ -205,139 +332,428 @@ export function App() {
     [activeRegion.contracts]
   );
 
-  async function runDirectorQuery(
-    promptOverride?: string,
-    advisorOverride?: FactionId | "all"
-  ) {
-    const query = (promptOverride ?? topicInput).trim();
-    const targetAdv = advisorOverride ?? focusAdvisor;
-    if (!query || loadingDilemma) return;
-    if (!canAskToday) {
-      setStatusNote(
-        `Daily Director limit reached (${quota.questionsUsed}/${quota.maxQuestionsPerDay})`
-      );
-      return;
+  const councilResumeLabel = useMemo(() => {
+    if (councilSession.phase === "dialogue") {
+      return `Turn ${councilSession.activeAdvisorIndex + 1}/3`;
     }
+    if (councilSession.phase === "options") {
+      const picked = ADVISOR_ORDER.filter((id) => Boolean(councilSession.selections[id])).length;
+      return `Options ${picked}/3`;
+    }
+    return undefined;
+  }, [councilSession.phase, councilSession.activeAdvisorIndex, councilSession.selections]);
 
-    if (promptOverride) setTopicInput(promptOverride);
-    if (advisorOverride) setFocusAdvisor(advisorOverride);
-    setLoadingDilemma(true);
+  function openOnlyCouncil() {
+    setMissionsOpen(false);
+    setOverviewOpen(false);
+    setChronicleOpen(false);
+    setResolutionWindowOpen(false);
+    setCouncilOpen(true);
+  }
+
+  function handleResetCouncilSession(questionOverride?: string) {
+    const nextQ = questionOverride?.trim() || DEFAULT_COUNCIL_QUESTION;
+    setTopicInput(nextQ);
+    setCouncilError(null);
+    setCouncilRetryAfterSec(null);
+    setResolutionWindowOpen(false);
+    setCouncilSession(createFreshCouncilSession(save.activeRegionId, nextQ));
+  }
+
+  async function handleStartDialogue(questionOverride?: string, forceOffline = false) {
+    const query = (questionOverride ?? topicInput).trim();
+    if (!query || loadingTurn || loadingOptions) return;
+
+    if (questionOverride) setTopicInput(questionOverride);
+    setLoadingTurn(true);
+    setCouncilError(null);
+    setCouncilRetryAfterSec(null);
+
+    const freshSessionId = `csess_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const playerQuestionTurn: CouncilConversationTurn = {
+      id: `turn_q_${Date.now()}`,
+      turnIndex: 0,
+      speaker: "player",
+      speakerName: save.governor.name || "Governor",
+      message: query,
+      source: forceOffline ? "offline_fallback" : "gemini",
+      createdAt: Date.now(),
+    };
+
+    const initialBudget = createDefaultCouncilBudget();
+    setCouncilSession({
+      sessionId: freshSessionId,
+      regionId: save.activeRegionId,
+      phase: "dialogue",
+      question: query,
+      activeAdvisorIndex: 0,
+      turns: [playerQuestionTurn],
+      budget: initialBudget,
+      offlineMode: forceOffline,
+      offlineReason: forceOffline
+        ? "Offline Council Mode selected — using adaptive local advisor engine."
+        : undefined,
+      deliberationPackage: null,
+      selections: {},
+      resolutionResult: null,
+      narrative: null,
+      updatedAt: Date.now(),
+    });
+    openOnlyCouncil();
+
     try {
-      const next = await generateCouncilDilemma(query, save.governor, activeRegion, {
-        focusAdvisor: targetAdv,
-        conversationHistory: activeRegion.councilHistory ?? [],
+      const turnRes = await requestCouncilTurn({
+        sessionId: freshSessionId,
+        question: query,
+        advisorId: "guild",
+        turns: [playerQuestionTurn],
+        region: activeRegion,
+        coreMeters: activeRegion.coreMeters,
+        budget: initialBudget,
+        forceOffline,
       });
-      setDilemma(next);
-      setHasPendingDilemma(true);
-      setMissionsOpen(false);
-      setOverviewOpen(false);
-      setChronicleOpen(false);
-      setCouncilOpen(true);
 
-      setSave((prev) => {
-        const withHistory = appendCouncilHistory(prev, [
-          {
-            role: "governor",
-            focusAdvisor: targetAdv,
-            message: query,
-            day: prev.regions[prev.activeRegionId].dayCount,
-          },
-          {
-            role: "director",
-            focusAdvisor: targetAdv,
-            message: next.diagnosis,
-            day: prev.regions[prev.activeRegionId].dayCount,
-          },
-        ]);
-        if (withHistory.judgeDemoMode) return withHistory;
-        const freshQuota = refreshDailyQuota(withHistory.quota);
-        return {
-          ...withHistory,
-          quota: {
-            ...freshQuota,
-            questionsUsed: Math.min(
-              freshQuota.maxQuestionsPerDay,
-              freshQuota.questionsUsed + 1
-            ),
-          },
-        };
+      if (!turnRes.ok) {
+        setCouncilError(turnRes.error ?? "Unable to reach council session.");
+        setCouncilRetryAfterSec(turnRes.retryAfterSec ?? null);
+        return;
+      }
+
+      const advisorTurn: CouncilConversationTurn = {
+        id: `turn_guild_${Date.now()}`,
+        turnIndex: 1,
+        speaker: "guild",
+        speakerName: turnRes.advisorName,
+        message: turnRes.statement,
+        followUpQuestion: turnRes.followUpQuestion,
+        suggestedReplies: turnRes.suggestedReplies,
+        source: turnRes.source,
+        createdAt: Date.now(),
+      };
+
+      setCouncilSession((prev) => ({
+        ...prev,
+        sessionId: turnRes.sessionId,
+        turns: [playerQuestionTurn, advisorTurn],
+        budget: turnRes.budget,
+        offlineMode: prev.offlineMode || turnRes.offlineMode,
+        offlineReason: turnRes.offlineReason ?? prev.offlineReason,
+        updatedAt: Date.now(),
+      }));
+
+      if (turnRes.offlineMode) {
+        pushNotification("Offline Council Mode active", {
+          detail: "Using adaptive local dialogue with full progress preservation.",
+          tone: "warning",
+        });
+      }
+    } finally {
+      setLoadingTurn(false);
+    }
+  }
+
+  async function handleRequestFinalOptions(
+    forceOfflineOverride?: boolean,
+    turnsOverride?: CouncilConversationTurn[]
+  ) {
+    if (loadingOptions || loadingTurn) return;
+    setLoadingOptions(true);
+    setCouncilError(null);
+    setCouncilRetryAfterSec(null);
+
+    const activeTurns = turnsOverride ?? councilSession.turns;
+    const useOffline = Boolean(forceOfflineOverride ?? councilSession.offlineMode);
+
+    try {
+      const result = await requestCouncilDeliberation({
+        question: councilSession.question,
+        region: activeRegion,
+        coreMeters: activeRegion.coreMeters,
+        sessionId: councilSession.sessionId,
+        turns: activeTurns,
+        budget: councilSession.budget,
+        forceOffline: useOffline,
+      });
+
+      if (!result.ok || !result.pkg) {
+        setCouncilError(result.error ?? "Unable to draft final council options.");
+        setCouncilRetryAfterSec(result.retryAfterSec ?? null);
+        return;
+      }
+
+      const pkg = result.pkg;
+      setCouncilSession((prev) => ({
+        ...prev,
+        sessionId: result.sessionId ?? prev.sessionId,
+        phase: "options",
+        activeAdvisorIndex: 0,
+        deliberationPackage: pkg,
+        budget: result.budget ?? prev.budget,
+        offlineMode: prev.offlineMode || pkg.offlineMode,
+        offlineReason: pkg.offlineReason ?? prev.offlineReason,
+        updatedAt: Date.now(),
+      }));
+
+      pushNotification("12 Council options drafted", {
+        detail: "Select 1 policy from each advisor (Guild, Commons, Directorate).",
+        tone: pkg.offlineMode ? "warning" : "neutral",
       });
     } finally {
-      setLoadingDilemma(false);
+      setLoadingOptions(false);
     }
   }
 
-  function handleAskCouncil(e: React.FormEvent) {
-    e.preventDefault();
-    void runDirectorQuery();
-  }
+  async function handleReplyAndAdvance(
+    replyText: string,
+    mode: "advance" | "follow_up",
+    forceOfflineOverride?: boolean
+  ) {
+    if (loadingTurn || loadingOptions) return;
 
-  function handleResolveOption(option: DilemmaOption) {
-    if (!canAskToday && !hasPendingDilemma) return;
+    const cleanReply = replyText.trim();
+    const updatedTurns = [...councilSession.turns];
+    if (cleanReply.length > 0) {
+      updatedTurns.push({
+        id: `turn_p_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+        turnIndex: updatedTurns.length,
+        speaker: "player",
+        speakerName: save.governor.name || "Governor",
+        message: cleanReply,
+        selectedReplyLabel: cleanReply,
+        source: councilSession.offlineMode ? "offline_fallback" : "gemini",
+        createdAt: Date.now(),
+      });
+      setCouncilSession((prev) => ({
+        ...prev,
+        turns: updatedTurns,
+        updatedAt: Date.now(),
+      }));
+    }
 
-    const monumentTarget = selectedBlock ?? { row: 4, col: 6 };
-    const monument = option.erectsMonument
-      ? {
-          id: `mon_${Date.now()}`,
-          title: option.erectsMonument.title,
-          inscription: option.erectsMonument.inscription,
-          row: monumentTarget.row,
-          col: monumentTarget.col,
-        }
-      : undefined;
+    const useOffline = Boolean(forceOfflineOverride ?? councilSession.offlineMode);
 
-    setSave((prev) => {
-      const resolved = applyChronicleResolution(
-        prev,
-        {
-          question: dilemma.question,
-          chosenStance: `${option.id}: ${option.stanceLabel}`,
-          advisorPushback: option.advisorPushback,
-          consequenceSummary: option.consequenceSummary,
-          pillarDelta: option.pillarDelta,
-          factionDelta: option.factionDelta,
-          commands: option.commands,
-          erectedMonument: monument,
-        },
-        false
-      );
-      return appendCouncilHistory(resolved, [
-        {
-          role: "governor",
-          focusAdvisor: dilemma.focusAdvisor,
-          message: `Enacted ${option.id}: ${option.stanceLabel}`,
-          day: resolved.regions[resolved.activeRegionId].dayCount,
-        },
-      ]);
-    });
-    setStatusNote(`Applied: ${option.stanceLabel}`);
-    setCouncilOpen(false);
-    setHasPendingDilemma(false);
-  }
+    // If Directorate just received the player's reply in "advance" mode, synthesize the 12 options next.
+    if (mode === "advance" && councilSession.activeAdvisorIndex >= 2) {
+      const directorateAlreadySpoke = updatedTurns.some((t) => t.speaker === "directorate");
+      if (directorateAlreadySpoke) {
+        await handleRequestFinalOptions(useOffline, updatedTurns);
+        return;
+      }
+    }
 
-  function handleIndependentDismiss() {
-    setSave((prev) =>
-      applyChronicleResolution(
-        prev,
-        {
-          question: dilemma.question,
-          chosenStance: "Independent Governance (Declined All Proposals)",
-          advisorPushback: "All three advisors noted your refusal to adopt their templates.",
-          consequenceSummary: "Maintained current policy without accepting faction conditions.",
-          pillarDelta: { trust: 1 },
-          factionDelta: { guild: -1, commons: -1, directorate: -1 },
-        },
-        false
-      )
+    const currentAdvisorAlreadySpoke = updatedTurns.some(
+      (t) => t.speaker === ADVISOR_ORDER[councilSession.activeAdvisorIndex]
     );
-    setStatusNote("Decided independently");
-    setCouncilOpen(false);
-    setHasPendingDilemma(false);
+    const nextAdvisorIdx =
+      mode === "follow_up" || !currentAdvisorAlreadySpoke
+        ? councilSession.activeAdvisorIndex
+        : Math.min(2, councilSession.activeAdvisorIndex + 1);
+    const targetAdvisorId = ADVISOR_ORDER[nextAdvisorIdx] ?? "guild";
+
+    setLoadingTurn(true);
+    setCouncilError(null);
+    setCouncilRetryAfterSec(null);
+
+    try {
+      const turnRes = await requestCouncilTurn({
+        sessionId: councilSession.sessionId,
+        question: councilSession.question,
+        advisorId: targetAdvisorId,
+        turns: updatedTurns,
+        playerResponse: cleanReply || undefined,
+        region: activeRegion,
+        coreMeters: activeRegion.coreMeters,
+        budget: councilSession.budget,
+        forceOffline: useOffline,
+      });
+
+      if (!turnRes.ok) {
+        setCouncilError(turnRes.error ?? "Council turn paused.");
+        setCouncilRetryAfterSec(turnRes.retryAfterSec ?? null);
+        return;
+      }
+
+      const advisorTurn: CouncilConversationTurn = {
+        id: `turn_${targetAdvisorId}_${Date.now()}`,
+        turnIndex: updatedTurns.length,
+        speaker: targetAdvisorId,
+        speakerName: turnRes.advisorName,
+        message: turnRes.statement,
+        followUpQuestion: turnRes.followUpQuestion,
+        suggestedReplies: turnRes.suggestedReplies,
+        source: turnRes.source,
+        createdAt: Date.now(),
+      };
+
+      setCouncilSession((prev) => ({
+        ...prev,
+        sessionId: turnRes.sessionId,
+        activeAdvisorIndex: nextAdvisorIdx,
+        turns: [...updatedTurns, advisorTurn],
+        budget: turnRes.budget,
+        offlineMode: prev.offlineMode || turnRes.offlineMode,
+        offlineReason: turnRes.offlineReason ?? prev.offlineReason,
+        updatedAt: Date.now(),
+      }));
+    } finally {
+      setLoadingTurn(false);
+    }
+  }
+
+  async function handleContinueOffline() {
+    setCouncilError(null);
+    setCouncilRetryAfterSec(null);
+    setCouncilSession((prev) => ({
+      ...prev,
+      offlineMode: true,
+      offlineReason:
+        prev.offlineReason ??
+        "Switched to Offline Council Mode mid-session — all prior turns preserved.",
+      updatedAt: Date.now(),
+    }));
+
+    if (councilSession.phase === "dialogue") {
+      const activeId = ADVISOR_ORDER[councilSession.activeAdvisorIndex] ?? "guild";
+      const hasSpoken = councilSession.turns.some((t) => t.speaker === activeId);
+      if (!hasSpoken) {
+        await handleReplyAndAdvance("", "advance", true);
+      } else if (councilSession.activeAdvisorIndex >= 2) {
+        await handleRequestFinalOptions(true);
+      }
+    } else if (councilSession.phase === "question") {
+      await handleStartDialogue(undefined, true);
+    }
+  }
+
+  function handleSelectOption(advisorId: CouncilAdvisorId, optionId: string) {
+    if (councilSession.phase === "resolved" || resolvingDeliberation) return;
+    setCouncilSession((prev) => ({
+      ...prev,
+      selections: {
+        ...prev.selections,
+        [advisorId]: optionId,
+      },
+      updatedAt: Date.now(),
+    }));
+  }
+
+  async function handleCommitSelections() {
+    const pkg = councilSession.deliberationPackage;
+    if (!pkg || resolvingDeliberation || councilSession.phase === "resolved") return;
+
+    const guild = councilSession.selections.guild;
+    const commons = councilSession.selections.commons;
+    const directorate = councilSession.selections.directorate;
+    if (!guild || !commons || !directorate) return;
+
+    const selections: Record<CouncilAdvisorId, string> = { guild, commons, directorate };
+
+    setResolvingDeliberation(true);
+    setCouncilError(null);
+    try {
+      // 1. Authoritative deterministic commit (0 LLM calls)
+      const apiRes = await requestCouncilResolution({
+        save,
+        pkg,
+        selections,
+        sessionId: councilSession.sessionId,
+      });
+      if (!apiRes.ok || !apiRes.resolution?.ok) {
+        setCouncilError(
+          apiRes.error ?? apiRes.resolution?.error ?? "Unable to resolve council selections."
+        );
+        return;
+      }
+
+      const committedResolution = apiRes.resolution;
+      setSave(committedResolution.save);
+
+      setCouncilSession((prev) => ({
+        ...prev,
+        phase: "resolved",
+        resolutionResult: committedResolution,
+        updatedAt: Date.now(),
+      }));
+      setCouncilOpen(false);
+      setResolutionWindowOpen(true);
+
+      // Push tycoon notifications strictly from actual committed changes
+      const earned = committedResolution.reward?.finalReward ?? 0;
+      const collapsed = committedResolution.disasters?.compoundCollapseTriggered;
+      const synergy = committedResolution.synergy?.eligible;
+      pushNotification(
+        collapsed ? "Compound Collapse!" : synergy ? "Thriving Synergy!" : "Council Enacted",
+        {
+          detail: collapsed
+            ? "Repair damaged parcels and lift Core Meters above 25."
+            : "Committed to Chronicle.",
+          deltaText: `+$${earned} Stipend`,
+          tone: collapsed ? "negative" : "positive",
+        }
+      );
+
+      for (const chg of committedResolution.appliedChanges ?? []) {
+        if (chg.kind === "facility_built" || chg.kind === "deferred") {
+          pushNotification(chg.label, {
+            detail: chg.detail,
+            deltaText: chg.deltaText,
+            tone: chg.tone,
+          });
+        }
+      }
+
+      // 2. Post-commit explanation/narrative ONLY (never re-runs simulation)
+      setLoadingNarrative(true);
+      try {
+        const selectedLabels: Record<CouncilAdvisorId, string> = {
+          guild:
+            committedResolution.chronicleRecord?.selectedOptionLabels.guild ??
+            pkg.advisors[0].options.find((o) => o.id === guild)?.label ??
+            guild,
+          commons:
+            committedResolution.chronicleRecord?.selectedOptionLabels.commons ??
+            pkg.advisors[1].options.find((o) => o.id === commons)?.label ??
+            commons,
+          directorate:
+            committedResolution.chronicleRecord?.selectedOptionLabels.directorate ??
+            pkg.advisors[2].options.find((o) => o.id === directorate)?.label ??
+            directorate,
+        };
+
+        const narrRes = await requestCouncilNarrative({
+          deliberationId: pkg.deliberationId,
+          sessionId: councilSession.sessionId,
+          question: pkg.question,
+          turns: councilSession.turns,
+          selectedOptions: selectedLabels,
+          appliedChanges: committedResolution.appliedChanges ?? [],
+          resolution: committedResolution,
+          regionName: committedResolution.save.regions[committedResolution.save.activeRegionId].name,
+          budget: councilSession.budget,
+          forceOffline: councilSession.offlineMode || pkg.offlineMode,
+        });
+
+        setCouncilSession((prev) => ({
+          ...prev,
+          narrative: narrRes.narrative ?? prev.narrative,
+          budget: narrRes.budget ?? prev.budget,
+          updatedAt: Date.now(),
+        }));
+      } finally {
+        setLoadingNarrative(false);
+      }
+    } finally {
+      setResolvingDeliberation(false);
+    }
   }
 
   function handleAdvanceDay() {
+    const nextDay = activeRegion.dayCount + 1;
     setSave((prev) => advanceDay(prev));
-    setStatusNote(`Advanced to Day ${activeRegion.dayCount + 1}`);
+    pushNotification(`Day ${nextDay}`, {
+      detail: `${activeRegion.name} daily upkeep & revenue settled.`,
+      tone: "neutral",
+    });
   }
 
   function runAtomicTransaction(
@@ -347,13 +763,20 @@ export function App() {
     txLockRef.current = true;
     try {
       let outcomeReason = "";
+      let outcomeOk = false;
       setSave((prev) => {
         const res = fn(prev);
         outcomeReason = res.reason;
+        outcomeOk = res.ok;
         return res.ok ? res.save : prev;
       });
       queueMicrotask(() => {
-        if (outcomeReason) setStatusNote(outcomeReason);
+        if (outcomeReason) {
+          pushNotification(outcomeOk ? "City Action Applied" : "Action Blocked", {
+            detail: outcomeReason,
+            tone: outcomeOk ? "positive" : "warning",
+          });
+        }
         txLockRef.current = false;
       });
     } catch {
@@ -384,6 +807,13 @@ export function App() {
     runAtomicTransaction((prev) => attemptDemolishFacility(prev, targetRow, targetCol));
   }
 
+  function handleRepairParcel() {
+    if (!inspectedBlock) return;
+    const targetRow = inspectedBlock.row;
+    const targetCol = inspectedBlock.col;
+    runAtomicTransaction((prev) => attemptRepairFacility(prev, targetRow, targetCol));
+  }
+
   function handlePurchaseUpgrade(category: UpgradeCategory) {
     runAtomicTransaction((prev) => attemptUpgradeDistrict(prev, category));
   }
@@ -407,11 +837,15 @@ export function App() {
     if (vacant) {
       setSelectedBlock({ row: vacant.row, col: vacant.col });
       worldCtrlRef.current?.focusBlock(vacant.row, vacant.col);
-      setStatusNote(
-        `Open parcel (${vacant.row + 1},${vacant.col + 1}) in ${QUARTER_LABELS[vacant.quarter]}`
-      );
+      pushNotification(`Open Parcel (${vacant.row + 1},${vacant.col + 1})`, {
+        detail: QUARTER_LABELS[vacant.quarter],
+        tone: "neutral",
+      });
     } else {
-      setStatusNote("No open buildable parcels available at current tier");
+      pushNotification("No Open Parcels", {
+        detail: "Expand city tier or clear an existing parcel.",
+        tone: "warning",
+      });
     }
   }
 
@@ -420,17 +854,15 @@ export function App() {
     if (!target || (!target.unlocked && !save.judgeDemoMode)) return;
     setSelectedBlock(null);
     setOverviewOpen(false);
+    setResolutionWindowOpen(false);
     setSave((prev) => ({ ...prev, activeRegionId: regionId }));
-    setDilemma(
-      buildFallbackDilemma(
-        `What is the priority in ${target.name} today?`,
-        save.governor,
-        target,
-        { focusAdvisor: "all", conversationHistory: target.councilHistory ?? [] }
-      )
-    );
-    setHasPendingDilemma(false);
-    setStatusNote(`Switched to ${target.name}`);
+    const switchQuestion = `What is the priority in ${target.name} today?`;
+    setTopicInput(switchQuestion);
+    setCouncilSession(createFreshCouncilSession(regionId, switchQuestion));
+    pushNotification(`Switched to ${target.name}`, {
+      detail: `Day ${target.dayCount} · Tier ${target.tier}`,
+      tone: "neutral",
+    });
   }
 
   function handleExportSave() {
@@ -456,20 +888,24 @@ export function App() {
         setSave(imported);
         setSelectedBlock(null);
         setOverviewOpen(false);
-        setDilemma(
-          buildFallbackDilemma(topicInput, imported.governor, nextReg, {
-            focusAdvisor: "all",
-            conversationHistory: nextReg.councilHistory ?? [],
-          })
-        );
-        setHasPendingDilemma(false);
-        setStatusNote(`Loaded ${nextReg.name} (Day ${nextReg.dayCount})`);
+        setResolutionWindowOpen(false);
+        setCouncilSession(createFreshCouncilSession(imported.activeRegionId, topicInput));
+        pushNotification(`Loaded ${nextReg.name}`, {
+          detail: `Day ${nextReg.dayCount}`,
+          tone: "positive",
+        });
       } else {
-        setStatusNote("Invalid save file");
+        pushNotification("Import Failed", {
+          detail: "Selected file is not a valid War Room save.",
+          tone: "negative",
+        });
       }
     };
     reader.onerror = () => {
-      setStatusNote("Unable to read selected save file");
+      pushNotification("Read Error", {
+        detail: "Unable to read selected save file.",
+        tone: "negative",
+      });
     };
     reader.readAsText(file);
     e.target.value = "";
@@ -480,10 +916,39 @@ export function App() {
     setSave(fresh);
     setSelectedBlock(null);
     setOverviewOpen(false);
-    setDilemma(buildFallbackDilemma(topicInput, fresh.governor, fresh.regions.sunlit_valley));
-    setHasPendingDilemma(false);
-    setStatusNote("City reset");
+    setResolutionWindowOpen(false);
+    setCouncilSession(createFreshCouncilSession(fresh.activeRegionId, DEFAULT_COUNCIL_QUESTION));
+    setTopicInput(DEFAULT_COUNCIL_QUESTION);
+    pushNotification("Realm Reset", {
+      detail: "Sunlit Valley initialized on Day 1.",
+      tone: "neutral",
+    });
   }
+
+  const resolvedSelectedLabels = useMemo<Record<CouncilAdvisorId, string>>(() => {
+    const crLabels = councilSession.resolutionResult?.chronicleRecord?.selectedOptionLabels;
+    if (crLabels) return crLabels;
+    const pkg = councilSession.deliberationPackage;
+    return {
+      guild:
+        pkg?.advisors[0].options.find((o) => o.id === councilSession.selections.guild)?.label ??
+        councilSession.selections.guild ??
+        "Guild Selection",
+      commons:
+        pkg?.advisors[1].options.find((o) => o.id === councilSession.selections.commons)?.label ??
+        councilSession.selections.commons ??
+        "Commons Selection",
+      directorate:
+        pkg?.advisors[2].options.find((o) => o.id === councilSession.selections.directorate)
+          ?.label ??
+        councilSession.selections.directorate ??
+        "Directorate Selection",
+    };
+  }, [
+    councilSession.resolutionResult,
+    councilSession.deliberationPackage,
+    councilSession.selections,
+  ]);
 
   return (
     <div className="relative w-screen h-screen overflow-hidden bg-slate-950 text-stone-100 select-none">
@@ -494,35 +959,42 @@ export function App() {
       <div className="pointer-events-none absolute inset-0 z-20">
         <TopHudBar
           region={activeRegion}
+          playerWalletBalance={save.playerWallet.balance}
           alerts={cityAlerts}
           quotaLabel={quotaLabel}
           activeMissionCount={activeMissions.length}
           zoningOverlay={zoningOverlay}
           missionsOpen={missionsOpen}
           overviewOpen={overviewOpen}
+          councilOpen={councilOpen}
+          councilResumeLabel={councilResumeLabel}
           onToggleZoning={() => setZoningOverlay((v) => !v)}
           onOpenDirector={() => {
             setMissionsOpen(false);
             setOverviewOpen(false);
             setChronicleOpen(false);
+            setResolutionWindowOpen(false);
             setCouncilOpen((o) => !o);
           }}
           onToggleMissions={() => {
             setCouncilOpen(false);
             setOverviewOpen(false);
             setChronicleOpen(false);
+            setResolutionWindowOpen(false);
             setMissionsOpen((o) => !o);
           }}
           onToggleOverview={() => {
             setMissionsOpen(false);
             setCouncilOpen(false);
             setChronicleOpen(false);
+            setResolutionWindowOpen(false);
             setOverviewOpen((o) => !o);
           }}
           onOpenChronicle={() => {
             setMissionsOpen(false);
             setOverviewOpen(false);
             setCouncilOpen(false);
+            setResolutionWindowOpen(false);
             setChronicleOpen((o) => !o);
           }}
           onAdvanceDay={handleAdvanceDay}
@@ -530,6 +1002,7 @@ export function App() {
             setMissionsOpen(false);
             setCouncilOpen(false);
             setChronicleOpen(false);
+            setResolutionWindowOpen(false);
             setOverviewOpen(true);
           }}
           stopCanvasPropagation={stopCanvasPropagation}
@@ -545,6 +1018,7 @@ export function App() {
             onSelectBlueprint={setSelectedBlueprint}
             onBuild={handleBuildFacility}
             onUpgrade={handleUpgradeFacility}
+            onRepair={handleRepairParcel}
             onDemolish={handleDemolishParcel}
             onCompleteContract={handleCompleteContract}
             onFocusParcel={handleFocusParcel}
@@ -556,7 +1030,7 @@ export function App() {
             onPointerDown={stopCanvasPropagation}
             onPointerUp={stopCanvasPropagation}
             onWheel={stopCanvasPropagation}
-            className="pointer-events-auto absolute bottom-3 left-3 flex items-center gap-3 rounded-xl bg-slate-950/85 backdrop-blur-md border border-white/12 px-3.5 py-2 text-xs text-stone-300 shadow-lg"
+            className="pointer-events-auto absolute bottom-3 left-3 flex items-center gap-3 rounded-xl bg-slate-950/76 backdrop-blur-xl border border-white/15 px-3.5 py-2 text-xs text-stone-300 shadow-lg"
           >
             <span>Click any parcel to inspect or build</span>
             <button
@@ -569,20 +1043,23 @@ export function App() {
           </div>
         )}
 
-        {/* Quiet Bottom-Right Feedback & Camera Zoom */}
+        {/* Restructured Tycoon Notifications */}
+        <HudNotifications
+          items={notifications}
+          onDismiss={(id) =>
+            setNotifications((prev) => prev.filter((item) => item.id !== id))
+          }
+          stopCanvasPropagation={stopCanvasPropagation}
+        />
+
+        {/* Camera Zoom Controls */}
         <div
           onPointerDown={stopCanvasPropagation}
           onPointerUp={stopCanvasPropagation}
           onWheel={stopCanvasPropagation}
           className="pointer-events-auto absolute bottom-3 right-3 flex items-center gap-2"
         >
-          {statusNote && (
-            <div className="hidden sm:block rounded-xl bg-slate-950/85 backdrop-blur-md border border-white/12 px-3 py-1.5 text-[11px] text-stone-200 shadow-lg max-w-[280px] truncate">
-              {statusNote}
-            </div>
-          )}
-
-          <div className="flex items-center rounded-xl bg-slate-950/85 backdrop-blur-md border border-white/12 p-1 shadow-lg">
+          <div className="flex items-center rounded-xl bg-slate-950/76 backdrop-blur-xl border border-white/15 p-1 shadow-lg">
             <button
               type="button"
               onClick={() => worldCtrlRef.current?.adjustZoom(-16)}
@@ -610,7 +1087,7 @@ export function App() {
             onPointerDown={stopCanvasPropagation}
             onPointerUp={stopCanvasPropagation}
             onWheel={stopCanvasPropagation}
-            className="pointer-events-auto fixed bottom-3 left-1/2 -translate-x-1/2 hidden xl:flex items-center gap-1 rounded-xl bg-slate-950/85 backdrop-blur-md border border-white/12 px-2 py-1 text-[11px] text-stone-300 shadow-lg"
+            className="pointer-events-auto fixed bottom-3 left-1/2 -translate-x-1/2 hidden xl:flex items-center gap-1 rounded-xl bg-slate-950/76 backdrop-blur-xl border border-white/15 px-2 py-1 text-[11px] text-stone-300 shadow-lg"
           >
             <span className="text-amber-300 px-1">Proto</span>
             {PREVIEW_TIER_OPTIONS.map((opt) => (
@@ -636,16 +1113,16 @@ export function App() {
             region={activeRegion}
             openContracts={openContracts}
             canAskToday={canAskToday}
-            loadingDilemma={loadingDilemma}
+            loadingDilemma={loadingTurn || loadingOptions}
             onFocusVacantPlot={handleSelectVacantPlot}
             onFocusParcel={handleFocusParcel}
             onCompleteContract={handleCompleteContract}
             onOpenDirector={(followUpTopic) => {
               setMissionsOpen(false);
               if (followUpTopic) {
-                void runDirectorQuery(followUpTopic, "all");
+                void handleStartDialogue(followUpTopic);
               } else {
-                setCouncilOpen(true);
+                openOnlyCouncil();
               }
             }}
             onClose={() => setMissionsOpen(false)}
@@ -654,7 +1131,7 @@ export function App() {
         )}
       </div>
 
-      {/* Separate City Overview Modal (Detailed Services, Workforce, Transit, Economy, Regions) */}
+      {/* Separate City Overview Modal */}
       {overviewOpen && (
         <CityOverviewModal
           save={save}
@@ -672,23 +1149,58 @@ export function App() {
         />
       )}
 
-      {/* World Director Modal */}
+      {/* NPC-Style Floating Glass Council Dialogue & 12-Option Selector */}
       {councilOpen && (
         <WorldDirectorModal
           region={activeRegion}
-          dilemma={dilemma}
+          session={councilSession}
           topicInput={topicInput}
-          focusAdvisor={focusAdvisor}
-          loadingDilemma={loadingDilemma}
-          canAskToday={canAskToday}
-          hasPendingDilemma={hasPendingDilemma}
+          loadingTurn={loadingTurn}
+          loadingOptions={loadingOptions}
+          resolvingDeliberation={resolvingDeliberation}
+          errorMessage={councilError}
+          retryAfterSec={councilRetryAfterSec}
           onChangeTopic={setTopicInput}
-          onChangeFocusAdvisor={setFocusAdvisor}
-          onSubmitQuery={handleAskCouncil}
-          onRunQuickPrompt={(prompt) => void runDirectorQuery(prompt)}
-          onResolveOption={handleResolveOption}
-          onIndependentDismiss={handleIndependentDismiss}
+          onStartDialogue={(qp, forceOff) => void handleStartDialogue(qp, forceOff)}
+          onReplyAndAdvance={(reply, mode) => void handleReplyAndAdvance(reply, mode)}
+          onRequestFinalOptions={(forceOff) => void handleRequestFinalOptions(forceOff)}
+          onSelectActiveAdvisor={(idx) =>
+            setCouncilSession((prev) => ({
+              ...prev,
+              activeAdvisorIndex: Math.max(0, Math.min(2, idx)),
+              updatedAt: Date.now(),
+            }))
+          }
+          onSelectOption={handleSelectOption}
+          onCommitSelections={() => void handleCommitSelections()}
+          onContinueOffline={() => void handleContinueOffline()}
+          onResetSession={() => handleResetCouncilSession()}
+          onReopenResolution={() => {
+            setCouncilOpen(false);
+            setResolutionWindowOpen(true);
+          }}
           onClose={() => setCouncilOpen(false)}
+          stopCanvasPropagation={stopCanvasPropagation}
+        />
+      )}
+
+      {/* Dedicated Floating Glass Resolution Window */}
+      {resolutionWindowOpen && councilSession.resolutionResult?.ok && (
+        <ResolutionGlassWindow
+          question={councilSession.question}
+          regionName={activeRegion.name}
+          dayCount={activeRegion.dayCount}
+          selectedOptions={resolvedSelectedLabels}
+          resolution={councilSession.resolutionResult}
+          narrative={councilSession.narrative}
+          loadingNarrative={loadingNarrative}
+          budget={councilSession.budget}
+          onFocusParcel={handleFocusParcel}
+          onStartNewSession={() => {
+            handleResetCouncilSession();
+            setCouncilOpen(true);
+          }}
+          onClose={() => setResolutionWindowOpen(false)}
           stopCanvasPropagation={stopCanvasPropagation}
         />
       )}
