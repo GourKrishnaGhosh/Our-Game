@@ -241,6 +241,11 @@ interface VehicleMaterialPalette {
   taillightGlow: THREE.MeshStandardMaterial;
   indicatorAmber: THREE.MeshStandardMaterial;
   ledDisplay: THREE.MeshStandardMaterial;
+  riderJacket: THREE.MeshStandardMaterial;
+  riderPants: THREE.MeshStandardMaterial;
+  riderHelmet: THREE.MeshStandardMaterial;
+  riderSkin: THREE.MeshStandardMaterial;
+  riderVisor: THREE.MeshStandardMaterial;
 }
 
 let cachedVehiclePalette: VehicleMaterialPalette | null = null;
@@ -340,6 +345,31 @@ function getVehiclePalette(): VehicleMaterialPalette {
       emissiveIntensity: 0.8,
       roughness: 0.3,
       metalness: 0.05,
+    }),
+    riderJacket: new THREE.MeshStandardMaterial({
+      color: "#315B70",
+      roughness: 0.88,
+      metalness: 0.02,
+    }),
+    riderPants: new THREE.MeshStandardMaterial({
+      color: "#303744",
+      roughness: 0.92,
+      metalness: 0.01,
+    }),
+    riderHelmet: new THREE.MeshStandardMaterial({
+      color: "#E9B94E",
+      roughness: 0.4,
+      metalness: 0.12,
+    }),
+    riderSkin: new THREE.MeshStandardMaterial({
+      color: "#C98F6B",
+      roughness: 0.94,
+      metalness: 0,
+    }),
+    riderVisor: new THREE.MeshStandardMaterial({
+      color: "#263D50",
+      roughness: 0.16,
+      metalness: 0.48,
     }),
   };
   return cachedVehiclePalette;
@@ -1659,6 +1689,107 @@ function buildScooterMesh(mats: StylizedMaterialSet, pal: VehicleMaterialPalette
   taillight.position.set(0, 0.56, -0.74);
   scooter.add(taillight);
 
+  // 7. Seated rider, parented to the scooter so it follows every movement and turn.
+  const rider = new THREE.Group();
+
+  const addRiderSegment = (
+    start: THREE.Vector3,
+    end: THREE.Vector3,
+    radius: number,
+    material: THREE.Material
+  ) => {
+    const direction = new THREE.Vector3().subVectors(end, start);
+    const segmentLength = direction.length();
+    const segment = new THREE.Mesh(
+      new THREE.CapsuleGeometry(radius, Math.max(0.04, segmentLength - radius * 2), 4, 8),
+      material
+    );
+    segment.position.copy(start).add(end).multiplyScalar(0.5);
+    segment.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), direction.normalize());
+    rider.add(segment);
+  };
+
+  // Hips sit on the saddle; the torso leans slightly forward toward the bars.
+  const torso = new THREE.Mesh(
+    new THREE.CapsuleGeometry(0.18, 0.3, 5, 10),
+    pal.riderJacket
+  );
+  torso.position.set(0, 1.12, -0.23);
+  torso.rotation.x = 0.2;
+  rider.add(torso);
+
+  const neck = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.065, 0.075, 0.14, 10),
+    pal.riderSkin
+  );
+  neck.position.set(0, 1.4, -0.16);
+  rider.add(neck);
+
+  // Head, bright helmet shell and dark front visor read clearly at the game's camera height.
+  const face = new THREE.Mesh(new THREE.SphereGeometry(0.12, 12, 10), pal.riderSkin);
+  face.scale.set(0.88, 1, 0.9);
+  face.position.set(0, 1.51, -0.075);
+  rider.add(face);
+
+  const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.18, 16, 12), pal.riderHelmet);
+  helmet.scale.set(1.02, 0.9, 1.08);
+  helmet.position.set(0, 1.61, -0.15);
+  rider.add(helmet);
+
+  const visor = new THREE.Mesh(new THREE.SphereGeometry(0.125, 14, 10), pal.riderVisor);
+  visor.scale.set(0.94, 0.48, 0.32);
+  visor.position.set(0, 1.535, 0.025);
+  rider.add(visor);
+
+  // Bent legs: thighs angle forward from the saddle, with shoes resting on the deck.
+  ([-1, 1] as const).forEach((side) => {
+    const hip = new THREE.Vector3(side * 0.11, 0.87, -0.34);
+    const knee = new THREE.Vector3(side * 0.16, 0.55, -0.04);
+    const ankle = new THREE.Vector3(side * 0.16, 0.29, 0.13);
+
+    addRiderSegment(hip, knee, 0.075, pal.riderPants);
+    addRiderSegment(knee, ankle, 0.065, pal.riderPants);
+
+    const kneeJoint = new THREE.Mesh(
+      new THREE.SphereGeometry(0.075, 10, 8),
+      pal.riderPants
+    );
+    kneeJoint.position.copy(knee);
+    rider.add(kneeJoint);
+
+    const shoe = new THREE.Mesh(
+      new THREE.BoxGeometry(0.15, 0.11, 0.24),
+      pal.trimDark
+    );
+    shoe.position.set(side * 0.16, 0.245, 0.22);
+    rider.add(shoe);
+  });
+
+  // Arms bend naturally forward; gloved hands meet the existing handlebar grips.
+  ([-1, 1] as const).forEach((side) => {
+    const shoulder = new THREE.Vector3(side * 0.15, 1.24, -0.22);
+    const elbow = new THREE.Vector3(side * 0.235, 1.13, -0.015);
+    const hand = new THREE.Vector3(side * 0.29, 1.03, 0.235);
+
+    addRiderSegment(shoulder, elbow, 0.055, pal.riderJacket);
+    addRiderSegment(elbow, hand, 0.045, pal.riderJacket);
+
+    const elbowJoint = new THREE.Mesh(
+      new THREE.SphereGeometry(0.055, 10, 8),
+      pal.riderJacket
+    );
+    elbowJoint.position.copy(elbow);
+    rider.add(elbowJoint);
+
+    const glove = new THREE.Mesh(
+      new THREE.SphereGeometry(0.06, 10, 8),
+      pal.trimDark
+    );
+    glove.position.copy(hand);
+    rider.add(glove);
+  });
+
+  scooter.add(rider);
   return scooter;
 }
 
