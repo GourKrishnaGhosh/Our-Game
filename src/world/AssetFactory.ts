@@ -1856,47 +1856,117 @@ function addFacadeTrim(
   mats: StylizedMaterialSet,
   isShop: boolean
 ) {
-  const pilasterGeo = new THREE.BoxGeometry(0.22, h, 0.22);
+  // Continuous plinth and corner pilasters establish a stronger architectural silhouette.
+  const pilasterGeo = new THREE.BoxGeometry(0.2, h, 0.2);
   [
-    [-w / 2 + 0.08, -d / 2 + 0.08],
-    [w / 2 - 0.08, -d / 2 + 0.08],
-    [-w / 2 + 0.08, d / 2 - 0.08],
-    [w / 2 - 0.08, d / 2 - 0.08],
+    [-w / 2 + 0.1, -d / 2 + 0.1],
+    [w / 2 - 0.1, -d / 2 + 0.1],
+    [-w / 2 + 0.1, d / 2 - 0.1],
+    [w / 2 - 0.1, d / 2 - 0.1],
   ].forEach(([px, pz]) => {
-    const p = new THREE.Mesh(pilasterGeo, mats.stuccoCream);
-    p.position.set(px, h / 2, pz);
-    target.add(p);
+    const pilaster = new THREE.Mesh(pilasterGeo, mats.stuccoCream);
+    pilaster.position.set(px, h / 2, pz);
+    target.add(pilaster);
   });
 
-  const cols = Math.max(2, Math.floor(w / 2.6));
-  const spacing = (w - 2.2) / Math.max(1, cols - 1);
-  for (let i = 0; i < cols; i++) {
-    const wx = -w / 2 + 1.1 + i * spacing;
-    const frame = new THREE.Mesh(new THREE.BoxGeometry(0.86, 1.05, 0.14), mats.stuccoCream);
-    frame.position.set(wx, Math.min(h - 1.2, 2.25), d / 2 + 0.05);
-    target.add(frame);
+  const addWindow = (
+    face: "front" | "back" | "left" | "right",
+    along: number,
+    y: number,
+    width: number
+  ) => {
+    const height = Math.min(1.08, Math.max(0.76, h * 0.22));
+    const rotationY =
+      face === "back" ? Math.PI : face === "right" ? Math.PI / 2 : face === "left" ? -Math.PI / 2 : 0;
+    const baseX = face === "right" ? w / 2 + 0.055 : face === "left" ? -w / 2 - 0.055 : along;
+    const baseZ = face === "front" ? d / 2 + 0.055 : face === "back" ? -d / 2 - 0.055 : along;
 
-    const glass = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.82, 0.16), mats.glassWindow);
-    glass.position.set(wx, Math.min(h - 1.2, 2.25), d / 2 + 0.06);
-    target.add(glass);
+    const addPanel = (
+      geometry: THREE.BufferGeometry,
+      material: THREE.Material,
+      localX: number,
+      localY: number,
+      localZ: number
+    ) => {
+      const panel = new THREE.Mesh(geometry, material);
+      const offset = new THREE.Vector3(localX, localY, localZ);
+      offset.applyAxisAngle(new THREE.Vector3(0, 1, 0), rotationY);
+      panel.position.set(baseX + offset.x, y + offset.y, baseZ + offset.z);
+      panel.rotation.y = rotationY;
+      target.add(panel);
+    };
 
-    if (h >= 7.2) {
-      const upperFrame = new THREE.Mesh(new THREE.BoxGeometry(0.86, 1.05, 0.14), mats.stuccoCream);
-      upperFrame.position.set(wx, h - 2.1, d / 2 + 0.05);
-      target.add(upperFrame);
+    addPanel(new THREE.BoxGeometry(width + 0.18, height + 0.18, 0.14), mats.stuccoCream, 0, 0, 0);
+    addPanel(new THREE.BoxGeometry(width, height, 0.075), mats.glassWindow, 0, 0, 0.075);
+    addPanel(new THREE.BoxGeometry(0.045, height, 0.09), mats.stuccoSand, 0, 0, 0.13);
+    addPanel(new THREE.BoxGeometry(width + 0.24, 0.1, 0.25), mats.slateRoof, 0, -height / 2 - 0.1, 0.08);
+  };
 
-      const upperGlass = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.82, 0.16), mats.glassWindow);
-      upperGlass.position.set(wx, h - 2.1, d / 2 + 0.06);
-      target.add(upperGlass);
-    }
-  }
+  const floors = Math.max(1, Math.min(3, Math.floor((h - 0.25) / 2.25)));
+  const rows = Array.from({ length: floors }, (_, index) => 1.52 + index * 2.12)
+    .filter((y) => y + 0.72 < h - 0.18);
+
+  // Front and rear windows, plus windows on both side elevations.
+  rows.forEach((y) => {
+    const frontOffset = Math.min(w * 0.27, w / 2 - 0.8);
+    addWindow("front", -frontOffset, y, Math.min(0.92, w * 0.17));
+    addWindow("front", frontOffset, y, Math.min(0.92, w * 0.17));
+    addWindow("back", -frontOffset, y, Math.min(0.92, w * 0.17));
+    addWindow("back", frontOffset, y, Math.min(0.92, w * 0.17));
+    addWindow("left", 0, y, Math.min(0.82, d * 0.18));
+    addWindow("right", 0, y, Math.min(0.82, d * 0.18));
+  });
+
+  // Recessed front entrance with surround, handle and stone threshold.
+  const doorFrame = new THREE.Mesh(
+    new THREE.BoxGeometry(isShop ? 1.75 : 1.28, 2.12, 0.18),
+    mats.stuccoCream
+  );
+  doorFrame.position.set(0, 1.08, d / 2 + 0.075);
+  target.add(doorFrame);
 
   const door = new THREE.Mesh(
-    new THREE.BoxGeometry(isShop ? 1.5 : 0.95, 1.9, 0.16),
+    new THREE.BoxGeometry(isShop ? 1.52 : 0.98, 1.9, 0.12),
     mats.woodTimber
   );
-  door.position.set(0, 0.95, d / 2 + 0.06);
+  door.position.set(0, 0.98, d / 2 + 0.18);
   target.add(door);
+
+  const handle = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.18, 0.06), mats.monumentBrass);
+  handle.position.set(isShop ? 0.55 : 0.34, 1.0, d / 2 + 0.26);
+  target.add(handle);
+
+  const step = new THREE.Mesh(new THREE.BoxGeometry(isShop ? 2.0 : 1.55, 0.16, 0.5), mats.plazaStone);
+  step.position.set(0, 0.12, d / 2 + 0.28);
+  target.add(step);
+
+  if (!isShop) {
+    const canopy = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.14, 0.72), mats.slateRoof);
+    canopy.position.set(0, 2.22, d / 2 + 0.34);
+    target.add(canopy);
+  } else {
+    const sign = new THREE.Mesh(new THREE.BoxGeometry(w * 0.62, 0.48, 0.16), mats.woodTimber);
+    sign.position.set(0, Math.min(h - 0.45, 2.35), d / 2 + 0.16);
+    target.add(sign);
+  }
+
+  // Projecting balcony and rail detail distinguish larger apartments and civic buildings.
+  if (h >= 7.2) {
+    const balconyY = Math.min(h - 2.7, 4.0);
+    const balcony = new THREE.Mesh(new THREE.BoxGeometry(w * 0.66, 0.16, 1.0), mats.plazaStone);
+    balcony.position.set(0, balconyY, d / 2 + 0.42);
+    target.add(balcony);
+
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(w * 0.66, 0.075, 0.075), mats.metalSteel);
+    rail.position.set(0, balconyY + 0.62, d / 2 + 0.84);
+    target.add(rail);
+
+    for (let i = 0; i < 7; i++) {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.56, 0.07), mats.metalSteel);
+      post.position.set(-w * 0.31 + i * (w * 0.62 / 6), balconyY + 0.36, d / 2 + 0.84);
+      target.add(post);
+    }
+  }
 }
 
 export type TownBuildingArchetype =
@@ -1905,7 +1975,8 @@ export type TownBuildingArchetype =
   | "brick_tall"
   | "flat_block"
   | "shop_awning"
-  | "civic_hall";
+  | "civic_hall"
+  | "luxury_villa";
 
 export function buildTownBuilding(
   archetype: TownBuildingArchetype,
@@ -1921,56 +1992,178 @@ export function buildTownBuilding(
   const isFlatBlock = archetype === "flat_block";
   const isShop = archetype === "shop_awning";
   const isCivic = archetype === "civic_hall";
+  const isLuxuryVilla = archetype === "luxury_villa";
 
   const w =
     (isCivic
       ? 11.4
       : isTallBrick
         ? 9.6
-        : isFlatBlock
-          ? 9.2
-          : 7.4 + rand() * 1.8) * scaleMult;
+        : isLuxuryVilla
+          ? 10.2
+          : isFlatBlock
+            ? 9.2
+            : 7.4 + rand() * 1.8) * scaleMult;
   const d =
     (isCivic
       ? 9.4
       : isTallBrick
         ? 8.6
-        : isFlatBlock
-          ? 8.0
-          : 6.8 + rand() * 1.5) * scaleMult;
+        : isLuxuryVilla
+          ? 8.6
+          : isFlatBlock
+            ? 8.0
+            : 6.8 + rand() * 1.5) * scaleMult;
   const h =
     (isCivic
       ? 7.8 + rand() * 2.0
       : isTallBrick
         ? 9.0 + rand() * 2.6
-        : isFlatBlock
-          ? 3.9 + rand() * 1.8
-          : 3.7 + rand() * 2.0) * scaleMult;
+        : isLuxuryVilla
+          ? 5.9
+          : isFlatBlock
+            ? 3.9 + rand() * 1.8
+            : 3.7 + rand() * 2.0) * scaleMult;
 
   const wallMat =
     archetype === "house_brick" || isTallBrick
       ? mats.brickWarm
       : isCivic
         ? mats.stuccoSand
-        : isFlatBlock
-          ? rand() > 0.45
-            ? mats.stuccoSand
-            : mats.sidewalkConcrete
-          : mats.stuccoCream;
+        : isLuxuryVilla
+          ? mats.stuccoCream
+          : isFlatBlock
+            ? rand() > 0.45
+              ? mats.stuccoSand
+              : mats.sidewalkConcrete
+            : mats.stuccoCream;
 
   const roofMat = mats.brickTerracotta;
   const roofSlopeH = (1.15 + rand() * 0.45) * scaleMult;
 
-  const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), wallMat);
-  body.position.y = h / 2;
+  const bodyHeight = isLuxuryVilla ? h * 0.62 : h;
+  const body = new THREE.Mesh(new THREE.BoxGeometry(w, bodyHeight, d), wallMat);
+  body.position.y = bodyHeight / 2;
   fallback.add(body);
+
+  if (isLuxuryVilla) {
+    const upperHeight = h - bodyHeight;
+    const upper = new THREE.Mesh(
+      new THREE.BoxGeometry(w * 0.64, upperHeight, d * 0.66),
+      mats.stuccoSand
+    );
+    upper.position.set(-w * 0.07, bodyHeight + upperHeight / 2, -d * 0.08);
+    fallback.add(upper);
+
+    const garageWing = new THREE.Mesh(
+      new THREE.BoxGeometry(w * 0.34, bodyHeight * 0.7, d * 0.52),
+      mats.stuccoCream
+    );
+    garageWing.position.set(w * 0.33, bodyHeight * 0.35, d * 0.16);
+    fallback.add(garageWing);
+  }
+
+  const foundation = new THREE.Mesh(
+    new THREE.BoxGeometry(w + 0.38, 0.26, d + 0.38),
+    mats.plazaStone
+  );
+  foundation.position.y = 0.13;
+  fallback.add(foundation);
 
   addFacadeTrim(fallback, w, d, h, mats, isShop);
 
-  if (isFlatBlock) {
+  if (isLuxuryVilla) {
+    // Covered entrance portico.
+    [-2.25, 2.25].forEach((x) => {
+      const column = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.13 * scaleMult, 0.16 * scaleMult, 2.65 * scaleMult, 12),
+        mats.stuccoSand
+      );
+      column.position.set(x * scaleMult, 1.45 * scaleMult, d / 2 + 0.46 * scaleMult);
+      fallback.add(column);
+    });
+
+    const porticoRoof = new THREE.Mesh(
+      new THREE.BoxGeometry(5.7 * scaleMult, 0.2 * scaleMult, 1.45 * scaleMult),
+      mats.slateRoof
+    );
+    porticoRoof.position.set(0, 2.82 * scaleMult, d / 2 + 0.57 * scaleMult);
+    fallback.add(porticoRoof);
+
+    // Upper-floor balcony with a contrasting metal balustrade.
+    const balconyY = bodyHeight + 0.05 * scaleMult;
+    const balcony = new THREE.Mesh(
+      new THREE.BoxGeometry(w * 0.58, 0.16 * scaleMult, 1.05 * scaleMult),
+      mats.plazaStone
+    );
+    balcony.position.set(-w * 0.04, balconyY, d / 2 + 0.45 * scaleMult);
+    fallback.add(balcony);
+
+    const topRail = new THREE.Mesh(
+      new THREE.BoxGeometry(w * 0.58, 0.075 * scaleMult, 0.075 * scaleMult),
+      mats.monumentBrass
+    );
+    topRail.position.set(-w * 0.04, balconyY + 0.88 * scaleMult, d / 2 + 0.88 * scaleMult);
+    fallback.add(topRail);
+
+    for (let i = 0; i < 7; i++) {
+      const post = new THREE.Mesh(
+        new THREE.BoxGeometry(0.075 * scaleMult, 0.82 * scaleMult, 0.075 * scaleMult),
+        mats.metalSteel
+      );
+      post.position.set(-w * 0.33 + i * (w * 0.58 / 6), balconyY + 0.46 * scaleMult, d / 2 + 0.88 * scaleMult);
+      fallback.add(post);
+    }
+
+    // Segmented garage door with a raised frame.
+    const garageFrame = new THREE.Mesh(
+      new THREE.BoxGeometry(w * 0.26, 1.92 * scaleMult, 0.18 * scaleMult),
+      mats.stuccoSand
+    );
+    garageFrame.position.set(w * 0.31, 1.02 * scaleMult, d / 2 + 0.09 * scaleMult);
+    fallback.add(garageFrame);
+
+    const garageDoor = new THREE.Mesh(
+      new THREE.BoxGeometry(w * 0.23, 1.72 * scaleMult, 0.1 * scaleMult),
+      mats.slateRoof
+    );
+    garageDoor.position.set(w * 0.31, 0.98 * scaleMult, d / 2 + 0.2 * scaleMult);
+    fallback.add(garageDoor);
+
+    for (let i = 0; i < 4; i++) {
+      const groove = new THREE.Mesh(
+        new THREE.BoxGeometry(w * 0.225, 0.035 * scaleMult, 0.035 * scaleMult),
+        mats.metalSteel
+      );
+      groove.position.set(w * 0.31, (0.48 + i * 0.34) * scaleMult, d / 2 + 0.27 * scaleMult);
+      fallback.add(groove);
+    }
+
+    // Deep overhang and planted rooftop accent.
+    const roofOverhang = new THREE.Mesh(
+      new THREE.BoxGeometry(w + 0.55 * scaleMult, 0.18 * scaleMult, d + 0.55 * scaleMult),
+      mats.slateRoof
+    );
+    roofOverhang.position.y = h - 0.06 * scaleMult;
+    fallback.add(roofOverhang);
+
+    const roofPlanter = new THREE.Mesh(
+      new THREE.BoxGeometry(2.0 * scaleMult, 0.42 * scaleMult, 0.72 * scaleMult),
+      mats.woodTimber
+    );
+    roofPlanter.position.set(-w * 0.25, h + 0.18 * scaleMult, -d * 0.22);
+    fallback.add(roofPlanter);
+
+    const roofPlant = buildShrubCluster(mats, seed + 211);
+    roofPlant.scale.setScalar(0.72 * scaleMult);
+    roofPlant.position.set(-w * 0.25, h + 0.4 * scaleMult, -d * 0.22);
+    fallback.add(roofPlant);
+  }
+
+  if (isFlatBlock || isLuxuryVilla) {
     const parapet = new THREE.Mesh(
       new THREE.BoxGeometry(w + 0.28, 0.3, d + 0.28),
-      mats.sidewalkConcrete
+      isLuxuryVilla ? mats.slateRoof : mats.sidewalkConcrete
     );
     parapet.position.y = h + 0.15;
     fallback.add(parapet);
@@ -1990,24 +2183,8 @@ export function buildTownBuilding(
 
   group.add(fallback);
 
-  const glbUrl =
-    archetype === "brick_tall" || isCivic
-      ? "/models/town_brick_tall.glb"
-      : isFlatBlock
-        ? "/models/town_flat_block.glb"
-        : isShop
-          ? "/models/town_shop_awning.glb"
-          : archetype === "house_brick"
-            ? "/models/town_house_brick.glb"
-            : "/models/town_house_stucco.glb";
-
-  attachGlbModel(
-    group,
-    fallback,
-    glbUrl,
-    h + (isFlatBlock ? 0.3 : roofSlopeH),
-    w + 0.36
-  );
+  // Keep the upgraded procedural architecture visible. Legacy blockout GLBs
+  // would otherwise hide these improved facade and roof details on successful load.
 
   return shadowMesh(group);
 }
@@ -2069,8 +2246,76 @@ export function buildFacilityBuilding(
 
   switch (facility) {
     case "housing": {
-      if (tier >= 3) {
-        // Mid-rise urban courtyard apartments
+      if (facilityLevel >= 3) {
+        // The existing Level 3 residential upgrade becomes a luxury-villa enclave.
+        const estateLawn = new THREE.Mesh(
+          new THREE.BoxGeometry(18.6, 0.12, 18.6),
+          mats.foliageOlive
+        );
+        estateLawn.position.y = 0.08;
+        g.add(estateLawn);
+
+        const villaA = buildTownBuilding("luxury_villa", mats, seed + 301, 0.66);
+        villaA.position.set(-4.7, 0.1, -4.25);
+        g.add(villaA);
+
+        const villaB = buildTownBuilding("luxury_villa", mats, seed + 337, 0.59);
+        villaB.position.set(4.45, 0.1, 4.15);
+        villaB.rotation.y = Math.PI;
+        g.add(villaB);
+
+        // Shared pool, paved deck and connecting paths make the upgrade visibly premium.
+        const poolDeck = new THREE.Mesh(
+          new THREE.BoxGeometry(5.35, 0.18, 4.2),
+          mats.plazaStone
+        );
+        poolDeck.position.set(0, 0.18, 0);
+        g.add(poolDeck);
+
+        const poolWater = new THREE.Mesh(
+          new THREE.BoxGeometry(4.75, 0.08, 3.55),
+          mats.waterFountain
+        );
+        poolWater.position.set(0, 0.31, 0);
+        g.add(poolWater);
+
+        const pathA = new THREE.Mesh(
+          new THREE.BoxGeometry(1.55, 0.09, 4.15),
+          mats.plazaStone
+        );
+        pathA.position.set(-2.0, 0.13, -2.0);
+        pathA.rotation.y = -Math.PI / 4;
+        g.add(pathA);
+
+        const pathB = new THREE.Mesh(
+          new THREE.BoxGeometry(1.45, 0.09, 4.0),
+          mats.plazaStone
+        );
+        pathB.position.set(2.0, 0.13, 2.0);
+        pathB.rotation.y = -Math.PI / 4;
+        g.add(pathB);
+
+        const gardenTreeA = buildStylizedTree(mats, "metro", 0.78, seed + 353);
+        gardenTreeA.position.set(0, 0.1, -7.9);
+        g.add(gardenTreeA);
+
+        const gardenTreeB = buildStylizedTree(mats, "gold", 0.7, seed + 359);
+        gardenTreeB.position.set(7.9, 0.1, -0.4);
+        g.add(gardenTreeB);
+
+        [
+          [-8.0, 7.8],
+          [8.0, -7.8],
+          [-8.0, -0.2],
+          [0.1, 8.0],
+        ].forEach(([x, z], index) => {
+          const hedge = buildShrubCluster(mats, seed + 370 + index);
+          hedge.scale.set(0.8, 0.65, 0.8);
+          hedge.position.set(x, 0.1, z);
+          g.add(hedge);
+        });
+      } else if (tier >= 3) {
+        // Mature districts use courtyard apartments until a housing block reaches Level 3.
         const yard = new THREE.Mesh(new THREE.BoxGeometry(17.8, 0.12, 17.8), mats.foliageOlive);
         yard.position.y = 0.08;
         g.add(yard);
@@ -2092,7 +2337,7 @@ export function buildFacilityBuilding(
         tree.position.set(-4.6, 0.1, 5.4);
         g.add(tree);
       } else {
-        // Cohesive 3-home neighborhood cul-de-sac block with lawn & trees
+        // Starter neighbourhood: three varied homes with a shared lawn and garden paths.
         const lawn = new THREE.Mesh(new THREE.BoxGeometry(18.6, 0.12, 18.6), mats.foliageOlive);
         lawn.position.y = 0.08;
         g.add(lawn);
@@ -2124,25 +2369,18 @@ export function buildFacilityBuilding(
         t2.position.set(2.4, 0.1, 6.2);
         g.add(t2);
       }
-      if (facilityLevel >= 2) {
+
+      if (facilityLevel === 2) {
         const annex = buildTownBuilding("flat_block", mats, seed + 83, 0.78);
         annex.position.set(4.9, 0.1, 4.9);
         g.add(annex);
+
         const pergola = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.18, 2.6), mats.woodTimber);
         pergola.position.set(-1.0, 2.2, 5.6);
         g.add(pergola);
       }
-      if (facilityLevel >= 3) {
-        const upperTower = buildTownBuilding("brick_tall", mats, seed + 101, 0.96);
-        upperTower.position.set(-4.6, 0.1, 4.6);
-        g.add(upperTower);
-        const roofCrown = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.45, 4.6), mats.monumentBrass);
-        roofCrown.position.set(-4.6, 11.4, 4.6);
-        g.add(roofCrown);
-      }
       break;
     }
-
     case "market": {
       // Corner neighborhood market terrace with 2 shopfronts, stalls & trees
       const plaza = new THREE.Mesh(new THREE.BoxGeometry(18.8, 0.12, 18.8), mats.plazaStone);
