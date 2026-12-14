@@ -2288,7 +2288,7 @@ export function buildFacilityBuilding(
           new THREE.BoxGeometry(1.55, 0.09, 4.15),
           mats.plazaStone
         );
-        pathA.position.set(-2.0, 0.13, -2.0);
+        pathA.position.set(-4.2, 0.13, -4.2);
         pathA.rotation.y = -Math.PI / 4;
         g.add(pathA);
 
@@ -2296,7 +2296,7 @@ export function buildFacilityBuilding(
           new THREE.BoxGeometry(1.45, 0.09, 4.0),
           mats.plazaStone
         );
-        pathB.position.set(2.0, 0.13, 2.0);
+        pathB.position.set(4.2, 0.13, 4.2);
         pathB.rotation.y = -Math.PI / 4;
         g.add(pathB);
 
