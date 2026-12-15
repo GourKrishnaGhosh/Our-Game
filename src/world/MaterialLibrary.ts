@@ -24,6 +24,9 @@ export interface StylizedMaterialSet {
   foliageLush: THREE.MeshStandardMaterial;
   foliageOlive: THREE.MeshStandardMaterial;
   foliageGold: THREE.MeshStandardMaterial;
+  canopyLush: THREE.MeshStandardMaterial;
+  canopyOlive: THREE.MeshStandardMaterial;
+  canopyGold: THREE.MeshStandardMaterial;
   protestCrimson: THREE.MeshStandardMaterial;
   monumentBrass: THREE.MeshStandardMaterial;
   crosswalkStripe: THREE.MeshStandardMaterial;
@@ -226,6 +229,8 @@ export function createStylizedMaterialSet(): StylizedMaterialSet {
     })
   );
 
+  // Existing foliage materials also texture park lawns and facility ground
+  // pads, so keep their grass surface unchanged.
   const foliageLush = track(
     new THREE.MeshStandardMaterial({
       map: atlas.grassMap,
@@ -256,6 +261,38 @@ export function createStylizedMaterialSet(): StylizedMaterialSet {
       color: "#C4A349",
       roughness: 0.78,
       metalness: 0.03,
+    })
+  );
+
+  // Canopy-only materials use leaf atlases; they are deliberately separate
+  // from foliageLush/Olive/Gold because those existing keys texture lawns.
+  const canopyLush = track(
+    new THREE.MeshStandardMaterial({
+      map: atlas.foliageLushMap,
+      bumpMap: atlas.foliageBump,
+      bumpScale: 0.035,
+      roughness: 0.9,
+      metalness: 0,
+    })
+  );
+
+  const canopyOlive = track(
+    new THREE.MeshStandardMaterial({
+      map: atlas.foliageOliveMap,
+      bumpMap: atlas.foliageBump,
+      bumpScale: 0.035,
+      roughness: 0.91,
+      metalness: 0,
+    })
+  );
+
+  const canopyGold = track(
+    new THREE.MeshStandardMaterial({
+      map: atlas.foliageGoldMap,
+      bumpMap: atlas.foliageBump,
+      bumpScale: 0.035,
+      roughness: 0.91,
+      metalness: 0,
     })
   );
 
@@ -329,6 +366,9 @@ export function createStylizedMaterialSet(): StylizedMaterialSet {
     foliageLush,
     foliageOlive,
     foliageGold,
+    canopyLush,
+    canopyOlive,
+    canopyGold,
     protestCrimson,
     monumentBrass,
     crosswalkStripe,

@@ -283,14 +283,64 @@ def build_fountain():
 
 def build_tree():
     clear_scene()
-    bk = make_mat("Bark", (0.42, 0.28, 0.17, 1.0), 0.0, 0.86)
-    l1 = make_mat("LeafOlive", (0.43, 0.53, 0.26, 1.0), 0.0, 0.80)
-    l2 = make_mat("LeafMidGreen", (0.35, 0.48, 0.24, 1.0), 0.0, 0.78)
-    add_cyl("Trunk", 0.18, 0.12, 1.15, (0.0, 0.0, 0.575), bk, 12)
-    add_cyl("C0", 1.25, 0.95, 1.35, (0.0, 0.0, 1.75), l1, 18)
-    add_cyl("C1", 0.88, 0.68, 1.05, (-0.65, 0.25, 1.50), l2, 16)
-    add_cyl("C2", 0.92, 0.72, 1.10, (0.62, -0.22, 1.55), l1, 16)
-    add_cyl("C3", 0.75, 0.55, 0.95, (0.08, -0.12, 2.40), l2, 16)
+    from mathutils import Vector
+
+    bark = make_mat("WarmBark", (0.25, 0.15, 0.08, 1.0), 0.0, 0.94)
+    deep = make_mat("DeepForestLeaves", (0.16, 0.34, 0.14, 1.0), 0.0, 0.92)
+    mid = make_mat("MidGreenLeaves", (0.24, 0.46, 0.17, 1.0), 0.0, 0.90)
+    sun = make_mat("SunlitLeaves", (0.39, 0.55, 0.20, 1.0), 0.0, 0.90)
+
+    # Blender uses Z-up here; export_glb converts the model to glTF Y-up.
+    def add_branch(name, start, end, radius_base, radius_tip, segments=10):
+        direction = Vector(end) - Vector(start)
+        length = direction.length
+        center = (Vector(start) + Vector(end)) * 0.5
+        obj = add_cyl(
+            name,
+            radius_base,
+            radius_tip,
+            length,
+            tuple(center),
+            bark,
+            segments,
+        )
+        obj.rotation_mode = "QUATERNION"
+        obj.rotation_quaternion = Vector((0.0, 0.0, 1.0)).rotation_difference(direction.normalized())
+
+    def add_leaf_cluster(name, center, scale, material, seed):
+        bpy.ops.mesh.primitive_ico_sphere_add(
+            subdivisions=2,
+            radius=1.0,
+            location=center,
+        )
+        obj = bpy.context.object
+        obj.name = name
+        obj.scale = scale
+        obj.data.materials.append(material)
+        # Tiny deterministic vertex offsets break the perfect-sphere silhouette.
+        for index, vertex in enumerate(obj.data.vertices):
+            variation = 1.0 + 0.035 * math.sin(seed * 1.7 + index * 2.31)
+            variation += 0.018 * math.cos(seed + index * 0.77)
+            vertex.co *= variation
+        obj.data.update()
+        for polygon in obj.data.polygons:
+            polygon.use_smooth = False
+
+    # Tapered trunk and five structural branches keep the crown connected.
+    add_branch("MainTrunk", (0.0, 0.0, 0.0), (0.02, 0.0, 2.55), 0.24, 0.105, 12)
+    add_branch("LeftBranch", (0.0, 0.0, 1.25), (-0.72, -0.12, 2.18), 0.125, 0.065, 9)
+    add_branch("RightBranch", (0.0, 0.0, 1.52), (0.76, 0.16, 2.22), 0.12, 0.062, 9)
+    add_branch("RearBranch", (0.01, 0.0, 1.72), (0.06, 0.62, 2.80), 0.105, 0.052, 8)
+    add_branch("FrontBranch", (0.0, 0.0, 1.65), (0.12, -0.57, 2.72), 0.10, 0.05, 8)
+
+    # Overlapping low-poly leaf masses produce a rounded, layered canopy.
+    add_leaf_cluster("CanopyCore", (0.00, 0.00, 2.72), (0.93, 0.90, 0.96), deep, 11)
+    add_leaf_cluster("CanopyLeft", (-0.78, -0.10, 2.36), (0.73, 0.72, 0.78), mid, 23)
+    add_leaf_cluster("CanopyRight", (0.76, 0.13, 2.39), (0.75, 0.72, 0.80), deep, 37)
+    add_leaf_cluster("CanopyRear", (0.02, 0.68, 2.37), (0.72, 0.70, 0.73), mid, 41)
+    add_leaf_cluster("CanopyFront", (0.08, -0.61, 2.34), (0.69, 0.68, 0.73), sun, 53)
+    add_leaf_cluster("CanopyTop", (0.05, 0.05, 3.55), (0.56, 0.56, 0.62), sun, 67)
+
     export_glb("tree_canopy.glb")
 
 
