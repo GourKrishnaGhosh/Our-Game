@@ -143,6 +143,7 @@ export interface CityBlock {
   hasBusLane: boolean;
   hasTramTrack: boolean;
   hasProtest: boolean;
+  damaged?: boolean;
   monumentId?: string;
 }
 
@@ -300,6 +301,9 @@ export interface CityRegionState {
   contracts: CivicContract[];
   chronicle: ChronicleEntry[];
   councilHistory?: CouncilTurnRecord[];
+  coreMeters: CoreFourMeters;
+  recoveryTurnRequired: boolean;
+  simSeed: number;
 }
 
 export interface GovernorProfile {
@@ -310,11 +314,332 @@ export interface GovernorProfile {
 }
 
 export interface LivingRealmSave {
-  version: 2;
+  version: 2 | 3;
   activeRegionId: RegionId;
   governor: GovernorProfile;
   quota: DailyQuotaState;
   judgeDemoMode: boolean;
   regions: Record<RegionId, CityRegionState>;
+  playerWallet: PlayerWalletState;
   lastSavedAt: number;
+}
+
+// ============================================================================
+// Stage 2: Three-Advisor Single-Call Deliberation Contract
+// ============================================================================
+
+export type CoreMeterKey = "environment" | "publicHealth" | "prosperity" | "order";
+
+export interface CoreFourMeters {
+  environment: number;
+  publicHealth: number;
+  prosperity: number;
+  order: number;
+}
+
+export type CouncilAdvisorId = "guild" | "commons" | "directorate";
+
+export type DeliberationSource = "gemini" | "cache" | "offline_fallback";
+
+export type DilemmaCategory =
+  | "infrastructure"
+  | "healthcare"
+  | "environment"
+  | "economy"
+  | "governance"
+  | "water"
+  | "energy"
+  | "transit"
+  | "housing"
+  | "security";
+
+export interface CouncilRewardInput {
+  category: DilemmaCategory;
+  difficulty: 1 | 2 | 3;
+  estimatedCost: number;
+  recurringUpkeepImpact: number;
+}
+
+export interface CouncilSecondaryEffects {
+  constructFacility?: FacilityType;
+  weatherShift?: WeatherType | "unchanged";
+  cashProjectCost?: number;
+}
+
+export interface CouncilOption {
+  id: string;
+  advisorId: CouncilAdvisorId;
+  label: string;
+  explanation: string;
+  chronicleSnippet: string;
+  meterDeltas: CoreFourMeters;
+  secondaryEffects?: CouncilSecondaryEffects;
+  rewardInput: CouncilRewardInput;
+}
+
+export interface CouncilAdvisor {
+  id: CouncilAdvisorId;
+  name: string;
+  perspective: string;
+  socraticQuestions: string[];
+  options: [CouncilOption, CouncilOption, CouncilOption, CouncilOption];
+}
+
+export interface BoundedWorldSnapshot {
+  regionId: RegionId;
+  regionName: string;
+  tier: CityTier;
+  dayCount: number;
+  coreMeters: CoreFourMeters;
+  treasuryCash: number;
+  populationTotal: number;
+  employedTotal: number;
+  waterSurplus: number;
+  powerSurplus: number;
+  pollution: number;
+  publicHealthEnv: number;
+  floodRisk: number;
+  weather: WeatherType;
+  upgrades: DistrictUpgrades;
+  facilityCounts: Partial<Record<Exclude<FacilityType, "none">, number>>;
+  recentChronicle: Array<{
+    day: number;
+    kind: ChronicleEntry["kind"];
+    chosenStance: string;
+    consequenceSummary: string;
+  }>;
+}
+
+export interface CouncilDeliberationPackage {
+  deliberationId: string;
+  schemaVersion: 2;
+  question: string;
+  normalizedQuestion: string;
+  contextKey: string;
+  councilContext: string;
+  situationSummary: string;
+  chronicleEcho: string | null;
+  source: DeliberationSource;
+  offlineMode: boolean;
+  offlineReason?: string;
+  createdAt: number;
+  advisors: [CouncilAdvisor, CouncilAdvisor, CouncilAdvisor];
+}
+
+// ============================================================================
+// Stage 3 Preparation Interfaces (Contracts Only — Not Implemented in Stage 2)
+// ============================================================================
+
+export interface CouncilSelectionInput {
+  deliberationId: string;
+  selections: Record<CouncilAdvisorId, string>;
+}
+
+export interface MeterResolutionResult {
+  before: CoreFourMeters;
+  combinedRawDeltas: CoreFourMeters;
+  afterBaseClamp: CoreFourMeters;
+  afterSynergy: CoreFourMeters;
+  afterDisasters: CoreFourMeters;
+}
+
+export interface SynergyEvaluationResult {
+  eligible: boolean;
+  bonusPerMeter: number;
+  netDeltaTotal: number;
+  minIndividualDelta: number;
+  deltaSpread: number;
+  minBaseMeterAfter: number;
+  reason: string;
+}
+
+export interface DisasterRiskRoll {
+  meter: Exclude<CoreMeterKey, "prosperity">;
+  meterValue: number;
+  probability: number;
+  roll: number;
+  triggered: boolean;
+  disasterKind: "ecological" | "health" | "civic";
+}
+
+export interface DisasterEvaluationResult {
+  seedUsed: number;
+  riskRolls: DisasterRiskRoll[];
+  compoundCollapseTriggered: boolean;
+  severity: 0 | 1 | 2 | 3;
+  damagedParcels: Array<{ row: number; col: number; facility: FacilityType }>;
+  recoveryTurnRequired: boolean;
+}
+
+export interface PlayerRewardBreakdown {
+  baseReward: number;
+  difficultyMultiplier: number;
+  economicMultiplier: number;
+  effortCostComponent: number;
+  synergyBonus: number;
+  collapsePenaltyMultiplier: number;
+  finalReward: number;
+  reasonCode:
+    | "STANDARD_PAYOUT"
+    | "FLOOR_APPLIED"
+    | "CAP_APPLIED"
+    | "COLLAPSE_REDUCED"
+    | "REJECTED_DUPLICATE"
+    | "REJECTED_INVALID";
+}
+
+export interface RewardLedgerEntry {
+  deliberationId: string;
+  day: number;
+  amount: number;
+  reasonCode: PlayerRewardBreakdown["reasonCode"];
+  timestamp: number;
+}
+
+export interface PlayerWalletState {
+  balance: number;
+  totalEarned: number;
+  completedDeliberationIds: string[];
+  ledger: RewardLedgerEntry[];
+}
+
+export interface ChronicleTransactionRecord {
+  entryId: string;
+  deliberationId: string;
+  question: string;
+  selectedOptionLabels: Record<CouncilAdvisorId, string>;
+  meterDeltaSummary: CoreFourMeters;
+  synergyTriggered: boolean;
+  disasterSummary: string | null;
+  playerRewardEarned: number;
+  treasuryCashDelta: number;
+}
+
+export interface AppliedSimulationChange {
+  kind:
+    | "meter"
+    | "treasury"
+    | "wallet"
+    | "facility_built"
+    | "facility_damaged"
+    | "weather"
+    | "synergy"
+    | "crisis"
+    | "collapse"
+    | "recovery"
+    | "legacy_metric"
+    | "deferred";
+  label: string;
+  detail: string;
+  deltaText?: string;
+  tone: "positive" | "negative" | "neutral" | "warning";
+}
+
+export type CouncilSpeakerRole = "player" | CouncilAdvisorId;
+
+export interface CouncilConversationTurn {
+  id: string;
+  turnIndex: number;
+  speaker: CouncilSpeakerRole;
+  speakerName: string;
+  message: string;
+  followUpQuestion?: string;
+  suggestedReplies?: string[];
+  selectedReplyLabel?: string;
+  source: DeliberationSource;
+  createdAt: number;
+}
+
+export type CouncilSessionPhase = "question" | "dialogue" | "options" | "resolved";
+
+export interface CouncilBudgetState {
+  targetCalls: number;
+  maxCalls: number;
+  geminiCallsUsed: number;
+  offlineFallbackCount: number;
+  budgetExhausted: boolean;
+}
+
+export interface CouncilResolutionNarrative {
+  source: "gemini" | "local_fallback";
+  recommendation: string;
+  summary: string;
+  nextStep: string;
+  offlineDisclosure?: string;
+  generatedAt: number;
+}
+
+export interface CouncilActiveSession {
+  sessionId: string;
+  regionId: RegionId;
+  phase: CouncilSessionPhase;
+  question: string;
+  activeAdvisorIndex: number;
+  turns: CouncilConversationTurn[];
+  budget: CouncilBudgetState;
+  offlineMode: boolean;
+  offlineReason?: string;
+  deliberationPackage: CouncilDeliberationPackage | null;
+  selections: Partial<Record<CouncilAdvisorId, string>>;
+  resolutionResult: DeliberationResolutionResult | null;
+  narrative: CouncilResolutionNarrative | null;
+  updatedAt: number;
+}
+
+export interface DeliberationResolutionResult {
+  ok: boolean;
+  error?: string;
+  save: LivingRealmSave;
+  meters?: MeterResolutionResult;
+  synergy?: SynergyEvaluationResult;
+  disasters?: DisasterEvaluationResult;
+  reward?: PlayerRewardBreakdown;
+  chronicleRecord?: ChronicleTransactionRecord;
+  appliedChanges?: AppliedSimulationChange[];
+  narrative?: CouncilResolutionNarrative;
+}
+
+export interface Stage3SaveMigrationSpec {
+  targetVersion: 3;
+  defaultCoreMeters: CoreFourMeters;
+  defaultPlayerWallet: PlayerWalletState;
+  defaultSimSeedDerivation: (regionId: RegionId, createdAt: number) => number;
+}
+
+export interface CouncilResolveApiResponse {
+  ok: boolean;
+  error?: string;
+  code?: string;
+  deliberationId: string;
+  validatedSelections?: Record<CouncilAdvisorId, string>;
+  resolution?: DeliberationResolutionResult;
+  narrative?: CouncilResolutionNarrative;
+  budget?: CouncilBudgetState;
+}
+
+export interface CouncilTurnApiResponse {
+  ok: boolean;
+  error?: string;
+  code?: string;
+  retryAfterSec?: number;
+  sessionId: string;
+  advisorId: CouncilAdvisorId;
+  advisorName: string;
+  statement: string;
+  followUpQuestion: string;
+  suggestedReplies: string[];
+  readyForOptions: boolean;
+  source: DeliberationSource;
+  offlineMode: boolean;
+  offlineReason?: string;
+  budget: CouncilBudgetState;
+}
+
+export interface CouncilNarrateApiResponse {
+  ok: boolean;
+  error?: string;
+  code?: string;
+  deliberationId: string;
+  narrative?: CouncilResolutionNarrative;
+  budget?: CouncilBudgetState;
 }

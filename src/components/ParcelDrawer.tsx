@@ -5,6 +5,7 @@ import {
   ChevronUp,
   Crosshair,
   Trash2,
+  Wrench,
   X,
 } from "lucide-react";
 import {
@@ -12,6 +13,7 @@ import {
   FACILITY_CATALOG,
   getFacilityLevelStats,
   getFacilityOperationalReport,
+  getFacilityRepairCost,
   MAX_BUILDING_LEVEL,
   validateFacilityConstruction,
   validateFacilityUpgrade,
@@ -77,6 +79,7 @@ interface ParcelDrawerProps {
   onSelectBlueprint: (facility: Exclude<FacilityType, "none">) => void;
   onBuild: (facility: Exclude<FacilityType, "none">) => void;
   onUpgrade: () => void;
+  onRepair: () => void;
   onDemolish: () => void;
   onCompleteContract: (contractId: string) => void;
   onFocusParcel: (row: number, col: number) => void;
@@ -88,6 +91,8 @@ function formatStatusLabel(status: string): string {
   switch (status) {
     case "operational":
       return "Operational";
+    case "damaged":
+      return "Damaged (50% Output)";
     case "understaffed":
       return "Needs Skilled Staff";
     case "brownout":
@@ -109,6 +114,7 @@ export function ParcelDrawer({
   onSelectBlueprint,
   onBuild,
   onUpgrade,
+  onRepair,
   onDemolish,
   onCompleteContract,
   onFocusParcel,
@@ -161,6 +167,12 @@ export function ParcelDrawer({
     (c) => c.row === block.row && c.col === block.col
   );
 
+  const repairCost =
+    block.facility !== "none" && block.damaged
+      ? getFacilityRepairCost(block.facility)
+      : 0;
+  const canAffordRepair = region.metrics.cash >= repairCost;
+
   const headerTitle =
     block.quarter === "civic_square"
       ? "Town Square"
@@ -185,7 +197,9 @@ export function ParcelDrawer({
       : occupiedSpec
         ? operationalReport.operationalStatus === "operational"
           ? "text-emerald-300"
-          : "text-amber-300"
+          : operationalReport.operationalStatus === "damaged"
+            ? "text-rose-300"
+            : "text-amber-300"
         : "text-sky-300";
 
   const mainStats: string[] = [];
@@ -272,9 +286,27 @@ export function ParcelDrawer({
           </div>
 
           {operationalReport.shortfallNotes[0] && (
-            <p className="text-[11px] text-amber-200">
+            <p className={`text-[11px] ${block.damaged ? "text-rose-200" : "text-amber-200"}`}>
               {operationalReport.shortfallNotes[0]}
             </p>
+          )}
+
+          {block.damaged && (
+            <div className="space-y-1">
+              <button
+                type="button"
+                disabled={!canAffordRepair}
+                onClick={onRepair}
+                className="w-full flex items-center justify-center gap-1.5 py-2 px-3 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:bg-slate-800 disabled:text-stone-400 text-slate-950 font-semibold text-xs transition"
+              >
+                <Wrench className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  {canAffordRepair
+                    ? `Repair Facility ($${repairCost})`
+                    : `Repair Needs $${repairCost} (Short $${repairCost - region.metrics.cash})`}
+                </span>
+              </button>
+            </div>
           )}
 
           {/* Primary Actions */}

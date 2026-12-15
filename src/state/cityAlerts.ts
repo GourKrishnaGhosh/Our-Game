@@ -26,7 +26,24 @@ export function deriveCityAlerts(
     );
   const waterSurplus = services.waterSupply - services.waterDemand;
   const powerSurplus = services.powerSupply - services.powerDemand;
+  const damagedCount = region.grid.filter((b) => b.unlocked && b.damaged).length;
 
+  if (region.recoveryTurnRequired) {
+    alerts.push({
+      id: "recovery_required",
+      severity: "critical",
+      label: "Recovery Turn",
+      detail: "Multiple core meters dropped below 25. Stabilize meters via Council before Synergy returns.",
+    });
+  }
+  if (damagedCount > 0) {
+    alerts.push({
+      id: "damaged_facilities",
+      severity: "critical",
+      label: `${damagedCount} Damaged`,
+      detail: `${damagedCount} ${damagedCount === 1 ? "facility is" : "facilities are"} running at 50% output until repaired.`,
+    });
+  }
   if (powerSurplus < 0) {
     alerts.push({
       id: "power_deficit",

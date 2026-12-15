@@ -63,6 +63,9 @@ export function ChronicleModal({
                 </div>
                 <div className="font-semibold text-stone-100">{entry.chosenStance}</div>
                 <div className="text-[11px] text-stone-300">{entry.consequenceSummary}</div>
+                {entry.kind === "decree" && entry.advisorPushback && (
+                  <div className="text-[11px] text-stone-400">{entry.advisorPushback}</div>
+                )}
                 {entry.erectedMonument && (
                   <div className="text-[11px] text-amber-200">
                     Monument Built: {entry.erectedMonument.title}

@@ -2,6 +2,7 @@ import type {
   BuildingLevel,
   CityRegionState,
   CityTier,
+  CoreFourMeters,
   CoreMetrics,
   EnvironmentState,
   FacilityType,
@@ -11,6 +12,7 @@ import type {
 
 export type FacilityOperationalStatus =
   | "operational"
+  | "damaged"
   | "understaffed"
   | "brownout"
   | "water_shortage"
@@ -42,6 +44,8 @@ export interface GraphicsBuildingEntity {
   constructionStatus: BuildingConstructionStatus;
   operationalStatus: FacilityOperationalStatus;
   efficiencyPct: number;
+  damaged: boolean;
+  buildingCondition: "healthy" | "damaged";
   hasSolarRoof: boolean;
   monumentId?: string;
   /** Semantic asset key decoupled from specific model filenames */
@@ -116,6 +120,12 @@ export interface GraphicsWorldContractSnapshot {
   dayCount: number;
   environment: EnvironmentState;
   metrics: CoreMetrics;
+  coreMeters: CoreFourMeters;
+  skyState: "clear" | "hazy" | "smog" | "storm" | "crisis";
+  foliageHealth: "thriving" | "stressed" | "wilted";
+  activeDisaster: "none" | "ecological" | "health" | "civic" | "compound_collapse";
+  recoveryActive: boolean;
+  pollution: number;
   buildings: GraphicsBuildingEntity[];
   vehicles: GraphicsVehicleEntity[];
   citizens: GraphicsWorkerCitizenEntity[];

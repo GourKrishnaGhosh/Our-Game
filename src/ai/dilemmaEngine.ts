@@ -1,17 +1,42 @@
 import type {
+  AppliedSimulationChange,
   CityRegionState,
+  CoreFourMeters,
   CoreMetrics,
+  CouncilAdvisorId,
+  CouncilBudgetState,
+  CouncilConversationTurn,
+  CouncilDeliberationPackage,
+  CouncilNarrateApiResponse,
+  CouncilResolveApiResponse,
+  CouncilTurnApiResponse,
   CouncilTurnRecord,
+  DeliberationResolutionResult,
   EnvironmentState,
   FacilityType,
   FactionId,
   GovernorProfile,
+  LivingRealmSave,
   MissionCategory,
   MissionConditionType,
   UpgradeCategory,
   WeatherType,
   WorldCommand,
 } from "../types/city";
+import { resolveCouncilDeliberation } from "../state/cityStore";
+import {
+  buildBoundedWorldSnapshot,
+  CouncilBudgetStateSchema,
+  CouncilDeliberationPackageSchema,
+  CouncilResolutionNarrativeSchema,
+  validateAndSanitizePlayerResponse,
+  validateAndSanitizeQuestion,
+} from "./deliberationSchema";
+import {
+  buildOfflineCouncilPackage,
+  buildOfflineResolutionNarrative,
+  generateOfflineAdvisorTurn,
+} from "./offlineCouncilDeck";
 
 export interface AdvisorPerspective {
   factionId: FactionId;
@@ -729,5 +754,624 @@ export async function generateCouncilDilemma(
     };
   } catch {
     return fallback;
+  }
+}
+
+export interface CouncilDeliberationResult {
+  ok: boolean;
+  pkg?: CouncilDeliberationPackage;
+  sessionId?: string;
+  budget?: CouncilBudgetState;
+  error?: string;
+  code?: string;
+  retryAfterSec?: number;
+}
+
+export function createDefaultCouncilBudget(): CouncilBudgetState {
+  return {
+    targetCalls: 5,
+    maxCalls: 10,
+    geminiCallsUsed: 0,
+    offlineFallbackCount: 0,
+    budgetExhausted: false,
+  };
+}
+
+function countZeroBits(bytes: Uint8Array): number {
+  let bits = 0;
+  for (const b of bytes) {
+    if (b === 0) {
+      bits += 8;
+      continue;
+    }
+    for (let bit = 7; bit >= 0; bit--) {
+      if ((b & (1 << bit)) === 0) bits++;
+      else return bits;
+    }
+  }
+  return bits;
+}
+
+async function solveChallengePow(nonce: string, difficulty: number): Promise<string> {
+  const encoder = new TextEncoder();
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle) {
+    throw new Error("WebCrypto unavailable for bot challenge verification");
+  }
+  for (let i = 0; i < 500_000; i++) {
+    const candidate = String(i);
+    const buf = await subtle.digest("SHA-256", encoder.encode(`${nonce}:${candidate}`));
+    if (countZeroBits(new Uint8Array(buf)) >= difficulty) {
+      return candidate;
+    }
+  }
+  throw new Error("Unable to solve verification challenge");
+}
+
+async function ensureCouncilSession(baseUrl = ""): Promise<boolean> {
+  try {
+    const chRes = await fetch(`${baseUrl}/api/council/challenge`, {
+      credentials: "include",
+    });
+    if (!chRes.ok) return false;
+    const ch = (await chRes.json()) as {
+      challengeId: string;
+      nonce: string;
+      difficulty: number;
+      expiresAt: number;
+      signature: string;
+    };
+    const solution = await solveChallengePow(ch.nonce, ch.difficulty);
+    const sessRes = await fetch(`${baseUrl}/api/council/session`, {
+      method: "POST",
+      credentials: "include",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Requested-With": "XMLHttpRequest",
+      },
+      body: JSON.stringify({
+        challengeId: ch.challengeId,
+        nonce: ch.nonce,
+        difficulty: ch.difficulty,
+        expiresAt: ch.expiresAt,
+        signature: ch.signature,
+        solution,
+      }),
+    });
+    return sessRes.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function requestCouncilTurn(params: {
+  sessionId?: string;
+  question: string;
+  advisorId: CouncilAdvisorId;
+  turns: CouncilConversationTurn[];
+  playerResponse?: string;
+  region: CityRegionState;
+  coreMeters?: CoreFourMeters;
+  budget?: CouncilBudgetState;
+  forceOffline?: boolean;
+  baseUrl?: string;
+}): Promise<CouncilTurnApiResponse> {
+  const {
+    sessionId: rawSessionId,
+    question,
+    advisorId,
+    turns,
+    playerResponse,
+    region,
+    coreMeters,
+    budget: prevBudget,
+    forceOffline = false,
+    baseUrl = "",
+  } = params;
+
+  const sessionId =
+    rawSessionId?.trim() || `csess_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const baseBudget = prevBudget ?? createDefaultCouncilBudget();
+  const worldSnapshot = buildBoundedWorldSnapshot(region, coreMeters);
+
+  const qCheck = validateAndSanitizeQuestion(question);
+  if (!qCheck.ok) {
+    return {
+      ok: false,
+      error: qCheck.error,
+      code: "INVALID_QUESTION",
+      sessionId,
+      advisorId,
+      advisorName:
+        advisorId === "guild"
+          ? "The Guild"
+          : advisorId === "commons"
+            ? "The Commons"
+            : "The Directorate",
+      statement: "",
+      followUpQuestion: "",
+      suggestedReplies: [],
+      readyForOptions: false,
+      source: "offline_fallback",
+      offlineMode: true,
+      budget: baseBudget,
+    };
+  }
+
+  let cleanPlayerReply: string | undefined;
+  if (playerResponse !== undefined && playerResponse.trim().length > 0) {
+    const rCheck = validateAndSanitizePlayerResponse(playerResponse);
+    if (!rCheck.ok) {
+      return {
+        ok: false,
+        error: rCheck.error,
+        code: "INVALID_PLAYER_RESPONSE",
+        sessionId,
+        advisorId,
+        advisorName:
+          advisorId === "guild"
+            ? "The Guild"
+            : advisorId === "commons"
+              ? "The Commons"
+              : "The Directorate",
+        statement: "",
+        followUpQuestion: "",
+        suggestedReplies: [],
+        readyForOptions: false,
+        source: "offline_fallback",
+        offlineMode: true,
+        budget: baseBudget,
+      };
+    }
+    cleanPlayerReply = rCheck.response;
+  }
+
+  const localTurnFallback = (reason: string): CouncilTurnApiResponse => {
+    const nextBudget: CouncilBudgetState = {
+      ...baseBudget,
+      offlineFallbackCount: baseBudget.offlineFallbackCount + 1,
+      budgetExhausted: baseBudget.geminiCallsUsed >= baseBudget.maxCalls,
+    };
+    return generateOfflineAdvisorTurn({
+      sessionId,
+      question: qCheck.question,
+      advisorId,
+      turns,
+      playerResponse: cleanPlayerReply,
+      snapshot: worldSnapshot,
+      offlineReason: reason,
+      budget: nextBudget,
+    });
+  };
+
+  if (forceOffline || baseBudget.geminiCallsUsed >= baseBudget.maxCalls) {
+    return localTurnFallback(
+      forceOffline
+        ? "Offline Council Mode active — continuing conversation locally with your saved context."
+        : `Session Gemini ceiling (${baseBudget.maxCalls}/${baseBudget.maxCalls}) reached — continuing in Offline Council Mode.`
+    );
+  }
+
+  const postTurn = () =>
+    fetch(`${baseUrl}/api/council/turn`, {
+      method: "POST",
+      credentials: "include",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Requested-With": "XMLHttpRequest",
+      },
+      body: JSON.stringify({
+        sessionId,
+        question: qCheck.question,
+        advisorId,
+        turns: turns.slice(-16),
+        playerResponse: cleanPlayerReply,
+        worldSnapshot,
+      }),
+    });
+
+  try {
+    let res = await postTurn();
+    if (res.status === 401) {
+      const initialized = await ensureCouncilSession(baseUrl);
+      if (initialized) {
+        res = await postTurn();
+      }
+    }
+
+    if (res.status === 429 || res.status === 400 || res.status === 403 || res.status === 401) {
+      const errBody = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        code?: string;
+        retryAfterSec?: number;
+      };
+      // Mid-session rate-limit or transient cooldown shouldn't trap user progress if explicitly rate-limited:
+      // surface clear error for 400/403/429 so rate-limit tests & warnings work, or let user switch offline.
+      return {
+        ok: false,
+        error: errBody.error || `Request rejected (HTTP ${res.status}).`,
+        code: errBody.code,
+        retryAfterSec: errBody.retryAfterSec,
+        sessionId,
+        advisorId,
+        advisorName:
+          advisorId === "guild"
+            ? "The Guild"
+            : advisorId === "commons"
+              ? "The Commons"
+              : "The Directorate",
+        statement: "",
+        followUpQuestion: "",
+        suggestedReplies: [],
+        readyForOptions: false,
+        source: "offline_fallback",
+        offlineMode: true,
+        budget: baseBudget,
+      };
+    }
+
+    if (!res.ok) {
+      return localTurnFallback(
+        `Council turn server returned HTTP ${res.status} — switched seamlessly to Offline Council Mode.`
+      );
+    }
+
+    const rawJson = (await res.json()) as Partial<CouncilTurnApiResponse>;
+    if (!rawJson?.ok || !rawJson.statement || !rawJson.followUpQuestion) {
+      return localTurnFallback(
+        "Council turn response was incomplete — switched seamlessly to Offline Council Mode."
+      );
+    }
+
+    const parsedBudget = CouncilBudgetStateSchema.safeParse(rawJson.budget);
+    return {
+      ok: true,
+      sessionId: rawJson.sessionId ?? sessionId,
+      advisorId: rawJson.advisorId ?? advisorId,
+      advisorName:
+        rawJson.advisorName ??
+        (advisorId === "guild"
+          ? "The Guild"
+          : advisorId === "commons"
+            ? "The Commons"
+            : "The Directorate"),
+      statement: rawJson.statement,
+      followUpQuestion: rawJson.followUpQuestion,
+      suggestedReplies: Array.isArray(rawJson.suggestedReplies)
+        ? rawJson.suggestedReplies.slice(0, 3)
+        : [],
+      readyForOptions: Boolean(rawJson.readyForOptions),
+      source: rawJson.source ?? "gemini",
+      offlineMode: Boolean(rawJson.offlineMode),
+      offlineReason: rawJson.offlineReason,
+      budget: parsedBudget.success ? parsedBudget.data : baseBudget,
+    };
+  } catch {
+    return localTurnFallback(
+      "Connection to Council server interrupted — continuing seamlessly in Offline Council Mode."
+    );
+  }
+}
+
+export async function requestCouncilDeliberation(params: {
+  question: string;
+  region: CityRegionState;
+  coreMeters?: CoreFourMeters;
+  sessionId?: string;
+  turns?: CouncilConversationTurn[];
+  budget?: CouncilBudgetState;
+  forceOffline?: boolean;
+  baseUrl?: string;
+}): Promise<CouncilDeliberationResult> {
+  const {
+    question,
+    region,
+    coreMeters,
+    sessionId,
+    turns = [],
+    budget: prevBudget,
+    forceOffline = false,
+    baseUrl = "",
+  } = params;
+  const qCheck = validateAndSanitizeQuestion(question);
+  if (!qCheck.ok) {
+    return {
+      ok: false,
+      error: qCheck.error,
+      code: "INVALID_QUESTION",
+    };
+  }
+
+  const worldSnapshot = buildBoundedWorldSnapshot(region, coreMeters);
+  const baseBudget = prevBudget ?? createDefaultCouncilBudget();
+
+  const makeLocalResult = (reason: string): CouncilDeliberationResult => ({
+    ok: true,
+    sessionId,
+    budget: {
+      ...baseBudget,
+      offlineFallbackCount: baseBudget.offlineFallbackCount + 1,
+      budgetExhausted: baseBudget.geminiCallsUsed >= baseBudget.maxCalls,
+    },
+    pkg: buildOfflineCouncilPackage({
+      question: qCheck.question,
+      snapshot: worldSnapshot,
+      turns,
+      deliberationId: `delib_local_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      offlineReason: reason,
+    }),
+  });
+
+  if (forceOffline) {
+    return makeLocalResult(
+      "Offline Council Mode active — generated 12 context-aware options locally from your conversation."
+    );
+  }
+
+  const postDeliberate = () =>
+    fetch(`${baseUrl}/api/council/deliberate`, {
+      method: "POST",
+      credentials: "include",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Requested-With": "XMLHttpRequest",
+      },
+      body: JSON.stringify({
+        sessionId,
+        question: qCheck.question,
+        turns: turns.length > 0 ? turns.slice(-16) : undefined,
+        worldSnapshot,
+      }),
+    });
+
+  try {
+    let res = await postDeliberate();
+
+    if (res.status === 401) {
+      const initialized = await ensureCouncilSession(baseUrl);
+      if (initialized) {
+        res = await postDeliberate();
+      }
+    }
+
+    if (res.status === 429 || res.status === 400 || res.status === 403 || res.status === 401) {
+      const errBody = (await res.json().catch(() => ({}))) as {
+        error?: string;
+        code?: string;
+        retryAfterSec?: number;
+      };
+      return {
+        ok: false,
+        error: errBody.error || `Request rejected (HTTP ${res.status}).`,
+        code: errBody.code,
+        retryAfterSec: errBody.retryAfterSec,
+      };
+    }
+
+    if (!res.ok) {
+      return makeLocalResult(
+        `Server returned HTTP ${res.status} — serving Offline Council Mode.`
+      );
+    }
+
+    const rawJson = (await res.json()) as Record<string, unknown>;
+    const parsed = CouncilDeliberationPackageSchema.safeParse(rawJson);
+    if (!parsed.success) {
+      return makeLocalResult(
+        "Invalid server response schema — serving Offline Council Mode."
+      );
+    }
+
+    const parsedBudget = CouncilBudgetStateSchema.safeParse(rawJson.budget);
+    return {
+      ok: true,
+      pkg: parsed.data,
+      sessionId: typeof rawJson.sessionId === "string" ? rawJson.sessionId : sessionId,
+      budget: parsedBudget.success ? parsedBudget.data : baseBudget,
+    };
+  } catch {
+    return makeLocalResult(
+      "Council endpoint unreachable — serving Offline Council Mode."
+    );
+  }
+}
+
+export async function requestCouncilResolution(params: {
+  save: LivingRealmSave;
+  pkg: CouncilDeliberationPackage;
+  selections: Record<CouncilAdvisorId, string>;
+  sessionId?: string;
+  baseUrl?: string;
+}): Promise<CouncilResolveApiResponse> {
+  const { save, pkg, selections, sessionId, baseUrl = "" } = params;
+
+  if (pkg.deliberationId.startsWith("delib_local_")) {
+    const localResolution = resolveCouncilDeliberation(save, pkg, {
+      deliberationId: pkg.deliberationId,
+      selections,
+    });
+    return {
+      ok: localResolution.ok,
+      error: localResolution.error,
+      code: localResolution.reward?.reasonCode,
+      deliberationId: pkg.deliberationId,
+      validatedSelections: selections,
+      resolution: localResolution,
+    };
+  }
+
+  try {
+    const res = await fetch(`${baseUrl}/api/council/resolve`, {
+      method: "POST",
+      credentials: "include",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Requested-With": "XMLHttpRequest",
+      },
+      body: JSON.stringify({
+        deliberationId: pkg.deliberationId,
+        sessionId,
+        selections,
+        save,
+      }),
+    });
+
+    const json = (await res.json().catch(() => ({}))) as Partial<CouncilResolveApiResponse>;
+
+    if (!res.ok) {
+      return {
+        ok: false,
+        deliberationId: pkg.deliberationId,
+        error: json.error || `Council resolution rejected (HTTP ${res.status}).`,
+        code: json.code || `HTTP_${res.status}`,
+      };
+    }
+
+    if (!json.ok || !json.resolution) {
+      return {
+        ok: false,
+        deliberationId: pkg.deliberationId,
+        error: json.error || "Invalid council resolution response from server.",
+        code: json.code || "INVALID_RESPONSE",
+      };
+    }
+
+    return {
+      ok: true,
+      deliberationId: pkg.deliberationId,
+      validatedSelections: json.validatedSelections ?? selections,
+      resolution: json.resolution,
+    };
+  } catch {
+    if (pkg.offlineMode) {
+      const fallbackRes = resolveCouncilDeliberation(save, pkg, {
+        deliberationId: pkg.deliberationId,
+        selections,
+      });
+      return {
+        ok: fallbackRes.ok,
+        error: fallbackRes.error,
+        code: fallbackRes.reward?.reasonCode,
+        deliberationId: pkg.deliberationId,
+        validatedSelections: selections,
+        resolution: fallbackRes,
+      };
+    }
+    return {
+      ok: false,
+      deliberationId: pkg.deliberationId,
+      error: "Unable to reach council resolution server.",
+      code: "NETWORK_UNREACHABLE",
+    };
+  }
+}
+
+export async function requestCouncilNarrative(params: {
+  deliberationId: string;
+  sessionId?: string;
+  question: string;
+  turns: CouncilConversationTurn[];
+  selectedOptions: Record<CouncilAdvisorId, string>;
+  appliedChanges: AppliedSimulationChange[];
+  resolution: DeliberationResolutionResult;
+  regionName: string;
+  budget?: CouncilBudgetState;
+  forceOffline?: boolean;
+  baseUrl?: string;
+}): Promise<CouncilNarrateApiResponse> {
+  const {
+    deliberationId,
+    sessionId,
+    question,
+    turns,
+    selectedOptions,
+    appliedChanges,
+    resolution,
+    regionName,
+    budget: prevBudget,
+    forceOffline = false,
+    baseUrl = "",
+  } = params;
+
+  const baseBudget = prevBudget ?? createDefaultCouncilBudget();
+
+  const buildLocalNarrate = (reason: string): CouncilNarrateApiResponse => {
+    const nextBudget: CouncilBudgetState = {
+      ...baseBudget,
+      offlineFallbackCount: baseBudget.offlineFallbackCount + 1,
+      budgetExhausted: baseBudget.geminiCallsUsed >= baseBudget.maxCalls,
+    };
+    const narrative = buildOfflineResolutionNarrative({
+      question,
+      turns,
+      selectedOptions,
+      appliedChanges,
+      resolution,
+      regionName,
+      offlineReason: reason,
+    });
+    return {
+      ok: true,
+      deliberationId,
+      narrative,
+      budget: nextBudget,
+    };
+  };
+
+  // Local-only deliberations don't exist on the server; explain locally without re-running simulation.
+  if (
+    forceOffline ||
+    deliberationId.startsWith("delib_local_") ||
+    baseBudget.geminiCallsUsed >= baseBudget.maxCalls
+  ) {
+    return buildLocalNarrate(
+      deliberationId.startsWith("delib_local_")
+        ? "Offline Council Mode active — resolution summary generated locally from committed results (not Gemini)."
+        : forceOffline
+          ? "Offline Council Mode active — summary generated locally from committed results."
+          : `Session Gemini ceiling (${baseBudget.maxCalls}/${baseBudget.maxCalls}) reached — summary generated locally from committed results.`
+    );
+  }
+
+  try {
+    const res = await fetch(`${baseUrl}/api/council/narrate`, {
+      method: "POST",
+      credentials: "include",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Requested-With": "XMLHttpRequest",
+      },
+      body: JSON.stringify({
+        deliberationId,
+        sessionId,
+        turns: turns.slice(-16),
+      }),
+    });
+
+    if (!res.ok) {
+      return buildLocalNarrate(
+        `Narrative endpoint returned HTTP ${res.status} — generated factual summary locally from committed results.`
+      );
+    }
+
+    const json = (await res.json()) as Partial<CouncilNarrateApiResponse>;
+    const parsedNarrative = CouncilResolutionNarrativeSchema.safeParse(json.narrative);
+    if (!json.ok || !parsedNarrative.success) {
+      return buildLocalNarrate(
+        "Narrative response failed schema check — generated factual summary locally."
+      );
+    }
+
+    const parsedBudget = CouncilBudgetStateSchema.safeParse(json.budget);
+    return {
+      ok: true,
+      deliberationId,
+      narrative: parsedNarrative.data,
+      budget: parsedBudget.success ? parsedBudget.data : baseBudget,
+    };
+  } catch {
+    return buildLocalNarrate(
+      "Unable to reach narrative server — generated factual summary locally from committed results."
+    );
   }
 }
