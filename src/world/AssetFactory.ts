@@ -164,24 +164,45 @@ export function buildStreetLamp(mats: StylizedMaterialSet): THREE.Group {
 
 export function buildPedestrian(mats: StylizedMaterialSet, seed: number): THREE.Group {
   const g = new THREE.Group();
-  const fallback = new THREE.Group();
   const rand = seededRand(seed);
   const shirtMat = rand() > 0.5 ? mats.stuccoCream : mats.brickWarm;
+  const trouserMat = rand() > 0.5 ? mats.metalSteel : mats.glassWindow;
 
-  const legs = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.56, 0.2), mats.glassWindow);
-  legs.position.y = 0.28;
-  fallback.add(legs);
+  // Keep pedestrians procedurally modelled so they remain visible even when
+  // optional external character assets are unavailable or poorly scaled.
+  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.58, 0.27), shirtMat);
+  torso.position.y = 0.98;
+  g.add(torso);
 
-  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.5, 0.24), shirtMat);
-  torso.position.y = 0.81;
-  fallback.add(torso);
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.17, 12, 10), mats.stuccoSand);
+  head.position.y = 1.39;
+  g.add(head);
 
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.15, 10, 10), mats.stuccoSand);
-  head.position.y = 1.22;
-  fallback.add(head);
+  const arms: THREE.Mesh[] = [];
+  const legs: THREE.Mesh[] = [];
+  for (const side of [-1, 1]) {
+    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.5, 0.16), shirtMat);
+    arm.position.set(side * 0.29, 0.96, 0);
+    arm.rotation.z = side * -0.08;
+    g.add(arm);
+    arms.push(arm);
 
-  g.add(fallback);
-  attachGlbModel(g, fallback, "/models/pedestrian_small.glb", 1.5, 0.6);
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.58, 0.19), trouserMat);
+    leg.position.set(side * 0.11, 0.29, 0);
+    g.add(leg);
+    legs.push(leg);
+  }
+
+  g.userData.walkCycle = {
+    leftArm: arms[0],
+    rightArm: arms[1],
+    leftLeg: legs[0],
+    rightLeg: legs[1],
+  };
+
+  // Slight variation prevents the crowd from looking like identical clones.
+  g.rotation.y = (rand() - 0.5) * 0.8;
+  g.scale.setScalar(1.25);
   return shadowMesh(g);
 }
 
