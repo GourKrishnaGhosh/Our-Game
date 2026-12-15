@@ -353,6 +353,7 @@ export function createCityWorld(
     pathIndex: number;
     progress: number;
     speed: number;
+    walkPhase: number;
   }
 
   const trafficActors: TrafficActor[] = [];
@@ -926,6 +927,7 @@ export function createCityWorld(
         pathIndex,
         progress: (i / 18 + (pathIndex * 0.17)) % 1,
         speed,
+        walkPhase: (i % 6) * (Math.PI / 3),
       });
     }
   };
@@ -1227,6 +1229,20 @@ export function createCityWorld(
       const sample = sampleClosedWalkPath(pedestrianPaths[p.pathIndex], p.progress);
       p.mesh.position.set(sample.x, 0.12, sample.z);
       p.mesh.rotation.y = Math.atan2(sample.dx, sample.dz);
+
+      // Procedural limb swing keeps pedestrians visibly walking while preserving
+      // the current validated closed-path movement and weather speed scaling.
+      p.walkPhase += dt * p.speed * 5.5 * pedWeatherMult;
+      const cycle = p.mesh.userData.walkCycle as
+        | { leftArm: THREE.Object3D; rightArm: THREE.Object3D; leftLeg: THREE.Object3D; rightLeg: THREE.Object3D }
+        | undefined;
+      if (cycle) {
+        const swing = Math.sin(p.walkPhase) * 0.34;
+        cycle.leftArm.rotation.x = swing;
+        cycle.rightArm.rotation.x = -swing;
+        cycle.leftLeg.rotation.x = -swing;
+        cycle.rightLeg.rotation.x = swing;
+      }
     });
 
     const desiredCamX = inspector.position.x + zoomDistance * 0.72;
