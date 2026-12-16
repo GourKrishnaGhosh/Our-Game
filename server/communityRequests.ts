@@ -106,9 +106,14 @@ export function createCommunityRequestsRouter() {
     }
 
     const snapshot: Snapshot = parsed.data;
-    const affordableFacilities = snapshot.availableFacilities.filter((id) => {
+    const affordableFacilities = [...new Set(snapshot.availableFacilities)].filter((id) => {
       const spec = FACILITY_CATALOG[id];
-      return Boolean(spec && snapshot.money >= spec.cost && snapshot.vacantPlots > 0);
+      return Boolean(
+        spec &&
+        spec.minTier <= snapshot.tier &&
+        snapshot.money >= spec.cost &&
+        snapshot.vacantPlots > 0
+      );
     });
     if (affordableFacilities.length === 0) {
       res.status(409).json({
@@ -168,15 +173,24 @@ export function createCommunityRequestsRouter() {
       }
 
       const seen = new Set<FacilityType>();
+      let remainingPlots = snapshot.vacantPlots;
+      let remainingMoney = snapshot.money;
       const requests = modelParsed.data.requests
         .filter((item) => affordableFacilities.includes(item.facility) && !seen.has(item.facility as FacilityType))
         .slice(0, 3)
-        .map((item) => {
-          seen.add(item.facility as FacilityType);
+        .flatMap((item) => {
           const spec = FACILITY_CATALOG[item.facility];
-          const additionalBuildings = Math.min(item.additionalBuildings, snapshot.vacantPlots);
+          const additionalBuildings = Math.min(
+            item.additionalBuildings,
+            remainingPlots,
+            Math.floor(remainingMoney / spec.cost)
+          );
+          if (additionalBuildings < 1) return [];
+          seen.add(item.facility as FacilityType);
+          remainingPlots -= additionalBuildings;
+          remainingMoney -= spec.cost * additionalBuildings;
           const reward = Math.max(25, Math.min(180, Math.round(spec.cost * additionalBuildings * 0.18)));
-          return {
+          return [{
             id: `community_${randomUUID()}`,
             title: item.title,
             description: item.description,
@@ -185,7 +199,7 @@ export function createCommunityRequestsRouter() {
             baselineCount: snapshot.facilityCounts[item.facility] ?? 0,
             targetCount: (snapshot.facilityCounts[item.facility] ?? 0) + additionalBuildings,
             reward,
-          };
+          }];
         });
 
       if (requests.length === 0) {
