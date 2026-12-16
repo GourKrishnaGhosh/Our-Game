@@ -2012,6 +2012,8 @@ function addFacadeTrim(
 export type TownBuildingArchetype =
   | "house_stucco"
   | "house_brick"
+  | "house_cottage"
+  | "house_modern"
   | "brick_tall"
   | "flat_block"
   | "shop_awning"
@@ -2029,6 +2031,8 @@ export function buildTownBuilding(
   const fallback = new THREE.Group();
 
   const isTallBrick = archetype === "brick_tall";
+  const isCottage = archetype === "house_cottage";
+  const isModern = archetype === "house_modern";
   const isFlatBlock = archetype === "flat_block";
   const isShop = archetype === "shop_awning";
   const isCivic = archetype === "civic_hall";
@@ -2043,7 +2047,11 @@ export function buildTownBuilding(
           ? 10.2
           : isFlatBlock
             ? 9.2
-            : 7.4 + rand() * 1.8) * scaleMult;
+            : isModern
+              ? 8.4 + rand() * 0.7
+              : isCottage
+                ? 7.1 + rand() * 0.9
+                : 7.4 + rand() * 1.8) * scaleMult;
   const d =
     (isCivic
       ? 9.4
@@ -2053,7 +2061,11 @@ export function buildTownBuilding(
           ? 8.6
           : isFlatBlock
             ? 8.0
-            : 6.8 + rand() * 1.5) * scaleMult;
+            : isModern
+              ? 7.2 + rand() * 0.5
+              : isCottage
+                ? 6.3 + rand() * 0.6
+                : 6.8 + rand() * 1.5) * scaleMult;
   const h =
     (isCivic
       ? 7.8 + rand() * 2.0
@@ -2063,12 +2075,18 @@ export function buildTownBuilding(
           ? 5.9
           : isFlatBlock
             ? 3.9 + rand() * 1.8
-            : 3.7 + rand() * 2.0) * scaleMult;
+            : isModern
+              ? 5.0 + rand() * 0.55
+              : isCottage
+                ? 4.2 + rand() * 0.5
+                : 3.7 + rand() * 2.0) * scaleMult;
 
   const wallMat =
     archetype === "house_brick" || isTallBrick
       ? mats.brickWarm
-      : isCivic
+      : isCottage
+        ? mats.stuccoSand
+        : isCivic
         ? mats.stuccoSand
         : isLuxuryVilla
           ? mats.stuccoCream
@@ -2078,7 +2096,7 @@ export function buildTownBuilding(
               : mats.sidewalkConcrete
             : mats.stuccoCream;
 
-  const roofMat = mats.brickTerracotta;
+  const roofMat = isModern ? mats.slateRoof : mats.brickTerracotta;
   const roofSlopeH = (1.15 + rand() * 0.45) * scaleMult;
 
   const bodyHeight = isLuxuryVilla ? h * 0.62 : h;
@@ -2200,7 +2218,7 @@ export function buildTownBuilding(
     fallback.add(roofPlant);
   }
 
-  if (isFlatBlock || isLuxuryVilla) {
+  if (isFlatBlock || isLuxuryVilla || isModern) {
     const parapet = new THREE.Mesh(
       new THREE.BoxGeometry(w + 0.28, 0.3, d + 0.28),
       isLuxuryVilla ? mats.slateRoof : mats.sidewalkConcrete
@@ -2219,6 +2237,73 @@ export function buildTownBuilding(
     awning.position.set(0, 1.9 * scaleMult, d / 2 + 0.48);
     awning.rotation.x = 0.22;
     fallback.add(awning);
+  }
+
+  if (isCottage) {
+    // A welcoming front porch and chimney make starter cottages distinct from the other homes.
+    const porchRoof = new THREE.Mesh(
+      new THREE.BoxGeometry(w * 0.52, 0.16, 1.45),
+      mats.woodTimber
+    );
+    porchRoof.position.set(0, 2.55 * scaleMult, d / 2 + 0.62);
+    fallback.add(porchRoof);
+
+    [-1.55, 1.55].forEach((x) => {
+      const porchPost = new THREE.Mesh(
+        new THREE.BoxGeometry(0.14, 2.25 * scaleMult, 0.14),
+        mats.stuccoCream
+      );
+      porchPost.position.set(x * scaleMult, 1.22 * scaleMult, d / 2 + 1.15 * scaleMult);
+      fallback.add(porchPost);
+    });
+
+    const chimney = new THREE.Mesh(
+      new THREE.BoxGeometry(0.72 * scaleMult, 1.45 * scaleMult, 0.72 * scaleMult),
+      mats.brickWarm
+    );
+    chimney.position.set(w * 0.3, h + 0.48 * scaleMult, -d * 0.16);
+    fallback.add(chimney);
+
+    [-1.9, 1.9].forEach((x) => {
+      const flowerBox = new THREE.Mesh(
+        new THREE.BoxGeometry(1.05 * scaleMult, 0.22 * scaleMult, 0.34 * scaleMult),
+        mats.woodTimber
+      );
+      flowerBox.position.set(x * scaleMult, 1.35 * scaleMult, d / 2 + 0.2 * scaleMult);
+      fallback.add(flowerBox);
+      const flowers = buildShrubCluster(mats, seed + Math.round((x + 3) * 10));
+      flowers.scale.set(0.34 * scaleMult, 0.3 * scaleMult, 0.3 * scaleMult);
+      flowers.position.set(x * scaleMult, 1.48 * scaleMult, d / 2 + 0.2 * scaleMult);
+      fallback.add(flowers);
+    });
+  }
+
+  if (isModern) {
+    // A clean flat-roof silhouette with a timber feature wall adds a second modern home style.
+    const featureWall = new THREE.Mesh(
+      new THREE.BoxGeometry(w * 0.22, h * 0.74, 0.16),
+      mats.woodTimber
+    );
+    featureWall.position.set(w * 0.34, h * 0.49, d / 2 + 0.12);
+    fallback.add(featureWall);
+
+    const balconyCanopy = new THREE.Mesh(
+      new THREE.BoxGeometry(w * 0.42, 0.16, 1.05),
+      mats.slateRoof
+    );
+    balconyCanopy.position.set(-w * 0.2, h * 0.72, d / 2 + 0.5);
+    fallback.add(balconyCanopy);
+
+    const planter = new THREE.Mesh(
+      new THREE.BoxGeometry(1.8, 0.34, 0.62),
+      mats.plazaStone
+    );
+    planter.position.set(-w * 0.2, h * 0.28, d / 2 + 0.58);
+    fallback.add(planter);
+    const planterGreenery = buildShrubCluster(mats, seed + 127);
+    planterGreenery.scale.set(0.65, 0.45, 0.55);
+    planterGreenery.position.set(-w * 0.2, h * 0.48, d / 2 + 0.58);
+    fallback.add(planterGreenery);
   }
 
   group.add(fallback);
@@ -2391,12 +2476,12 @@ export function buildFacilityBuilding(
         h1.rotation.y = Math.PI / 2;
         g.add(h1);
 
-        const h2 = buildTownBuilding(seed % 2 === 0 ? "house_brick" : "house_stucco", mats, seed + 11, 0.8);
+        const h2 = buildTownBuilding("house_modern", mats, seed + 11, 0.8);
         h2.position.set(5.2, 0.1, -3.8);
         h2.rotation.y = -Math.PI / 2;
         g.add(h2);
 
-        const h3 = buildTownBuilding("house_stucco", mats, seed + 29, 0.84);
+        const h3 = buildTownBuilding("house_cottage", mats, seed + 29, 0.84);
         h3.position.set(-4.8, 0.1, 4.8);
         h3.rotation.y = Math.PI / 2;
         g.add(h3);
