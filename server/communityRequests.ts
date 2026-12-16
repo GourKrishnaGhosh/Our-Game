@@ -210,6 +210,3 @@ export function createCommunityRequestsRouter() {
   return router;
 }
 
-function cryptoRandomId(): string {
-  return globalThis.crypto.randomUUID();
-}
