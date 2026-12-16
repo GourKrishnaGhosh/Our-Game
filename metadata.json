@@ -1,6 +1,6 @@
 {
-  "name": "The War Room — Royal Council",
-  "description": "An adversarial 3D city-tycoon and decision-stress-testing simulation backed by a Royal Council.",
+  "name": "The War Room — Living City Simulator",
+  "description": "Build a living 3D town, diagnose real simulation problems, and make AI-assisted decisions with measurable consequences.",
   "requestFramePermissions": [],
   "majorCapabilities": [
     "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
