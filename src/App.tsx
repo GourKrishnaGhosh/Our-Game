@@ -204,11 +204,6 @@ export function App() {
 
   const cityAlerts = useMemo(() => deriveCityAlerts(activeRegion, 2), [activeRegion]);
 
-  const activeMissions = useMemo(
-    () => activeRegion.missions.filter((m) => m.status === "active"),
-    [activeRegion.missions]
-  );
-
   const openContracts = useMemo(
     () => (activeRegion.contracts ?? []).filter((c) => !c.completed),
     [activeRegion.contracts]
@@ -527,10 +522,7 @@ export function App() {
         <TopHudBar
           region={activeRegion}
           alerts={cityAlerts}
-          activeMissionCount={activeMissions.length}
           zoningOverlay={zoningOverlay}
-          missionsOpen={missionsOpen}
-          overviewOpen={overviewOpen}
           councilOpen={councilOpen}
           judgeMenuOpen={judgeMenuOpen}
           sfxMuted={sfxMuted}
@@ -555,14 +547,6 @@ export function App() {
             setJudgeMenuOpen(false);
             setCouncilOpen((o) => !o);
           }}
-          onToggleMissions={() => {
-            soundEngine.playClick();
-            setCouncilOpen(false);
-            setOverviewOpen(false);
-            setChronicleOpen(false);
-            setJudgeMenuOpen(false);
-            setMissionsOpen((o) => !o);
-          }}
           onToggleOverview={() => {
             soundEngine.playClick();
             setMissionsOpen(false);
@@ -570,14 +554,6 @@ export function App() {
             setChronicleOpen(false);
             setJudgeMenuOpen(false);
             setOverviewOpen((o) => !o);
-          }}
-          onOpenChronicle={() => {
-            soundEngine.playClick();
-            setMissionsOpen(false);
-            setOverviewOpen(false);
-            setCouncilOpen(false);
-            setJudgeMenuOpen(false);
-            setChronicleOpen((o) => !o);
           }}
           onAdvanceDay={handleAdvanceDay}
           onOpenAlertOverview={() => {
