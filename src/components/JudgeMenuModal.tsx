@@ -69,10 +69,10 @@ export function JudgeMenuModal({
           <div className="space-y-0.5">
             <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-amber-300">
               <Award className="w-3.5 h-3.5" />
-              <span>The War Room · City Tycoon Guide & Judge Showcase</span>
+              <span>Newleaf · Town Guide & Showcase</span>
             </div>
             <h2 className="text-base font-semibold text-stone-100">
-              1-Minute Quickstart & Non-Destructive Town Presets
+              A Little Guide to Growing Your Town
             </h2>
           </div>
 
@@ -122,14 +122,14 @@ export function JudgeMenuModal({
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5 font-bold text-rose-200 text-xs">
                       <Zap className="w-4 h-4 text-rose-300 shrink-0" />
-                      <span>Instant Hackathon Test: Power Brownout Triage</span>
+                      <span>Optional Challenge: Power Grid Trouble</span>
                     </div>
                     <span className="text-[10px] font-bold uppercase tracking-wider text-rose-300 bg-rose-500/20 px-1.5 py-0.5 rounded border border-rose-400/30">
                       Judge Demo
                     </span>
                   </div>
                   <p className="text-stone-300 text-[11px] leading-relaxed">
-                    Loads a live municipal grid crisis: Workshop expansion exceeds power capacity, triggering an active brownout (-6 P), visible brass outage markers in 3D, and 72% output throttling. Triage with advisors to deploy a Solar Microgrid and resolve the crisis.
+                    Loads a town with a power shortage. Inspect the affected workshop, then build a Solar Microgrid to help restore the town's power supply.
                   </p>
                   <button
                     type="button"
@@ -137,67 +137,50 @@ export function JudgeMenuModal({
                     className="w-full flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs shadow-lg transition"
                   >
                     <Zap className="w-3.5 h-3.5" />
-                    <span>Launch Power Brownout Crisis Demo (30s Walkthrough)</span>
+                    <span>Load Power Grid Challenge</span>
                   </button>
                 </div>
               )}
 
               <div className="rounded-xl bg-slate-900/90 border border-white/10 p-3.5 space-y-1.5">
                 <h3 className="font-semibold text-amber-200">
-                  Your Goal: Grow a Struggling Town into a Self-Sustaining Metropolis
+                  Your Goal: Build a Town People Love
                 </h3>
                 <p className="text-stone-300 leading-relaxed">
                   You start on Day 1 with limited funds, aging infrastructure, and unmet citizen
                   needs. Follow the core tycoon loop:
                 </p>
                 <div className="font-semibold text-emerald-300 pt-0.5">
-                  EARN DAILY SURPLUS → INVEST IN STAFF & VEHICLES → EXPAND PARCELS → IMPROVE
-                  UTILITIES & SCHOOLS → EARN MORE
+                  BUILD HOMES → WELCOME RESIDENTS → EARN MONEY → UNLOCK → EXPAND
                 </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div className="rounded-xl bg-slate-900/80 border border-white/10 p-3 space-y-1">
-                  <div className="font-semibold text-stone-100">1. Primary HUD Metrics</div>
+                  <div className="font-semibold text-stone-100">1. Your Town at a Glance</div>
                   <p className="text-[11px] text-stone-300 leading-relaxed">
-                    <span className="text-sky-300 font-semibold">Trust</span> measures civic
-                    confidence. <span className="text-amber-300 font-semibold">Prosperity</span>{" "}
-                    tracks living standards.{" "}
-                    <span className="text-emerald-300 font-semibold">Economy</span> shows net
-                    daily Treasury cashflow (revenue minus upkeep), and{" "}
-                    <span className="text-stone-200 font-semibold">Weather</span> impacts traffic
-                    speed and utility load.
+                    <span className="text-emerald-300 font-semibold">Money</span> is what you can spend. <span className="text-sky-300 font-semibold">Residents</span> shows how many people live in town. <span className="text-amber-300 font-semibold">Daily income</span> shows what your town earns after costs, and <span className="text-stone-200 font-semibold">Town level</span> shows your progress.
                   </p>
                 </div>
 
                 <div className="rounded-xl bg-slate-900/80 border border-white/10 p-3 space-y-1">
-                  <div className="font-semibold text-stone-100">2. Bottom Development Bar</div>
+                  <div className="font-semibold text-stone-100">2. Build Something</div>
                   <p className="text-[11px] text-stone-300 leading-relaxed">
-                    Use <span className="text-emerald-300">Hire Workers</span> to keep facilities
-                    fully staffed, <span className="text-sky-300">Add Vehicles</span> to spawn
-                    more transit units and earn fares,{" "}
-                    <span className="text-amber-300">Infrastructure</span> to unlock Level 2–3
-                    buildings, and <span className="text-purple-300">Schools</span> to train skilled
-                    specialists.
+                    Click an open plot, choose a building from its illustrated card, check its price and benefit, then build it. Houses welcome residents, shops create jobs, and parks make neighbourhoods greener.
                   </p>
                 </div>
 
                 <div className="rounded-xl bg-slate-900/80 border border-white/10 p-3 space-y-1">
-                  <div className="font-semibold text-stone-100">3. Click Any 3D Parcel</div>
+                  <div className="font-semibold text-stone-100">3. Grow and Expand</div>
                   <p className="text-[11px] text-stone-300 leading-relaxed">
-                    Click any unlocked plot to construct Housing, Markets, Workshops, Clinics,
-                    Schools, Water, Solar, Parks, or Transit Stops—or upgrade and repair damaged
-                    buildings. Drag to pan and scroll to zoom.
+                    Advance the day to collect income and let your town grow. Save money, unlock more buildings, and expand into new plots. Drag to pan and scroll to zoom.
                   </p>
                 </div>
 
                 <div className="rounded-xl bg-slate-900/80 border border-white/10 p-3 space-y-1">
-                  <div className="font-semibold text-stone-100">4. AI Council & Chronicle</div>
+                  <div className="font-semibold text-stone-100">4. Community Requests</div>
                   <p className="text-[11px] text-stone-300 leading-relaxed">
-                    Open <span className="text-amber-300 font-semibold">Council</span> to discuss
-                    dilemmas sequentially with The Guild, The Commons, and The Directorate (works
-                    both with Gemini or locally offline), select 3 policies, and review results in{" "}
-                    <span className="text-stone-100 font-semibold">Chronicle</span>.
+                    Open <span className="text-emerald-300 font-semibold">Community Requests</span> to get building goals based on your town. When Gemini is connected, requests are generated by live AI. Otherwise, clearly labelled built-in requests are available. The game checks progress and gives rewards.
                   </p>
                 </div>
               </div>
