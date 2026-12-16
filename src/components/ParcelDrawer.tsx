@@ -73,6 +73,84 @@ const SHORT_EXPLANATIONS: Record<Exclude<FacilityType, "none">, string> = {
   transit_hub: "Boosts commuter capacity and reduces traffic pollution.",
 };
 
+const BUILDING_THUMBNAILS: Record<Exclude<FacilityType, "none">, { body: string; roof: string; accent: string }> = {
+  housing: { body: "#F3C98B", roof: "#B85E4B", accent: "#6F9D70" },
+  market: { body: "#F1D7A5", roof: "#4F9B87", accent: "#D98C58" },
+  workshop: { body: "#AEB9C1", roof: "#596B7A", accent: "#E3A84D" },
+  clinic: { body: "#E8F0E9", roof: "#6D9F8C", accent: "#D96B70" },
+  school: { body: "#E8C77F", roof: "#6D789E", accent: "#F0E5C6" },
+  water_plant: { body: "#B8DDE5", roof: "#528DA7", accent: "#E8F4F4" },
+  solar_array: { body: "#E5D8A2", roof: "#D9A548", accent: "#507FA3" },
+  park: { body: "#B6D99B", roof: "#5C9B62", accent: "#8C633F" },
+  recycling: { body: "#B9D7C2", roof: "#4C8D68", accent: "#E4D27A" },
+  transit_hub: { body: "#B8C8D8", roof: "#5D7897", accent: "#E6B65F" },
+};
+
+function BuildingThumbnail({
+  facility,
+  large = false,
+}: {
+  facility: Exclude<FacilityType, "none">;
+  large?: boolean;
+}) {
+  const colors = BUILDING_THUMBNAILS[facility];
+  const isPark = facility === "park";
+  const isSolar = facility === "solar_array";
+  const isTransit = facility === "transit_hub";
+  const isWorkshop = facility === "workshop";
+  return (
+    <span
+      aria-hidden="true"
+      className={`inline-flex shrink-0 items-center justify-center overflow-hidden rounded-lg border border-white/10 ${large ? "h-12 w-14" : "h-9 w-11"}`}
+      style={{ background: "linear-gradient(145deg, #314B4A, #182A36)" }}
+    >
+      <svg viewBox="0 0 64 48" className="h-full w-full" role="presentation">
+        <path d="M3 42 Q32 37 61 42" fill="none" stroke="#8FB18A" strokeWidth="2" />
+        {isPark ? (
+          <>
+            <path d="M0 39 L64 39 L64 48 L0 48Z" fill="#5F9A5D" />
+            <rect x="29" y="25" width="5" height="17" rx="1" fill="#8C633F" />
+            <circle cx="31.5" cy="18" r="12" fill="#78B96F" />
+            <circle cx="23" cy="23" r="7" fill="#91C77A" />
+            <circle cx="40" cy="23" r="7" fill="#6DAF65" />
+            <path d="M8 39 L15 39 L12 29Z" fill="#E5D78C" />
+          </>
+        ) : isSolar ? (
+          <>
+            <path d="M10 29 L54 29 L49 42 L15 42Z" fill="#D9A548" />
+            <path d="M13 12 L51 12 L56 28 L9 28Z" fill="#416D91" stroke="#91C6D7" strokeWidth="1.5" />
+            <path d="M24 12 L21 28 M37 12 L39 28 M11 20 L53 20" stroke="#A8D7E4" strokeWidth="1" />
+            <path d="M31 29 L31 42" stroke="#F0D68B" strokeWidth="2" />
+          </>
+        ) : isTransit ? (
+          <>
+            <path d="M8 19 L56 19 L56 40 L8 40Z" fill={colors.body} />
+            <path d="M6 18 L32 7 L58 18Z" fill={colors.roof} />
+            <rect x="13" y="23" width="15" height="9" rx="1" fill="#9ED2E0" />
+            <rect x="34" y="23" width="15" height="9" rx="1" fill="#9ED2E0" />
+            <rect x="28" y="32" width="8" height="8" fill="#58636B" />
+            <path d="M12 42 L52 42" stroke="#E6B65F" strokeWidth="2" />
+          </>
+        ) : (
+          <>
+            {isWorkshop ? <><path d="M44 5 L51 5 L51 21 L44 21Z" fill="#788C99" /><path d="M43 5 L52 5 L52 8 L43 8Z" fill="#D4DEE2" /></> : null}
+            <path d="M10 20 L32 7 L54 20Z" fill={colors.roof} />
+            <path d="M14 19 L50 19 L50 41 L14 41Z" fill={colors.body} stroke="#F8E8C8" strokeOpacity=".25" />
+            <rect x="20" y="24" width="8" height="8" rx="1" fill="#8CC5D3" />
+            <rect x="36" y="24" width="8" height="8" rx="1" fill="#8CC5D3" />
+            <rect x="29" y="30" width="7" height="11" rx="1" fill={colors.accent} />
+            {facility === "clinic" ? <path d="M32 12 V18 M29 15 H35" stroke="#FFF9E9" strokeWidth="2.5" strokeLinecap="round" /> : null}
+            {facility === "school" ? <><circle cx="32" cy="13" r="3" fill="#F6E8C5" /><path d="M32 11 V13 H34" stroke="#68749A" strokeWidth="1" /></> : null}
+            {facility === "market" ? <path d="M13 20 L51 20 L47 26 L17 26Z" fill={colors.accent} /> : null}
+            {facility === "water_plant" ? <><rect x="25" y="3" width="14" height="8" rx="3" fill="#C9EDF2" /><path d="M32 11 V18" stroke="#C9EDF2" strokeWidth="2" /></> : null}
+            {facility === "recycling" ? <path d="M28 12 L36 12 L33 8 M36 12 L39 17" fill="none" stroke="#F4E8A8" strokeWidth="2" strokeLinecap="round" /> : null}
+          </>
+        )}
+      </svg>
+    </span>
+  );
+}
+
 interface ParcelDrawerProps {
   region: CityRegionState;
   block: CityBlock;
@@ -85,7 +163,7 @@ interface ParcelDrawerProps {
   onDemolish: () => void;
   onCompleteContract: (contractId: string) => void;
   onFocusParcel: (row: number, col: number) => void;
-  onTriageParcel?: (row: number, col: number) => void;
+  onOpenCommunityRequests?: (row: number, col: number) => void;
   onClose: () => void;
   stopCanvasPropagation: (e: React.SyntheticEvent) => void;
 }
@@ -121,7 +199,7 @@ export function ParcelDrawer({
   onDemolish,
   onCompleteContract,
   onFocusParcel,
-  onTriageParcel,
+  onOpenCommunityRequests,
   onClose,
   stopCanvasPropagation,
 }: ParcelDrawerProps) {
@@ -320,14 +398,14 @@ export function ParcelDrawer({
                         ? `Lacks skilled technicians. City education coverage is ${region.services.educationCoverage}%.`
                         : operationalReport.shortfallNotes.join(" · ")}
               </p>
-              {onTriageParcel && (
+              {onOpenCommunityRequests && (
                 <button
                   type="button"
-                  onClick={() => onTriageParcel(block.row, block.col)}
+                  onClick={() => onOpenCommunityRequests(block.row, block.col)}
                   className="w-full flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs shadow transition"
                 >
                   <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                  <span>Triage Issue in War Room</span>
+                  <span>View Community Requests</span>
                 </button>
               )}
             </div>
@@ -423,7 +501,7 @@ export function ParcelDrawer({
                   key={facId}
                   type="button"
                   onClick={() => onSelectBlueprint(facId)}
-                  className={`flex items-center justify-between gap-1 px-2.5 py-1.5 rounded-lg border text-left transition ${
+                  className={`flex items-center gap-2 px-2 py-2 rounded-lg border text-left transition ${
                     active
                       ? "bg-amber-400/20 border-amber-300 text-white"
                       : check.permitted
@@ -431,8 +509,11 @@ export function ParcelDrawer({
                         : "bg-white/5 border-white/5 text-stone-500"
                   }`}
                 >
-                  <span className="font-medium text-[11px] truncate">{spec.label}</span>
-                  <span className="text-[11px] text-amber-200 shrink-0">${check.cost}</span>
+                  <BuildingThumbnail facility={facId} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[11px] font-semibold">{spec.label}</span>
+                    <span className="mt-0.5 block text-[10px] text-amber-200">${check.cost}</span>
+                  </span>
                 </button>
               );
             })}
@@ -440,7 +521,7 @@ export function ParcelDrawer({
 
           <div className="pt-1 border-t border-white/10 space-y-1.5">
             <div className="flex items-center justify-between gap-2">
-              <span className="font-semibold text-amber-200">{blueprintSpec.label}</span>
+              <span className="flex items-center gap-2 font-semibold text-amber-200"><BuildingThumbnail facility={selectedBlueprint} large />{blueprintSpec.label}</span>
               <span className="text-[11px] text-stone-300">
                 {blueprintSpec.dailyRevenue > 0
                   ? `+$${blueprintSpec.dailyRevenue - blueprintSpec.dailyUpkeep}/day net`

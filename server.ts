@@ -4,6 +4,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import type { GoogleGenAI } from "@google/genai";
 import { createCouncilService, type CouncilServiceConfig } from "./server/councilService.ts";
 import { getSessionSecretStatus } from "./server/security.ts";
+import { createCommunityRequestsRouter, type CommunityRequestsRouterConfig } from "./server/communityRequests.ts";
 
 const PORT = Number(process.env.PORT || 3000);
 const HOST = "0.0.0.0";
@@ -83,10 +84,12 @@ export function createApp(options?: {
   maxRequestsPerMinute?: number;
   geminiClientFactory?: () => GoogleGenAI | null;
   council?: CouncilServiceConfig;
+  communityRequests?: CommunityRequestsRouterConfig;
 }) {
   const app = express();
   app.set("trust proxy", 1);
   app.use(express.json({ limit: "1mb" }));
+  app.use("/api/community-requests", createCommunityRequestsRouter(options?.communityRequests));
   app.use(
     "/api/council",
     createCouncilRouter({
