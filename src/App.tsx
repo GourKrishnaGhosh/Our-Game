@@ -18,6 +18,7 @@ import { JudgeMenuModal } from "./components/JudgeMenuModal";
 import { MissionsDrawer } from "./components/MissionsDrawer";
 import { ParcelDrawer } from "./components/ParcelDrawer";
 import { ResolutionGlassWindow } from "./components/ResolutionGlassWindow";
+import { CommunityRequestsPanel } from "./components/CommunityRequestsPanel";
 import { TopHudBar } from "./components/TopHudBar";
 import { WorldDirectorModal } from "./components/WorldDirectorModal";
 import { soundEngine } from "./audio/soundEngine";
@@ -761,6 +762,41 @@ export function App() {
     }
   }
 
+  function handleCommunityReward(requestId: string, amount: number) {
+    const ledgerKey = `newleaf_claimed_community_rewards_${activeRegion.id}`;
+    try {
+      const previous = JSON.parse(window.localStorage.getItem(ledgerKey) ?? "[]") as string[];
+      if (previous.includes(requestId)) return;
+      window.localStorage.setItem(ledgerKey, JSON.stringify([...previous, requestId]));
+    } catch {
+      // The panel also tracks claimed requests; keep the reward flow available if storage is blocked.
+    }
+
+    applySaveMutation((prev) => {
+      const regionId = prev.activeRegionId;
+      const region = prev.regions[regionId];
+      return {
+        ...prev,
+        regions: {
+          ...prev.regions,
+          [regionId]: {
+            ...region,
+            metrics: {
+              ...region.metrics,
+              cash: region.metrics.cash + amount,
+            },
+          },
+        },
+      };
+    });
+    soundEngine.playCoin();
+    pushNotification("Community goal complete!", {
+      detail: `Your town earned ${amount.toLocaleString()}.`,
+      deltaText: `+${amount.toLocaleString()}`,
+      tone: "positive",
+    });
+  }
+
   function handleAdvanceDay() {
     const nextDay = activeRegion.dayCount + 1;
     const summary = computeCityEconomySummary(activeRegion);
@@ -936,7 +972,7 @@ export function App() {
     worldCtrlRef.current?.focusBlock(4, 5);
     soundEngine.playAlert();
     pushNotification("Power Brownout Crisis Active", {
-      detail: "Workshop at (5, 6) is throttled to 72% output due to a 6-unit grid power deficit. Click 'Triage Issue in War Room' to resolve.",
+      detail: "Workshop at (5, 6) is throttled to 72% output due to a 6-unit grid power deficit. Click 'Open Community Requests' to resolve.",
       tone: "warning",
     });
   }
@@ -1037,7 +1073,7 @@ export function App() {
         });
       } else {
         pushNotification("Import Failed", {
-          detail: "Selected file is not a valid War Room save.",
+          detail: "Selected file is not a valid Newleaf save.",
           tone: "negative",
         });
       }
@@ -1371,36 +1407,11 @@ export function App() {
         />
       )}
 
-      {/* NPC-Style Floating Glass Council Dialogue & 12-Option Selector */}
+      {/* Community Requests replaces the former War Room interface */}
       {councilOpen && (
-        <WorldDirectorModal
+        <CommunityRequestsPanel
           region={activeRegion}
-          session={councilSession}
-          topicInput={topicInput}
-          loadingTurn={loadingTurn}
-          loadingOptions={loadingOptions}
-          resolvingDeliberation={resolvingDeliberation}
-          errorMessage={councilError}
-          retryAfterSec={councilRetryAfterSec}
-          onChangeTopic={setTopicInput}
-          onStartDialogue={(qp, forceOff) => void handleStartDialogue(qp, forceOff)}
-          onReplyAndAdvance={(reply, mode) => void handleReplyAndAdvance(reply, mode)}
-          onRequestFinalOptions={(forceOff) => void handleRequestFinalOptions(forceOff)}
-          onSelectActiveAdvisor={(idx) =>
-            setCouncilSession((prev) => ({
-              ...prev,
-              activeAdvisorIndex: Math.max(0, Math.min(2, idx)),
-              updatedAt: Date.now(),
-            }))
-          }
-          onSelectOption={handleSelectOption}
-          onCommitSelections={() => void handleCommitSelections()}
-          onContinueOffline={() => void handleContinueOffline()}
-          onResetSession={() => handleResetCouncilSession()}
-          onReopenResolution={() => {
-            setCouncilOpen(false);
-            setResolutionWindowOpen(true);
-          }}
+          onReward={handleCommunityReward}
           onClose={() => setCouncilOpen(false)}
           stopCanvasPropagation={stopCanvasPropagation}
         />
