@@ -1476,3 +1476,61 @@ test("Test C13: failed Gemini calls refund session budget, model-not-found falls
   }
 });
 
+
+
+test("Newleaf Community Requests API reports missing Gemini configuration and rejects invalid snapshots", async () => {
+  const previousKey = process.env.GEMINI_API_KEY;
+  delete process.env.GEMINI_API_KEY;
+  const app = createApp({
+    council: {
+      geminiClientFactory: () => null,
+    },
+  });
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise<void>((resolve) => server.once("listening", () => resolve()));
+
+  try {
+    const port = (server.address() as AddressInfo).port;
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    const statusResponse = await fetch(`${baseUrl}/api/community-requests/status`);
+    assert.equal(statusResponse.status, 200);
+    assert.deepEqual(await statusResponse.json(), {
+      configured: false,
+      provider: "gemini",
+    });
+
+    const invalidResponse = await fetch(`${baseUrl}/api/community-requests/generate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ regionName: "Newleaf" }),
+    });
+    assert.equal(invalidResponse.status, 400);
+
+    const validSnapshot = {
+      regionName: "Sunlit Valley",
+      dayCount: 1,
+      tier: 1,
+      money: 500,
+      residents: 20,
+      housingCapacity: 30,
+      vacantPlots: 4,
+      facilityCounts: { housing: 1 },
+      availableFacilities: ["housing", "market", "park"],
+    };
+    const missingKeyResponse = await fetch(`${baseUrl}/api/community-requests/generate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(validSnapshot),
+    });
+    assert.equal(missingKeyResponse.status, 503);
+    const missingKeyPayload = (await missingKeyResponse.json()) as { code: string };
+    assert.equal(missingKeyPayload.code, "API_NOT_CONFIGURED");
+  } finally {
+    if (previousKey === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = previousKey;
+    await new Promise<void>((resolve, reject) =>
+      server.close((err) => (err ? reject(err) : resolve()))
+    );
+  }
+});
