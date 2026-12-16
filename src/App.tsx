@@ -492,7 +492,8 @@ export function App() {
         setJudgePreviewSave(null);
         setSave(imported);
         setSelectedBlock(null);
-        setOverviewOpen(false);pushNotification(`Loaded ${nextReg.name}`, {
+        setOverviewOpen(false);
+        pushNotification(`Loaded ${nextReg.name}`, {
           detail: `Day ${nextReg.dayCount}`,
           tone: "positive",
         });
