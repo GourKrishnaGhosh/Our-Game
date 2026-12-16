@@ -201,7 +201,7 @@ export function WorldDirectorModal({
     if (powerSurplus < 0) {
       list.push({
         title: `Power Grid Deficit (${Math.abs(powerSurplus)} P)`,
-        detail: "Commercial workshops are running at 72% output due to insufficient grid electricity.",
+        detail: "Some facilities may be running below full output because the town does not have enough grid power.",
         recommendedTopic: "How should we resolve our urgent electric power deficit and restore full factory output?",
       });
     }
@@ -314,7 +314,7 @@ export function WorldDirectorModal({
                     }}
                     className="shrink-0 px-2.5 py-1 rounded-md bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-[11px] transition"
                   >
-                    Triage with Advisors →
+                    Analyze with AI →
                   </button>
                 </div>
               ))}
@@ -346,9 +346,7 @@ export function WorldDirectorModal({
         {session.phase === "question" && (
           <div className="space-y-3">
             <p className="text-stone-200 leading-relaxed">
-              Pose a strategic city dilemma. The Guild, The Commons, and The Directorate will hear
-              your perspective sequentially, adapt their follow-up questions to your replies, and
-              draft 12 final options (4 per advisor).
+              Describe a problem in your town. The War Room checks your city's current numbers, compares the effects on jobs, residents, and infrastructure, then gives you plans to choose from. You decide what happens.
             </p>
 
             <form

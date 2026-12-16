@@ -104,7 +104,7 @@ export function ResolutionGlassWindow({
           <div className="space-y-1 min-w-0">
             <div className="flex flex-wrap items-center gap-2 text-[11px] text-stone-300">
               <span className="font-semibold text-emerald-300 uppercase tracking-wider">
-                Council Resolution Enacted
+                Plan Applied to City
               </span>
               <span aria-hidden="true" className="text-stone-600">·</span>
               <span>{regionName}</span>
@@ -216,7 +216,7 @@ export function ResolutionGlassWindow({
           <div className="rounded-xl border border-white/15 bg-slate-900/90 px-3.5 py-2.5 flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-stone-200">
               <Coins className="w-4 h-4 text-amber-300 shrink-0" />
-              <span>Council Performance Bonus</span>
+              <span>Decision Bonus</span>
             </div>
             <span className="font-semibold text-amber-200">
               +${reward?.finalReward ?? 0}
