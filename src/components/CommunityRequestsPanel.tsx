@@ -25,7 +25,7 @@ interface StoredRequests {
 
 interface CommunityRequestsPanelProps {
   region: CityRegionState;
-  onReward: (requestId: string, amount: number) => void;
+  onReward: (requestId: string, facility: BuildableFacility, baselineCount: number, targetCount: number) => boolean;
   onClose: () => void;
   stopCanvasPropagation: (event: React.SyntheticEvent) => void;
 }
@@ -163,7 +163,8 @@ export function CommunityRequestsPanel({
   function claimRequest(request: CommunityRequest) {
     const currentCount = facilityCounts[request.facility] ?? 0;
     if (request.claimed || currentCount < request.targetCount) return;
-    onReward(request.id, request.reward);
+    const rewarded = onReward(request.id, request.facility, request.baselineCount, request.targetCount);
+    if (!rewarded) return;
     setStored((previous) =>
       previous
         ? {
