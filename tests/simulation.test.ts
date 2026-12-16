@@ -209,6 +209,41 @@ test("Test D: water/power deficits trigger brownout, security decay, debt intere
   );
 });
 
+test("Damaged facilities contribute only half of their environmental output", () => {
+  const base = createDefaultRealmSave();
+  const parcel = findOpenParcel(base);
+  const intactSave = structuredClone(base);
+  const damagedSave = structuredClone(base);
+
+  for (const [save, damaged] of [
+    [intactSave, false],
+    [damagedSave, true],
+  ] as const) {
+    const region = save.regions.sunlit_valley;
+    region.environment.greenery = 50;
+    region.environment.pollution = 50;
+    region.grid = region.grid.map((block) =>
+      block.row === parcel.row && block.col === parcel.col
+        ? { ...block, facility: "park", facilityLevel: 1, damaged }
+        : block
+    );
+  }
+
+  const intactAfter = advanceDay(intactSave).regions.sunlit_valley.environment;
+  const damagedAfter = advanceDay(damagedSave).regions.sunlit_valley.environment;
+
+  assert.equal(
+    Math.round((intactAfter.greenery - damagedAfter.greenery) * 10) / 10,
+    0.5,
+    "a damaged park should provide half the greenery output"
+  );
+  assert.equal(
+    Math.round((damagedAfter.pollution - intactAfter.pollution) * 10) / 10,
+    1,
+    "a damaged park should remove half as much pollution"
+  );
+});
+
 test("Test E: AI WorldCommands enforce construction validation and support START_MISSION / UPGRADE_FACILITY", () => {
   const initial = createDefaultRealmSave();
   const broke = structuredClone(initial);
@@ -857,6 +892,33 @@ test("Test R: v2 to v3 save migration preserves city data and initializes Stage 
   assert.equal(migrated.regions.sunlit_valley.recoveryTurnRequired, false);
   assert.ok(migrated.regions.sunlit_valley.simSeed > 0);
   assert.equal(migrated.playerWallet.balance, 0);
+});
+
+test("Save hydration rejects invalid or locked active regions and preserves valid selections", () => {
+  const base = createDefaultRealmSave();
+  const raw = JSON.parse(exportRealmSaveJson(base)) as Record<string, unknown>;
+  const regions = raw.regions as Record<string, Record<string, unknown>>;
+
+  raw.activeRegionId = "not_a_region";
+  const invalidRegionSave = hydrateRealmSave(raw);
+  assert.ok(invalidRegionSave);
+  assert.equal(invalidRegionSave.activeRegionId, "sunlit_valley");
+
+  const lockedRegionRaw = structuredClone(raw);
+  lockedRegionRaw.activeRegionId = "coastal_harbor";
+  (lockedRegionRaw.regions as Record<string, Record<string, unknown>>)
+    .coastal_harbor.unlocked = false;
+  const lockedRegionSave = hydrateRealmSave(lockedRegionRaw);
+  assert.ok(lockedRegionSave);
+  assert.equal(lockedRegionSave.activeRegionId, "sunlit_valley");
+
+  const validRegionRaw = structuredClone(raw);
+  validRegionRaw.activeRegionId = "coastal_harbor";
+  (validRegionRaw.regions as Record<string, Record<string, unknown>>)
+    .coastal_harbor.unlocked = true;
+  const validRegionSave = hydrateRealmSave(validRegionRaw);
+  assert.ok(validRegionSave);
+  assert.equal(validRegionSave.activeRegionId, "coastal_harbor");
 });
 
 test("Test S: graphics world contract exposes coreMeters, foliageHealth, skyState, and damaged building state", () => {
