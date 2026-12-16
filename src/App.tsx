@@ -62,7 +62,7 @@ export function App() {
   const [selectedBlock, setSelectedBlock] = useState<{ row: number; col: number } | null>(null);
   const [missionsOpen, setMissionsOpen] = useState<boolean>(false);
   const [overviewOpen, setOverviewOpen] = useState<boolean>(false);
-  const [councilOpen, setCouncilOpen] = useState<boolean>(false);
+  const [communityRequestsOpen, setCommunityRequestsOpen] = useState<boolean>(false);
   const [chronicleOpen, setChronicleOpen] = useState<boolean>(false);
   const [judgeMenuOpen, setJudgeMenuOpen] = useState<boolean>(false);
   const [onboardingBannerDismissed, setOnboardingBannerDismissed] = useState<boolean>(false);
@@ -394,7 +394,7 @@ export function App() {
     setOverviewOpen(false);
     setMissionsOpen(false);
     setChronicleOpen(false);
-    setCouncilOpen(false);
+    setCommunityRequestsOpen(false);
     setJudgePreviewTier(tier);
     setJudgePreviewSave(preset);
     soundEngine.playUpgrade();
@@ -410,7 +410,7 @@ export function App() {
     setOverviewOpen(false);
     setMissionsOpen(false);
     setChronicleOpen(false);
-    setCouncilOpen(false);
+    setCommunityRequestsOpen(false);
     setJudgeMenuOpen(false);
     setJudgePreviewTier(null);
     setJudgePreviewSave(crisisSave);
@@ -425,7 +425,7 @@ export function App() {
   function handleTriageParcel(row: number, col: number) {
     worldCtrlRef.current?.focusBlock(row, col);
     setSelectedBlock({ row, col });
-    setCouncilOpen(true);
+    setCommunityRequestsOpen(true);
     pushNotification("Community Requests", {
       detail: "Check what your residents would like you to build next.",
       tone: "neutral",
@@ -523,7 +523,7 @@ export function App() {
           region={activeRegion}
           alerts={cityAlerts}
           zoningOverlay={zoningOverlay}
-          councilOpen={councilOpen}
+          communityRequestsOpen={communityRequestsOpen}
           judgeMenuOpen={judgeMenuOpen}
           sfxMuted={sfxMuted}
           onToggleMute={() => setSfxMuted(soundEngine.toggleMute())}
@@ -532,25 +532,25 @@ export function App() {
             setMissionsOpen(false);
             setOverviewOpen(false);
             setChronicleOpen(false);
-            setCouncilOpen(false);
+            setCommunityRequestsOpen(false);
             setJudgeMenuOpen((o) => !o);
           }}
           onToggleZoning={() => {
             soundEngine.playClick();
             setZoningOverlay((v) => !v);
           }}
-          onOpenDirector={() => {
+          onOpenCommunityRequests={() => {
             soundEngine.playClick();
             setMissionsOpen(false);
             setOverviewOpen(false);
             setChronicleOpen(false);
             setJudgeMenuOpen(false);
-            setCouncilOpen((o) => !o);
+            setCommunityRequestsOpen((o) => !o);
           }}
           onToggleOverview={() => {
             soundEngine.playClick();
             setMissionsOpen(false);
-            setCouncilOpen(false);
+            setCommunityRequestsOpen(false);
             setChronicleOpen(false);
             setJudgeMenuOpen(false);
             setOverviewOpen((o) => !o);
@@ -559,7 +559,7 @@ export function App() {
           onOpenAlertOverview={() => {
             soundEngine.playClick();
             setMissionsOpen(false);
-            setCouncilOpen(false);
+            setCommunityRequestsOpen(false);
             setChronicleOpen(false);
             setJudgeMenuOpen(false);
             setOverviewOpen(true);
@@ -670,7 +670,7 @@ export function App() {
         />
 
         {/* Primary Tycoon Development Bar (4 Core Actions) */}
-        {!councilOpen && (
+        {!communityRequestsOpen && (
           <DevelopmentPanel
             region={activeRegion}
             onHireWorkers={handleHireWorkers}
@@ -720,9 +720,9 @@ export function App() {
             onFocusVacantPlot={handleSelectVacantPlot}
             onFocusParcel={handleFocusParcel}
             onCompleteContract={handleCompleteContract}
-            onOpenDirector={() => {
+            onOpenCommunityRequests={() => {
               setMissionsOpen(false);
-              setCouncilOpen(true);
+              setCommunityRequestsOpen(true);
             }}
             onClose={() => setMissionsOpen(false)}
             stopCanvasPropagation={stopCanvasPropagation}
@@ -760,11 +760,11 @@ export function App() {
       )}
 
       {/* Community Requests replaces the former War Room interface */}
-      {councilOpen && (
+      {communityRequestsOpen && (
         <CommunityRequestsPanel
           region={activeRegion}
           onReward={handleCommunityReward}
-          onClose={() => setCouncilOpen(false)}
+          onClose={() => setCommunityRequestsOpen(false)}
           stopCanvasPropagation={stopCanvasPropagation}
         />
       )}
