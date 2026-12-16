@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Minus, Plus } from "lucide-react";
 import { CityOverviewModal } from "./components/CityOverviewModal";
-import { DevelopmentPanel } from "./components/DevelopmentPanel";
 import {
   HudNotifications,
   type HudNotificationItem,
@@ -652,18 +651,6 @@ export function App() {
           }
           stopCanvasPropagation={stopCanvasPropagation}
         />
-
-        {/* Primary Tycoon Development Bar (4 Core Actions) */}
-        {!communityRequestsOpen && (
-          <DevelopmentPanel
-            region={activeRegion}
-            onHireWorkers={handleHireWorkers}
-            onAddVehicles={handleAddVehicles}
-            onUpgradeInfrastructure={() => handlePurchaseUpgrade("infrastructure")}
-            onUpgradeSchools={() => handlePurchaseUpgrade("schools")}
-            stopCanvasPropagation={stopCanvasPropagation}
-          />
-        )}
 
         {/* Camera Zoom Controls */}
         <div
