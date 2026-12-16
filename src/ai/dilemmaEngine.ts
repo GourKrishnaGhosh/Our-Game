@@ -18,9 +18,7 @@ import type {
   GovernorProfile,
   LivingRealmSave,
   MissionCategory,
-  MissionConditionType,
   UpgradeCategory,
-  WeatherType,
   WorldCommand,
 } from "../types/city";
 import { resolveCouncilDeliberation } from "../state/cityStore";
@@ -513,248 +511,7 @@ export async function generateCouncilDilemma(
     conversationHistory?: CouncilTurnRecord[];
   }
 ): Promise<GeneratedDilemma> {
-  const focusAdvisor = options?.focusAdvisor ?? "all";
-  const fallback = buildFallbackDilemma(topicPrompt, governor, region, options);
-
-  try {
-    const res = await fetch("/api/dilemma", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        topicPrompt: fallback.question,
-        governor,
-        region,
-        focusAdvisor,
-        conversationHistory: options?.conversationHistory ?? region.councilHistory ?? [],
-      }),
-    });
-
-    if (!res.ok) {
-      return fallback;
-    }
-
-    const parsed = (await res.json()) as {
-      mode?: "mission" | "crisis" | "council" | "development";
-      question?: string;
-      councilContext?: string;
-      diagnosis?: string;
-      chronicleEcho?: string | null;
-      advisors?: AdvisorPerspective[];
-      options?: Array<{
-        id: "A" | "B" | "C";
-        stanceLabel: string;
-        summary: string;
-        advisorPushback: string;
-        consequenceSummary: string;
-        cashDelta?: number;
-        reputationDelta?: number;
-        momentumDelta?: number;
-        stabilityDelta?: number;
-        trustDelta?: number;
-        guildLoyaltyDelta?: number;
-        commonsLoyaltyDelta?: number;
-        directorateLoyaltyDelta?: number;
-        pollutionDelta?: number;
-        waterSecurityDelta?: number;
-        energySecurityDelta?: number;
-        greeneryDelta?: number;
-        publicHealthDelta?: number;
-        floodRiskDelta?: number;
-        constructFacility?: FacilityType;
-        weatherShift?: WeatherType | "unchanged";
-        missionTitle?: string | null;
-        missionCategory?: MissionCategory | null;
-        missionSummary?: string | null;
-        missionObjectiveType?: MissionConditionType | null;
-        missionTargetFacility?: FacilityType | null;
-        missionTargetEnvKey?: keyof Omit<EnvironmentState, "weather"> | null;
-        missionTargetMetricKey?: keyof CoreMetrics | null;
-        missionTargetUpgradeKey?: UpgradeCategory | null;
-        missionTargetValue?: number | null;
-        missionDurationDays?: number | null;
-        missionFollowUpTopic?: string | null;
-        monumentTitle?: string | null;
-        monumentInscription?: string | null;
-      }>;
-    };
-
-    if (!parsed.options || parsed.options.length < 3) {
-      return fallback;
-    }
-
-    const advisors: AdvisorPerspective[] =
-      Array.isArray(parsed.advisors) && parsed.advisors.length >= 3
-        ? parsed.advisors.slice(0, 3)
-        : fallback.advisors;
-
-    const mappedOptions = (["A", "B", "C"] as const).map((optId, idx) => {
-      const src = parsed.options?.find((o) => o.id === optId) ?? parsed.options?.[idx];
-      const baseOpt = fallback.options[idx];
-      if (!src) return baseOpt;
-
-      const commands: WorldCommand[] = [];
-
-      const envDelta: Partial<Omit<EnvironmentState, "weather">> = {};
-      if (typeof src.pollutionDelta === "number" && src.pollutionDelta !== 0)
-        envDelta.pollution = Math.round(src.pollutionDelta);
-      if (typeof src.waterSecurityDelta === "number" && src.waterSecurityDelta !== 0)
-        envDelta.waterSecurity = Math.round(src.waterSecurityDelta);
-      if (typeof src.energySecurityDelta === "number" && src.energySecurityDelta !== 0)
-        envDelta.energySecurity = Math.round(src.energySecurityDelta);
-      if (typeof src.greeneryDelta === "number" && src.greeneryDelta !== 0)
-        envDelta.greenery = Math.round(src.greeneryDelta);
-      if (typeof src.publicHealthDelta === "number" && src.publicHealthDelta !== 0)
-        envDelta.publicHealth = Math.round(src.publicHealthDelta);
-      if (typeof src.floodRiskDelta === "number" && src.floodRiskDelta !== 0)
-        envDelta.floodRisk = Math.round(src.floodRiskDelta);
-
-      if (Object.keys(envDelta).length > 0) {
-        commands.push({ type: "ADJUST_ENVIRONMENT", delta: envDelta });
-      }
-
-      if (src.constructFacility && src.constructFacility !== "none") {
-        commands.push({ type: "CONSTRUCT_FACILITY", facility: src.constructFacility });
-      }
-
-      if (src.weatherShift && src.weatherShift !== "unchanged") {
-        commands.push({ type: "SET_WEATHER", weather: src.weatherShift });
-      }
-
-      if (src.missionTitle && src.missionObjectiveType) {
-        const objFacility =
-          src.missionTargetFacility && src.missionTargetFacility !== "none"
-            ? src.missionTargetFacility
-            : undefined;
-        const objEnvKey = src.missionTargetEnvKey ?? undefined;
-        const objMetricKey = src.missionTargetMetricKey ?? "trust";
-        const objUpgradeKey = src.missionTargetUpgradeKey ?? "infrastructure";
-        const targetValue =
-          typeof src.missionTargetValue === "number" ? Math.round(src.missionTargetValue) : 1;
-
-        const validMission =
-          (src.missionObjectiveType === "build_facility" && objFacility) ||
-          ((src.missionObjectiveType === "env_at_least" ||
-            src.missionObjectiveType === "env_at_most") &&
-            objEnvKey) ||
-          src.missionObjectiveType === "metric_at_least" ||
-          src.missionObjectiveType === "upgrade_at_least";
-
-        if (validMission) {
-          const objLabel =
-            src.missionObjectiveType === "build_facility" && objFacility
-              ? `Build ${targetValue} ${objFacility.replace("_", " ")}`
-              : src.missionObjectiveType === "env_at_most" && objEnvKey
-                ? `Reduce ${objEnvKey} to ${targetValue}% or lower`
-                : src.missionObjectiveType === "env_at_least" && objEnvKey
-                  ? `Raise ${objEnvKey} to ${targetValue}%+`
-                  : src.missionObjectiveType === "upgrade_at_least"
-                    ? `Upgrade ${objUpgradeKey} to Level ${targetValue}`
-                    : `Raise ${objMetricKey} to ${targetValue}+`;
-
-          commands.push({
-            type: "START_MISSION",
-            mission: {
-              title: src.missionTitle,
-              category: src.missionCategory ?? "governance",
-              summary: src.missionSummary || src.summary,
-              context: parsed.diagnosis || fallback.diagnosis,
-              sourceQuestion: parsed.question || fallback.question,
-              objective: {
-                type: src.missionObjectiveType,
-                label: objLabel,
-                facility: objFacility,
-                envKey: objEnvKey,
-                metricKey:
-                  src.missionObjectiveType === "metric_at_least" ? objMetricKey : undefined,
-                upgradeKey:
-                  src.missionObjectiveType === "upgrade_at_least" ? objUpgradeKey : undefined,
-                targetValue,
-              },
-              rewardMetrics: { cash: 200, reputation: 12, trust: 5 },
-              rewardEnv: { publicHealth: 4 },
-              rewardFactions: { commons: 5, directorate: 5, guild: 3 },
-              penaltyMetrics: { reputation: -5, trust: -6 },
-              penaltyFactions: { commons: -6, directorate: -5 },
-              durationDays:
-                typeof src.missionDurationDays === "number"
-                  ? Math.max(2, Math.min(8, Math.round(src.missionDurationDays)))
-                  : 4,
-              followUpTopic:
-                src.missionFollowUpTopic ||
-                `Following "${src.missionTitle}", what should our next urban priority be?`,
-            },
-          });
-        }
-      }
-
-      const option: DilemmaOption = {
-        id: optId,
-        stanceLabel: src.stanceLabel || baseOpt.stanceLabel,
-        summary: src.summary || baseOpt.summary,
-        advisorPushback: src.advisorPushback || baseOpt.advisorPushback,
-        consequenceSummary: src.consequenceSummary || baseOpt.consequenceSummary,
-        pillarDelta: {
-          cash: typeof src.cashDelta === "number" ? Math.round(src.cashDelta) : baseOpt.pillarDelta.cash,
-          reputation:
-            typeof src.reputationDelta === "number"
-              ? Math.round(src.reputationDelta)
-              : baseOpt.pillarDelta.reputation,
-          momentum:
-            typeof src.momentumDelta === "number"
-              ? Math.round(src.momentumDelta)
-              : baseOpt.pillarDelta.momentum,
-          stability:
-            typeof src.stabilityDelta === "number"
-              ? Math.round(src.stabilityDelta)
-              : baseOpt.pillarDelta.stability,
-          trust:
-            typeof src.trustDelta === "number" ? Math.round(src.trustDelta) : baseOpt.pillarDelta.trust,
-        },
-        factionDelta: {
-          guild:
-            typeof src.guildLoyaltyDelta === "number"
-              ? Math.round(src.guildLoyaltyDelta)
-              : baseOpt.factionDelta.guild,
-          commons:
-            typeof src.commonsLoyaltyDelta === "number"
-              ? Math.round(src.commonsLoyaltyDelta)
-              : baseOpt.factionDelta.commons,
-          directorate:
-            typeof src.directorateLoyaltyDelta === "number"
-              ? Math.round(src.directorateLoyaltyDelta)
-              : baseOpt.factionDelta.directorate,
-        },
-        commands,
-      };
-
-      if (src.monumentTitle && src.monumentInscription) {
-        option.erectsMonument = {
-          title: src.monumentTitle,
-          inscription: src.monumentInscription,
-        };
-      }
-
-      return option;
-    }) as [DilemmaOption, DilemmaOption, DilemmaOption];
-
-    return {
-      id: `dilemma_${Date.now()}`,
-      mode: parsed.mode ?? "council",
-      question: parsed.question || fallback.question,
-      councilContext: parsed.councilContext || fallback.councilContext,
-      diagnosis: parsed.diagnosis || fallback.diagnosis,
-      chronicleEcho:
-        typeof parsed.chronicleEcho === "string"
-          ? parsed.chronicleEcho
-          : fallback.chronicleEcho,
-      advisors,
-      options: mappedOptions,
-      source: "gemini",
-      focusAdvisor,
-    };
-  } catch {
-    return fallback;
-  }
+  return buildFallbackDilemma(topicPrompt, governor, region, options);
 }
 
 export interface CouncilDeliberationResult {
@@ -1185,7 +942,7 @@ export async function requestCouncilResolution(params: {
 }): Promise<CouncilResolveApiResponse> {
   const { save, pkg, selections, sessionId, baseUrl = "" } = params;
 
-  if (pkg.deliberationId.startsWith("delib_local_")) {
+  const resolveLocally = (): CouncilResolveApiResponse => {
     const localResolution = resolveCouncilDeliberation(save, pkg, {
       deliberationId: pkg.deliberationId,
       selections,
@@ -1198,10 +955,14 @@ export async function requestCouncilResolution(params: {
       validatedSelections: selections,
       resolution: localResolution,
     };
+  };
+
+  if (pkg.deliberationId.startsWith("delib_local_")) {
+    return resolveLocally();
   }
 
-  try {
-    const res = await fetch(`${baseUrl}/api/council/resolve`, {
+  const postResolve = () =>
+    fetch(`${baseUrl}/api/council/resolve`, {
       method: "POST",
       credentials: "include",
       headers: {
@@ -1215,6 +976,21 @@ export async function requestCouncilResolution(params: {
         save,
       }),
     });
+
+  try {
+    let res = await postResolve();
+    if (res.status === 401) {
+      const initialized = await ensureCouncilSession(baseUrl);
+      if (initialized) {
+        res = await postResolve();
+      }
+    }
+
+    // If the session restarted or rotated (404 DELIBERATION_NOT_FOUND), recover locally
+    // using the deterministic simulation engine while still enforcing strict 400/409 rules.
+    if (res.status === 404) {
+      return resolveLocally();
+    }
 
     const json = (await res.json().catch(() => ({}))) as Partial<CouncilResolveApiResponse>;
 
@@ -1244,18 +1020,7 @@ export async function requestCouncilResolution(params: {
     };
   } catch {
     if (pkg.offlineMode) {
-      const fallbackRes = resolveCouncilDeliberation(save, pkg, {
-        deliberationId: pkg.deliberationId,
-        selections,
-      });
-      return {
-        ok: fallbackRes.ok,
-        error: fallbackRes.error,
-        code: fallbackRes.reward?.reasonCode,
-        deliberationId: pkg.deliberationId,
-        validatedSelections: selections,
-        resolution: fallbackRes,
-      };
+      return resolveLocally();
     }
     return {
       ok: false,

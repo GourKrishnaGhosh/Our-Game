@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from "react";
 import {
+  AlertTriangle,
   ArrowLeft,
   Check,
   ChevronRight,
@@ -9,7 +10,9 @@ import {
   Sparkles,
   WifiOff,
   X,
+  Zap,
 } from "lucide-react";
+import { computeServicesFromGrid, FACILITY_CATALOG } from "../state/cityStore";
 import type {
   CityRegionState,
   CoreFourMeters,
@@ -179,6 +182,46 @@ export function WorldDirectorModal({
     onReplyAndAdvance(suggestion, "advance");
   }
 
+  const services = useMemo(
+    () =>
+      region.services ??
+      computeServicesFromGrid(
+        region.grid,
+        region.population.total,
+        region.upgrades.infrastructure
+      ),
+    [region]
+  );
+  const waterSurplus = services.waterSupply - services.waterDemand;
+  const powerSurplus = services.powerSupply - services.powerDemand;
+  const damagedCount = region.grid.filter((b) => b.unlocked && b.damaged).length;
+
+  const activeBottlenecks = useMemo(() => {
+    const list: Array<{ title: string; detail: string; recommendedTopic: string }> = [];
+    if (powerSurplus < 0) {
+      list.push({
+        title: `Power Grid Deficit (${Math.abs(powerSurplus)} P)`,
+        detail: "Commercial workshops are running at 72% output due to insufficient grid electricity.",
+        recommendedTopic: "How should we resolve our urgent electric power deficit and restore full factory output?",
+      });
+    }
+    if (waterSurplus < 0) {
+      list.push({
+        title: `Water Supply Deficit (${Math.abs(waterSurplus)} W)`,
+        detail: "Public health and residential expansion are stalled without clean water.",
+        recommendedTopic: "What immediate infrastructure projects will resolve the town's water shortage?",
+      });
+    }
+    if (damagedCount > 0) {
+      list.push({
+        title: `${damagedCount} Damaged ${damagedCount === 1 ? "Building" : "Buildings"}`,
+        detail: "Facilities running at 50% capacity due to physical damage.",
+        recommendedTopic: "How should we fund emergency repairs and prevent structural deterioration?",
+      });
+    }
+    return list;
+  }, [powerSurplus, waterSurplus, damagedCount]);
+
   return (
     <div
       onPointerDown={stopCanvasPropagation}
@@ -186,18 +229,19 @@ export function WorldDirectorModal({
       onWheel={stopCanvasPropagation}
       className="pointer-events-none fixed inset-0 z-30 flex items-end justify-center p-3 sm:p-5 pb-4"
     >
-      <div className="pointer-events-auto w-[min(860px,100%)] max-h-[82vh] overflow-y-auto rounded-2xl bg-slate-950/78 backdrop-blur-xl border border-white/15 p-4 sm:p-5 shadow-2xl space-y-3.5 text-xs tabular-nums">
+      <div className="pointer-events-auto w-[min(860px,100%)] max-h-[82vh] overflow-y-auto rounded-2xl bg-slate-950/95 backdrop-blur-xl border border-white/20 p-4 sm:p-5 shadow-2xl space-y-3.5 text-xs tabular-nums">
         {/* Compact Glass Header */}
         <div className="flex items-start justify-between gap-3 border-b border-white/10 pb-2.5">
           <div className="space-y-0.5 min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <h2 className="text-sm sm:text-base font-semibold text-amber-100">
-                City Council · {region.name}
+              <h2 className="text-sm sm:text-base font-semibold text-amber-100 flex items-center gap-1.5">
+                <Sparkles className="w-4 h-4 text-amber-300" />
+                <span>Municipal War Room · {region.name}</span>
               </h2>
               {session.offlineMode && (
                 <span className="inline-flex items-center gap-1 text-[11px] font-medium text-amber-300">
                   <WifiOff className="w-3 h-3" />
-                  <span>Offline Council Mode (Local)</span>
+                  <span>Offline War Room (Local)</span>
                 </span>
               )}
             </div>
@@ -222,7 +266,7 @@ export function WorldDirectorModal({
                 disabled={busy}
                 onClick={onResetSession}
                 className="inline-flex items-center gap-1 rounded-lg bg-white/5 hover:bg-white/15 border border-white/10 px-2.5 py-1.5 text-[11px] text-stone-200 disabled:opacity-40"
-                title="Start a fresh council question"
+                title="Start a fresh war room question"
               >
                 <RotateCcw className="w-3 h-3" />
                 <span className="hidden sm:inline">New Topic</span>
@@ -232,13 +276,51 @@ export function WorldDirectorModal({
               type="button"
               onClick={onClose}
               className="p-1.5 rounded-lg bg-white/5 hover:bg-white/15 text-stone-300 hover:text-white"
-              aria-label="Minimize Council"
+              aria-label="Minimize War Room"
               title="Close panel (progress is saved)"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
         </div>
+
+        {/* Active Municipal Bottlenecks Card */}
+        {activeBottlenecks.length > 0 && session.phase === "question" && (
+          <div className="rounded-xl bg-rose-500/15 border border-rose-400/30 p-3 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 font-semibold text-rose-200 text-xs">
+                <AlertTriangle className="w-4 h-4 text-rose-300 shrink-0" />
+                <span>Active Municipal Bottlenecks Requiring Triage</span>
+              </div>
+              <span className="text-[10px] uppercase font-bold text-rose-300 tracking-wider">
+                Priority Action
+              </span>
+            </div>
+            <div className="space-y-1.5">
+              {activeBottlenecks.map((b, idx) => (
+                <div
+                  key={idx}
+                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-lg bg-black/40 border border-white/10 p-2 text-[11px]"
+                >
+                  <div className="text-stone-200">
+                    <strong className="text-white">{b.title}:</strong> {b.detail}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      onChangeTopic(b.recommendedTopic);
+                      onStartDialogue(b.recommendedTopic);
+                    }}
+                    className="shrink-0 px-2.5 py-1 rounded-md bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-[11px] transition"
+                  >
+                    Triage with Advisors →
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Error & Recovery Bar */}
         {errorMessage && (
@@ -293,7 +375,7 @@ export function WorldDirectorModal({
               </button>
             </form>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-stone-400">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-stone-300">
               <span>{trimmedQuestionLen}/280 characters (min 10)</span>
               <button
                 type="button"
@@ -315,7 +397,7 @@ export function WorldDirectorModal({
                     onChangeTopic(qp);
                     onStartDialogue(qp);
                   }}
-                  className="px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/12 border border-white/10 text-[11px] text-stone-200 text-left disabled:opacity-40"
+                  className="px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-white/15 border border-white/10 text-[11px] text-stone-200 text-left disabled:opacity-40"
                 >
                   {qp}
                 </button>
@@ -356,7 +438,7 @@ export function WorldDirectorModal({
               <div className="max-h-40 overflow-y-auto rounded-xl bg-slate-900/70 border border-white/10 p-3 space-y-2">
                 {session.turns.map((turn) => (
                   <div key={turn.id} className="text-[11px] space-y-0.5 border-b border-white/5 pb-1.5 last:border-0 last:pb-0">
-                    <div className="flex items-center justify-between gap-2 text-stone-400">
+                    <div className="flex items-center justify-between gap-2 text-stone-300">
                       <span className="font-semibold text-stone-200">{turn.speakerName}</span>
                       <span>{turn.source === "offline_fallback" ? "Offline" : "Live"}</span>
                     </div>
@@ -385,7 +467,7 @@ export function WorldDirectorModal({
                     onClick={() => onSelectActiveAdvisor(idx)}
                     className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-left transition ${
                       isActive
-                        ? `bg-white/12 ${meta.borderClass} text-white`
+                        ? `bg-white/15 ${meta.borderClass} text-white`
                         : done
                           ? "bg-emerald-500/10 border-emerald-400/25 text-emerald-100"
                           : "bg-white/5 border-white/10 text-stone-300 hover:bg-white/10"
@@ -398,7 +480,7 @@ export function WorldDirectorModal({
                         {meta.monogram}
                       </span>
                       <div className="min-w-0">
-                        <div className="text-[10px] text-stone-400">Turn {idx + 1} of 3</div>
+                        <div className="text-[10px] text-stone-300">Turn {idx + 1} of 3</div>
                         <div className="font-semibold truncate">{meta.name}</div>
                       </div>
                     </div>
@@ -409,7 +491,7 @@ export function WorldDirectorModal({
             </div>
 
             {/* Active NPC Dialogue Box */}
-            <div className={`rounded-2xl border ${activeMeta.borderClass} bg-slate-900/70 p-4 space-y-3`}>
+            <div className={`rounded-2xl border ${activeMeta.borderClass} bg-slate-900/90 p-4 space-y-3`}>
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2.5">
                   <div
@@ -419,11 +501,11 @@ export function WorldDirectorModal({
                   </div>
                   <div>
                     <div className="font-semibold text-sm text-stone-100">{activeMeta.name}</div>
-                    <div className="text-[11px] text-stone-400">{activeMeta.role}</div>
+                    <div className="text-[11px] text-stone-300">{activeMeta.role}</div>
                   </div>
                 </div>
                 {latestAdvisorTurn && (
-                  <span className="text-[11px] text-stone-400">
+                  <span className="text-[11px] text-stone-300">
                     {latestAdvisorTurn.source === "offline_fallback"
                       ? "Offline Counsel"
                       : "Gemini Counsel"}
@@ -458,7 +540,7 @@ export function WorldDirectorModal({
                   {latestAdvisorTurn.suggestedReplies &&
                     latestAdvisorTurn.suggestedReplies.length > 0 && (
                       <div className="space-y-1.5">
-                        <div className="text-[10px] uppercase tracking-wider text-stone-400">
+                        <div className="text-[10px] uppercase tracking-wider text-stone-300">
                           Choose a response or write your own below
                         </div>
                         <div className="flex flex-col gap-1.5">
@@ -468,7 +550,7 @@ export function WorldDirectorModal({
                               type="button"
                               disabled={busy}
                               onClick={() => submitSuggestedReply(reply)}
-                              className="flex items-center justify-between gap-2 rounded-xl bg-white/6 hover:bg-amber-400/15 border border-white/12 hover:border-amber-300/45 px-3 py-2 text-left text-stone-100 transition disabled:opacity-40"
+                              className="flex items-center justify-between gap-2 rounded-xl bg-white/10 hover:bg-amber-400/20 border border-white/15 hover:border-amber-300/45 px-3 py-2 text-left text-stone-100 transition disabled:opacity-40"
                             >
                               <span>{reply}</span>
                               <ChevronRight className="w-3.5 h-3.5 text-amber-300 shrink-0" />
@@ -509,7 +591,7 @@ export function WorldDirectorModal({
                       </button>
                     </div>
 
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-stone-400">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-stone-300">
                       <div className="flex items-center gap-3">
                         {replyValid &&
                           session.budget.geminiCallsUsed + 2 <= session.budget.maxCalls && (
@@ -578,7 +660,7 @@ export function WorldDirectorModal({
                   <button
                     type="button"
                     onClick={() => setShowMeterPreviews((v) => !v)}
-                    className="text-stone-400 hover:text-stone-200"
+                    className="text-stone-300 hover:text-stone-200"
                   >
                     {showMeterPreviews ? "Compact cards" : "Show meter impacts"}
                   </button>
@@ -605,7 +687,7 @@ export function WorldDirectorModal({
                       isActive
                         ? `bg-amber-400/15 ${meta.borderClass} text-amber-100`
                         : chosenId
-                          ? "bg-emerald-500/12 border-emerald-400/35 text-emerald-100"
+                          ? "bg-emerald-500/15 border-emerald-400/35 text-emerald-100"
                           : "bg-white/5 border-white/10 text-stone-300 hover:bg-white/10"
                     }`}
                   >
@@ -616,7 +698,7 @@ export function WorldDirectorModal({
                         {meta.monogram}
                       </span>
                       <div className="min-w-0">
-                        <div className="text-[10px] text-stone-400">
+                        <div className="text-[10px] text-stone-300">
                           Advisor {idx + 1} of 3
                         </div>
                         <div className="font-semibold truncate">{adv.name}</div>
@@ -629,7 +711,7 @@ export function WorldDirectorModal({
             </div>
 
             {/* Active Advisor 4 Options */}
-            <div className="rounded-xl border border-white/12 bg-slate-900/65 p-3.5 space-y-3">
+            <div className="rounded-xl border border-white/15 bg-slate-900/90 p-3.5 space-y-3">
               <div className="space-y-0.5">
                 <h3 className="text-sm font-semibold text-amber-200">{activeOptionAdvisor.name}</h3>
                 <p className="text-stone-300 leading-relaxed">{activeOptionAdvisor.perspective}</p>
@@ -647,7 +729,7 @@ export function WorldDirectorModal({
                       onClick={() => onSelectOption(activeOptionAdvisor.id, opt.id)}
                       className={`text-left rounded-xl border p-3 space-y-1.5 transition ${
                         isSelected
-                          ? "bg-amber-400/18 border-amber-300 text-stone-100 shadow-md"
+                          ? "bg-amber-400/20 border-amber-300 text-stone-100 shadow-md"
                           : "bg-white/5 hover:bg-white/10 border-white/10 text-stone-200 disabled:opacity-60"
                       }`}
                     >
@@ -673,7 +755,12 @@ export function WorldDirectorModal({
                             Order {formatSigned(opt.meterDeltas.order)}
                           </span>
                           {projectCost > 0 && (
-                            <span className="text-stone-400">· Outlay ${projectCost}</span>
+                            <span className="text-amber-300 font-semibold">· -${projectCost} Outlay</span>
+                          )}
+                          {opt.secondaryEffects?.constructFacility && opt.secondaryEffects.constructFacility !== "none" && (
+                            <span className="text-emerald-300 font-bold bg-emerald-500/20 px-1.5 py-0.5 rounded border border-emerald-400/30">
+                              🏗️ Builds {FACILITY_CATALOG[opt.secondaryEffects.constructFacility]?.label ?? opt.secondaryEffects.constructFacility}
+                            </span>
                           )}
                         </div>
                       )}
@@ -683,7 +770,7 @@ export function WorldDirectorModal({
               </div>
 
               <div className="flex items-center justify-between pt-1">
-                <span className="text-[11px] text-stone-400">
+                <span className="text-[11px] text-stone-300">
                   Selected: {selectedCount}/3 (Guild, Commons, Directorate)
                 </span>
                 <div className="flex items-center gap-2">
@@ -693,7 +780,7 @@ export function WorldDirectorModal({
                       onClick={() =>
                         onSelectActiveAdvisor(Math.max(0, session.activeAdvisorIndex - 1))
                       }
-                      className="inline-flex items-center gap-1 rounded-lg bg-white/8 hover:bg-white/15 px-2.5 py-1.5 text-[11px] text-stone-200"
+                      className="inline-flex items-center gap-1 rounded-lg bg-white/10 hover:bg-white/15 px-2.5 py-1.5 text-[11px] text-stone-200"
                     >
                       <ArrowLeft className="w-3.5 h-3.5" />
                       <span>Prev</span>
@@ -705,7 +792,7 @@ export function WorldDirectorModal({
                       onClick={() =>
                         onSelectActiveAdvisor(Math.min(2, session.activeAdvisorIndex + 1))
                       }
-                      className="inline-flex items-center gap-1 rounded-lg bg-white/10 hover:bg-white/18 px-3 py-1.5 text-[11px] font-semibold text-stone-100"
+                      className="inline-flex items-center gap-1 rounded-lg bg-white/10 hover:bg-white/20 px-3 py-1.5 text-[11px] font-semibold text-stone-100"
                     >
                       <span>Next Advisor</span>
                       <ChevronRight className="w-3.5 h-3.5" />
@@ -717,7 +804,7 @@ export function WorldDirectorModal({
 
             {/* Commit Bar */}
             {preview && !isAlreadyResolved && (
-              <div className="rounded-xl border border-amber-400/35 bg-amber-500/12 p-3.5 flex flex-wrap items-center justify-between gap-3">
+              <div className="rounded-xl border border-amber-400/35 bg-amber-500/15 p-3.5 flex flex-wrap items-center justify-between gap-3">
                 <div className="space-y-0.5">
                   <div className="font-semibold text-amber-200">
                     All 3 Commitments Selected · Est. Treasury Outlay $

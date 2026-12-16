@@ -5,12 +5,17 @@ import {
   appendCouncilHistory,
   applyChronicleResolution,
   applyWorldCommands,
+  attemptAddVehicles,
   attemptCompleteContract,
   attemptConstructFacility,
   attemptDemolishFacility,
+  attemptHireWorkers,
   attemptRepairFacility,
   attemptUpgradeDistrict,
   attemptUpgradeFacility,
+  buildJudgePresetSave,
+  buildPowerCrisisDemoSave,
+  computeCityEconomySummary,
   computeTransitFromState,
   createDefaultRealmSave,
   evaluateSynergy,
@@ -22,6 +27,7 @@ import {
   importRealmSaveJson,
   resolveCouncilDeliberation,
   validateFacilityUpgrade,
+  WEATHER_CATALOG,
 } from "../src/state/cityStore.ts";
 import { calculatePlayerReward, deriveDeterministicSeed, mulberry32 } from "../src/state/rewardRules.ts";
 import { buildBoundedWorldSnapshot } from "../src/ai/deliberationSchema.ts";
@@ -1091,3 +1097,130 @@ test("Test U: adaptive offline conversation engine preserves question, prior tur
   assert.ok(narr.offlineDisclosure?.toLowerCase().includes("not gemini"));
   assert.ok(narr.nextStep.length > 10);
 });
+
+test("Test V: tycoon actions (hire workers, add vehicles, schools upgrade), economy parity, 7-weather catalog, and judge showcase presets", () => {
+  let save = createDefaultRealmSave({ name: "TycoonTester" });
+  save.regions.sunlit_valley.metrics.cash = 1000;
+  const startReg = save.regions.sunlit_valley;
+
+  // 1. Economy summary netDailyIncome equals actual advanceDay cash delta when solvent
+  const ecoSummary = computeCityEconomySummary(startReg);
+  assert.equal(ecoSummary.netDailyIncome, ecoSummary.dailyRevenue - ecoSummary.dailyUpkeep);
+  const nextDaySave = advanceDay(save);
+  const actualCashDelta = nextDaySave.regions.sunlit_valley.metrics.cash - startReg.metrics.cash;
+  assert.equal(actualCashDelta, ecoSummary.netDailyIncome);
+
+  // 2. Hire Workers increases hiredWorkers, totalWorkers, and skilledWorkers
+  const beforeLabor = startReg.workforce.totalWorkers;
+  const hired = attemptHireWorkers(save);
+  assert.equal(hired.ok, true);
+  assert.ok((hired.hiredCount ?? 0) > 0);
+  assert.equal(hired.save.regions.sunlit_valley.hiredWorkers, hired.hiredCount);
+  assert.ok(hired.save.regions.sunlit_valley.workforce.totalWorkers > beforeLabor);
+  save = hired.save;
+
+  // 3. Add Vehicles scales transit.fleetVehicles and graphics vehicle contracts
+  const beforeFleet = save.regions.sunlit_valley.transit.fleetVehicles;
+  const beforeVehicles = buildGraphicsWorldSnapshot(save.regions.sunlit_valley).vehicles.length;
+  const added = attemptAddVehicles(save);
+  assert.equal(added.ok, true);
+  assert.ok(added.save.regions.sunlit_valley.extraVehicles > 0);
+  assert.ok(added.save.regions.sunlit_valley.transit.fleetVehicles > beforeFleet);
+  const afterVehicles = buildGraphicsWorldSnapshot(added.save.regions.sunlit_valley).vehicles.length;
+  assert.ok(afterVehicles > beforeVehicles);
+  save = added.save;
+
+  // 4. Upgrade Schools raises upgrades.schools and skilledWorkers
+  const beforeSkilled = save.regions.sunlit_valley.workforce.skilledWorkers;
+  const schooled = attemptUpgradeDistrict(save, "schools");
+  assert.equal(schooled.ok, true);
+  assert.equal(schooled.save.regions.sunlit_valley.upgrades.schools, 1);
+  assert.ok(schooled.save.regions.sunlit_valley.workforce.skilledWorkers > beforeSkilled);
+
+  // 5. All 7 weather types have complete metadata, polarity, and speed multipliers
+  const expectedWeathers = ["clear", "cloudy", "rain", "storm", "heatwave", "smog", "flooding"] as const;
+  for (const w of expectedWeathers) {
+    const entry = WEATHER_CATALOG[w];
+    assert.ok(entry);
+    assert.ok(["good", "neutral", "bad"].includes(entry.polarity));
+    assert.ok(entry.trafficSpeedMult > 0 && entry.trafficSpeedMult <= 1.2);
+    assert.ok(entry.summary.length > 8);
+  }
+
+  // 6. Judge preset cities build cleanly across Tiers 1..4
+  for (const tier of [1, 2, 3, 4] as const) {
+    const preset = buildJudgePresetSave(tier);
+    const active = preset.regions[preset.activeRegionId];
+    assert.equal(active.tier, tier);
+    assert.equal(preset.judgeDemoMode, true);
+    assert.ok(active.metrics.cash > 0);
+  }
+});
+
+test("Test W: Power brownout crisis triggers genuine deficit, throttles facility output, and resolves via Solar Microgrid construction", () => {
+  // 1. Generate crisis save
+  const crisisSave = buildPowerCrisisDemoSave();
+  const reg = crisisSave.regions[crisisSave.activeRegionId];
+
+  // 2. Verify genuine power deficit
+  const powerSurplus = reg.services.powerSupply - reg.services.powerDemand;
+  assert.ok(powerSurplus < 0, `Expected negative power surplus, got ${powerSurplus}`);
+
+  // 3. Verify workshop at (4,5) is brownout throttled
+  const workshop = reg.grid.find((b) => b.row === 4 && b.col === 5);
+  assert.ok(workshop);
+  const reportBefore = getFacilityOperationalReport(reg, workshop);
+  assert.equal(reportBefore.operationalStatus, "brownout");
+  assert.ok(reportBefore.efficiencyPct <= 72);
+
+  // 4. Build offline council package for grid power triage
+  const pkg = buildOfflineCouncilPackage({
+    question: "How should we resolve our urgent electric power deficit and restore full factory output?",
+    snapshot: buildBoundedWorldSnapshot(reg, reg.coreMeters),
+    deliberationId: "delib_crisis_triage_test",
+  });
+
+  // 5. Advisor 0 (The Guild) option 2 is Solar Microgrid with constructFacility: 'solar_array'
+  const solarOpt = pkg.advisors[0].options[2];
+  assert.equal(solarOpt.secondaryEffects?.constructFacility, "solar_array");
+  assert.equal(solarOpt.secondaryEffects?.cashProjectCost, 0);
+  assert.equal(solarOpt.rewardInput.estimatedCost, 240);
+
+  // 6. Execute resolution with the Solar Microgrid plan
+  const treasuryBefore = reg.metrics.cash;
+  const res = resolveCouncilDeliberation(crisisSave, pkg, {
+    deliberationId: pkg.deliberationId,
+    selections: {
+      guild: solarOpt.id,
+      commons: pkg.advisors[1].options[0].id,
+      directorate: pkg.advisors[2].options[0].id,
+    },
+  });
+  assert.equal(res.ok, true);
+
+  // 7. Verify Treasury cash was debited the exact project outlays ($240 facility + secondary outlays)
+  const afterReg = res.save.regions[res.save.activeRegionId];
+  const expectedTotalCost =
+    240 +
+    (pkg.advisors[1].options[0].secondaryEffects?.cashProjectCost ?? 0) +
+    (pkg.advisors[2].options[0].secondaryEffects?.cashProjectCost ?? 0);
+  assert.equal(afterReg.metrics.cash, treasuryBefore - expectedTotalCost);
+
+  // 8. Verify a Solar Array now exists on the grid
+  const builtSolar = afterReg.grid.find((b) => b.facility === "solar_array");
+  assert.ok(builtSolar, "Expected a Solar Array to be constructed on the grid");
+
+  // 9. Advance day or recalculate services to verify power surplus recovered
+  const afterAdvanced = advanceDay(res.save);
+  const advancedReg = afterAdvanced.regions[afterAdvanced.activeRegionId];
+  const newPowerSurplus = advancedReg.services.powerSupply - advancedReg.services.powerDemand;
+  assert.ok(newPowerSurplus > 0, `Expected positive power surplus after solar build, got ${newPowerSurplus}`);
+
+  // 10. Verify workshop operational status is restored to operational (100% output)
+  const workshopAfter = advancedReg.grid.find((b) => b.row === 4 && b.col === 5);
+  assert.ok(workshopAfter);
+  const reportAfter = getFacilityOperationalReport(advancedReg, workshopAfter);
+  assert.equal(reportAfter.operationalStatus, "operational");
+  assert.equal(reportAfter.efficiencyPct, 100);
+});
+

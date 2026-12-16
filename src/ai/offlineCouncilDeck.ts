@@ -72,12 +72,12 @@ const SCENARIO_TEMPLATES: readonly ScenarioTemplate[] = [
             advisorId: "guild",
             label: "Solar Microgrid & Apprentice Crew Charter",
             explanation:
-              "Trains local technicians to assemble clean solar feeders alongside commercial storage.",
+              "Constructs clean solar array microgrid capacity on open municipal land to permanently restore power headroom.",
             chronicleSnippet:
-              "Trained apprentice crews to deploy clean microgrid capacity across commercial blocks.",
+              "Constructed clean solar array microgrid capacity across commercial blocks, ending power brownouts.",
             meterDeltas: { environment: 7, publicHealth: 2, prosperity: 4, order: 1 },
-            secondaryEffects: { constructFacility: "none", weatherShift: "unchanged", cashProjectCost: 120 },
-            rewardInput: { category: "energy", difficulty: 3, estimatedCost: 220, recurringUpkeepImpact: 6 },
+            secondaryEffects: { constructFacility: "solar_array", weatherShift: "unchanged", cashProjectCost: 0 },
+            rewardInput: { category: "energy", difficulty: 3, estimatedCost: 260, recurringUpkeepImpact: 6 },
           },
           {
             id: "guild_opt_4",

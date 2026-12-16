@@ -22,7 +22,7 @@ export type ResistanceKind =
   | "plaza_protest"
   | "maintenance_decay";
 
-export type UpgradeCategory = "infrastructure" | "transit" | "workers";
+export type UpgradeCategory = "infrastructure" | "transit" | "workers" | "schools";
 
 export type WeatherType =
   | "clear"
@@ -279,6 +279,7 @@ export interface DistrictUpgrades {
   infrastructure: number;
   transit: number;
   workers: number;
+  schools?: number;
 }
 
 export interface CityRegionState {
@@ -296,6 +297,8 @@ export interface CityRegionState {
   transit: TransitState;
   factions: Record<FactionId, FactionStanding>;
   upgrades: DistrictUpgrades;
+  hiredWorkers?: number;
+  extraVehicles?: number;
   grid: CityBlock[];
   missions: MissionState[];
   contracts: CivicContract[];
@@ -305,6 +308,30 @@ export interface CityRegionState {
   recoveryTurnRequired: boolean;
   simSeed: number;
 }
+
+export interface CityEconomySummary {
+  dailyRevenue: number;
+  dailyUpkeep: number;
+  netDailyIncome: number;
+  economicHealthPct: number;
+  employmentPct: number;
+  payrollUpkeep: number;
+  transitNet: number;
+}
+
+export type WeatherImpactPolarity = "good" | "neutral" | "bad";
+
+export interface WeatherCatalogEntry {
+  id: WeatherType;
+  label: string;
+  polarity: WeatherImpactPolarity;
+  summary: string;
+  effectsLabel: string;
+  trafficSpeedMult: number;
+  pedestrianSpeedMult: number;
+}
+
+export type JudgeShowcaseTierId = 1 | 2 | 3 | 4;
 
 export interface GovernorProfile {
   name: string;

@@ -239,6 +239,15 @@ function buildNarrativeSystemInstruction(): string {
   ].join("\n");
 }
 
+const FALLBACK_GEMINI_MODEL = "gemini-3.5-flash-lite";
+
+function isModelUnavailableError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? "");
+  return /model.*not found|not_found|\b404\b|unsupported model|unknown model|models\/.+ is not found/i.test(
+    msg
+  );
+}
+
 async function callGeminiWithSchema(params: {
   ai: GoogleGenAI;
   model: string;
@@ -258,41 +267,64 @@ async function callGeminiWithSchema(params: {
     maxOutputTokens = 4096,
   } = params;
 
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    const providerPromise = ai.models.generateContent({
-      model,
-      contents: prompt,
-      config: {
-        systemInstruction,
-        responseMimeType: "application/json",
-        responseSchema: schema,
-        maxOutputTokens,
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-      },
-    });
+  const attemptModel = async (targetModel: string) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const providerPromise = ai.models.generateContent({
+        model: targetModel,
+        contents: prompt,
+        config: {
+          systemInstruction,
+          responseMimeType: "application/json",
+          responseSchema: schema,
+          maxOutputTokens,
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        },
+      });
 
-    const timeoutPromise = new Promise<never>((_, reject) => {
-      timer = setTimeout(() => {
-        reject(new Error("PROVIDER_TIMEOUT"));
-      }, timeoutMs);
-    });
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new Error("PROVIDER_TIMEOUT"));
+        }, timeoutMs);
+      });
 
-    const response = await Promise.race([providerPromise, timeoutPromise]);
-    const text = response.text?.trim();
-    if (!text) {
-      return { ok: false, reason: "Provider returned an empty response." };
+      const response = await Promise.race([providerPromise, timeoutPromise]);
+      const text = response.text?.trim();
+      if (!text) {
+        return { ok: false as const, retryableModelError: false, reason: "Provider returned an empty response." };
+      }
+      return { ok: true as const, rawText: text };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Unknown provider error";
+      if (message === "PROVIDER_TIMEOUT") {
+        return {
+          ok: false as const,
+          retryableModelError: false,
+          reason: "Provider timed out; switched to Offline Council Mode.",
+        };
+      }
+      return {
+        ok: false as const,
+        retryableModelError: isModelUnavailableError(err),
+        reason: "Provider unavailable; switched to Offline Council Mode.",
+      };
+    } finally {
+      if (timer) clearTimeout(timer);
     }
-    return { ok: true, rawText: text };
-  } catch (err) {
-    const message = err instanceof Error ? err.message : "Unknown provider error";
-    if (message === "PROVIDER_TIMEOUT") {
-      return { ok: false, reason: "Provider timed out; switched to Offline Council Mode." };
-    }
-    return { ok: false, reason: "Provider unavailable; switched to Offline Council Mode." };
-  } finally {
-    if (timer) clearTimeout(timer);
+  };
+
+  const firstAttempt = await attemptModel(model);
+  if (firstAttempt.ok) {
+    return { ok: true, rawText: firstAttempt.rawText };
   }
+  if (firstAttempt.retryableModelError && model !== FALLBACK_GEMINI_MODEL) {
+    const fallbackAttempt = await attemptModel(FALLBACK_GEMINI_MODEL);
+    if (fallbackAttempt.ok) {
+      return { ok: true, rawText: fallbackAttempt.rawText };
+    }
+    return { ok: false, reason: fallbackAttempt.reason };
+  }
+  return { ok: false, reason: firstAttempt.reason };
 }
 
 interface CommittedSummaryRecord {
@@ -702,8 +734,16 @@ export function createCouncilService(config?: CouncilServiceConfig) {
         maxOutputTokens: 1024,
       });
 
+      const refundTurnAndRespondOffline = async (reason: string) => {
+        budget = {
+          ...budget,
+          geminiCallsUsed: Math.max(0, budget.geminiCallsUsed - 1),
+        };
+        await respondOffline(reason);
+      };
+
       if (!providerResult.ok) {
-        await respondOffline(providerResult.reason);
+        await refundTurnAndRespondOffline(providerResult.reason);
         return;
       }
 
@@ -711,13 +751,15 @@ export function createCouncilService(config?: CouncilServiceConfig) {
       try {
         rawObj = JSON.parse(providerResult.rawText);
       } catch {
-        await respondOffline("Provider returned invalid JSON — continuing in Offline Council Mode.");
+        await refundTurnAndRespondOffline(
+          "Provider returned invalid JSON — continuing in Offline Council Mode."
+        );
         return;
       }
 
       const validated = CouncilTurnProviderPayloadSchema.safeParse(rawObj);
       if (!validated.success) {
-        await respondOffline(
+        await refundTurnAndRespondOffline(
           "Provider turn output failed schema validation — continuing in Offline Council Mode."
         );
         return;
@@ -857,12 +899,11 @@ export function createCouncilService(config?: CouncilServiceConfig) {
 
       // 6. Versioned context-aware cache lookup (zero Gemini cost on hit)
       const contextKey = quantizeWorldContext(snapshot);
-      const playerRepliesFingerprint = turns
-        .filter((t) => t.speaker === "player")
-        .map((t) => t.message)
+      const turnsFingerprint = turns
+        .map((t) => `${t.speaker}:${t.message}`)
         .join("|");
-      const cacheKey = playerRepliesFingerprint
-        ? `${DELIBERATION_CACHE_VERSION}:${contextKey}:${hashKey(`${normalizedQuestion}::${playerRepliesFingerprint}`)}`
+      const cacheKey = turnsFingerprint
+        ? `${DELIBERATION_CACHE_VERSION}:${contextKey}:${hashKey(`${normalizedQuestion}::${turnsFingerprint}`)}`
         : `${DELIBERATION_CACHE_VERSION}:${contextKey}:${hashKey(normalizedQuestion)}`;
 
       const cachedRaw = await store.get(cacheKey);
@@ -962,8 +1003,16 @@ export function createCouncilService(config?: CouncilServiceConfig) {
         maxOutputTokens: 4096,
       });
 
+      const refundAndServeOffline = async (reason: string) => {
+        budget = {
+          ...budget,
+          geminiCallsUsed: Math.max(0, budget.geminiCallsUsed - 1),
+        };
+        await serveOfflinePackage(reason);
+      };
+
       if (!providerResult.ok) {
-        await serveOfflinePackage(providerResult.reason);
+        await refundAndServeOffline(providerResult.reason);
         return;
       }
 
@@ -972,13 +1021,13 @@ export function createCouncilService(config?: CouncilServiceConfig) {
       try {
         rawObj = JSON.parse(providerResult.rawText);
       } catch {
-        await serveOfflinePackage("Provider returned invalid JSON — serving Offline Council Mode.");
+        await refundAndServeOffline("Provider returned invalid JSON — serving Offline Council Mode.");
         return;
       }
 
       const validatedPayload = CouncilProviderPayloadSchema.safeParse(rawObj);
       if (!validatedPayload.success) {
-        await serveOfflinePackage(
+        await refundAndServeOffline(
           "Provider output failed schema validation — serving Offline Council Mode."
         );
         return;
@@ -1371,8 +1420,16 @@ export function createCouncilService(config?: CouncilServiceConfig) {
         maxOutputTokens: 1200,
       });
 
+      const refundAndRespondLocalNarrative = async (reason: string) => {
+        budget = {
+          ...budget,
+          geminiCallsUsed: Math.max(0, budget.geminiCallsUsed - 1),
+        };
+        await respondLocalNarrative(reason);
+      };
+
       if (!providerResult.ok) {
-        await respondLocalNarrative(providerResult.reason);
+        await refundAndRespondLocalNarrative(providerResult.reason);
         return;
       }
 
@@ -1380,7 +1437,7 @@ export function createCouncilService(config?: CouncilServiceConfig) {
       try {
         rawObj = JSON.parse(providerResult.rawText);
       } catch {
-        await respondLocalNarrative(
+        await refundAndRespondLocalNarrative(
           "Provider narrative JSON was invalid — generated factual summary locally."
         );
         return;
@@ -1388,7 +1445,7 @@ export function createCouncilService(config?: CouncilServiceConfig) {
 
       const validated = CouncilNarrativeProviderPayloadSchema.safeParse(rawObj);
       if (!validated.success) {
-        await respondLocalNarrative(
+        await refundAndRespondLocalNarrative(
           "Provider narrative failed schema check — generated factual summary locally."
         );
         return;

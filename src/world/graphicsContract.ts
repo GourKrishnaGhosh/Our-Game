@@ -120,7 +120,7 @@ function buildVehicleContracts(region: CityRegionState): GraphicsVehicleEntity[]
     { kind: "tram", axis: "x", laneCoord: laneOffset, direction: -1, speed: 16.5, minTransitLevel: 4, corridor: "boulevard", startPos: 42, capacity: 76 },
   ];
 
-  const activeSpecs = baseSpecs.filter((spec) => {
+  const unlockedBase = baseSpecs.filter((spec) => {
     if (spec.minTier && region.tier < spec.minTier) return false;
     return (
       spec.minTransitLevel === 0 ||
@@ -128,6 +128,50 @@ function buildVehicleContracts(region: CityRegionState): GraphicsVehicleEntity[]
       transitPower >= spec.minTransitLevel + 1
     );
   });
+
+  // Expand live fleet up to region.transit.fleetVehicles (capped cleanly at 24 for smooth 3D rendering)
+  const targetFleetCount = Math.min(24, Math.max(unlockedBase.length, region.transit?.fleetVehicles ?? unlockedBase.length));
+  const extraCorridors: Array<{
+    kind: "pickup" | "scooter" | "bus";
+    axis: "x" | "z";
+    laneCoord: number;
+    direction: 1 | -1;
+    speed: number;
+    corridor: "boulevard" | "collector";
+    capacity: number;
+  }> = [
+    { kind: "scooter", axis: "z", laneCoord: -laneOffset - 1.35, direction: -1, speed: 14.5, corridor: "boulevard", capacity: 2 },
+    { kind: "pickup", axis: "x", laneCoord: -laneOffset + 1.45, direction: 1, speed: 12.2, corridor: "boulevard", capacity: 4 },
+    { kind: region.upgrades.transit >= 1 ? "bus" : "pickup", axis: "x", laneCoord: laneOffset + 1.45, direction: 1, speed: 12.8, corridor: "boulevard", capacity: region.upgrades.transit >= 1 ? 28 : 4 },
+    { kind: "scooter", axis: "z", laneCoord: laneOffset - 1.45, direction: -1, speed: 15.2, corridor: "boulevard", capacity: 2 },
+    ...(region.tier >= 2
+      ? [
+          { kind: "pickup" as const, axis: "z" as const, laneCoord: collectorOffset - 1.15, direction: -1 as const, speed: 12.4, corridor: "collector" as const, capacity: 4 },
+          { kind: "scooter" as const, axis: "x" as const, laneCoord: collectorOffset + 1.15, direction: 1 as const, speed: 14.2, corridor: "collector" as const, capacity: 2 },
+        ]
+      : []),
+  ];
+
+  const activeSpecs: typeof baseSpecs = [...unlockedBase];
+  let extraIdx = 0;
+  while (activeSpecs.length < targetFleetCount) {
+    const template = extraCorridors[extraIdx % extraCorridors.length];
+    const lapRing = Math.floor(extraIdx / extraCorridors.length) + 1;
+    const laneMatches = activeSpecs.filter(
+      (s) =>
+        s.axis === template.axis &&
+        Math.abs(s.laneCoord - template.laneCoord) < 0.05 &&
+        s.direction === template.direction
+    ).length;
+    const span = Math.max(40, roadExtent * 1.6);
+    const startPos = -span * 0.45 + ((laneMatches * 29 + lapRing * 17) % Math.round(span * 0.9));
+    activeSpecs.push({
+      ...template,
+      minTransitLevel: 0,
+      startPos,
+    });
+    extraIdx++;
+  }
 
   return activeSpecs.map((spec, idx) => {
     const operationalState: GraphicsVehicleEntity["operationalState"] =
@@ -229,6 +273,8 @@ function buildInfrastructureNodes(
   const infraCheck = getDistrictUpgradeValidation(region, "infrastructure");
   const transitCheck = getDistrictUpgradeValidation(region, "transit");
   const workersCheck = getDistrictUpgradeValidation(region, "workers");
+  const schoolsCheck = getDistrictUpgradeValidation(region, "schools");
+  const schoolsLevel = region.upgrades.schools ?? 0;
 
   const waterSurplus = services.waterSupply - services.waterDemand;
   const powerSurplus = services.powerSupply - services.powerDemand;
@@ -256,6 +302,29 @@ function buildInfrastructureNodes(
         unlocksLabel: "Unlocks higher L2/L3 buildings & advanced transit",
       },
       assetId: `infra.district.l${region.upgrades.infrastructure}`,
+    },
+    {
+      category: "schools",
+      label: `Public Schools L${schoolsLevel}`,
+      currentLevel: schoolsLevel,
+      maxLevel: MAX_UPGRADE_LEVEL,
+      capacity: region.services?.educationCapacity ?? 0,
+      demand: region.services?.educationDemand ?? 0,
+      operationalState:
+        (region.services?.educationCapacity ?? 0) < (region.services?.educationDemand ?? 0)
+          ? "strained"
+          : "sufficient",
+      upgradeInfo: {
+        nextLevel:
+          schoolsLevel < MAX_UPGRADE_LEVEL
+            ? schoolsLevel + 1
+            : null,
+        cost: schoolsCheck.cost,
+        permitted: schoolsCheck.permitted,
+        reason: schoolsCheck.reason,
+        unlocksLabel: "Expands education seats & skilled workforce",
+      },
+      assetId: `infra.schools.l${schoolsLevel}`,
     },
     {
       category: "transit",

@@ -19,13 +19,13 @@ interface HudNotificationsProps {
 function toneClasses(tone: HudNotificationItem["tone"]): string {
   switch (tone) {
     case "positive":
-      return "border-emerald-400/35 bg-slate-950/78 text-emerald-100";
+      return "border-emerald-400/45 bg-slate-950/95 text-emerald-100";
     case "negative":
-      return "border-rose-400/40 bg-slate-950/82 text-rose-100";
+      return "border-rose-400/50 bg-slate-950/95 text-rose-100";
     case "warning":
-      return "border-amber-400/35 bg-slate-950/80 text-amber-100";
+      return "border-amber-400/45 bg-slate-950/95 text-amber-100";
     default:
-      return "border-white/15 bg-slate-950/76 text-stone-100";
+      return "border-white/20 bg-slate-950/95 text-stone-100";
   }
 }
 
@@ -57,7 +57,7 @@ export function HudNotifications({
       onPointerDown={stopCanvasPropagation}
       onPointerUp={stopCanvasPropagation}
       onWheel={stopCanvasPropagation}
-      className="pointer-events-auto fixed bottom-14 right-3 z-20 flex flex-col gap-2 w-[min(320px,calc(100vw-24px))] tabular-nums"
+      className="pointer-events-auto fixed bottom-44 sm:bottom-32 lg:bottom-14 right-3 z-20 flex flex-col gap-2 w-[min(320px,calc(100vw-24px))] tabular-nums"
       aria-live="polite"
     >
       {items.slice(-3).map((item) => (
@@ -85,7 +85,7 @@ export function HudNotifications({
                 )}
               </div>
               {item.detail && (
-                <p className="text-[11px] text-stone-300 leading-snug line-clamp-2">
+                <p className="text-[11px] text-stone-200 leading-snug line-clamp-2">
                   {item.detail}
                 </p>
               )}

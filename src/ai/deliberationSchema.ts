@@ -230,6 +230,7 @@ export const BoundedWorldSnapshotSchema = z.object({
     infrastructure: z.number().int().min(0).max(4),
     transit: z.number().int().min(0).max(4),
     workers: z.number().int().min(0).max(4),
+    schools: z.number().int().min(0).max(4).default(0),
   }),
   facilityCounts: z.record(z.string(), z.number().int().min(0).max(144)).default({}),
   recentChronicle: z
@@ -463,6 +464,15 @@ export const ResolveDeliberationRequestSchema = z.object({
   worldSnapshot: BoundedWorldSnapshotSchema.optional(),
 });
 
+function fnv1aHex(input: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, "0");
+}
+
 export function quantizeWorldContext(snapshot: BoundedWorldSnapshot): string {
   const treasuryBucket =
     snapshot.treasuryCash < 0
@@ -488,12 +498,20 @@ export function quantizeWorldContext(snapshot: BoundedWorldSnapshot): string {
       : snapshot.coreMeters.publicHealth < 55
         ? "strained"
         : "healthy";
+  const prosperityBucket = `b${Math.floor(snapshot.coreMeters.prosperity / 15)}`;
   const orderBucket =
     snapshot.coreMeters.order < 30
       ? "crisis"
       : snapshot.coreMeters.order < 55
         ? "strained"
         : "healthy";
+  const facilitySignature = Object.entries(snapshot.facilityCounts ?? {})
+    .filter(([, count]) => typeof count === "number" && count > 0)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([facility, count]) => `${facility}:${count}`)
+    .join(",");
+  const facilityHash = facilitySignature ? fnv1aHex(facilitySignature) : "empty";
+  const upgradesSig = `${snapshot.upgrades.infrastructure}${snapshot.upgrades.transit}${snapshot.upgrades.workers}${snapshot.upgrades.schools ?? 0}`;
 
   return [
     DELIBERATION_CACHE_VERSION,
@@ -504,7 +522,10 @@ export function quantizeWorldContext(snapshot: BoundedWorldSnapshot): string {
     `p_${powerBucket}`,
     `e_${envBucket}`,
     `h_${healthBucket}`,
+    `pr_${prosperityBucket}`,
     `o_${orderBucket}`,
+    `u_${upgradesSig}`,
+    `f_${facilityHash}`,
   ].join(":");
 }
 
@@ -577,6 +598,7 @@ export function buildBoundedWorldSnapshot(
       infrastructure: region.upgrades.infrastructure,
       transit: region.upgrades.transit,
       workers: region.upgrades.workers,
+      schools: region.upgrades.schools ?? 0,
     },
     facilityCounts,
     recentChronicle: (region.chronicle ?? []).slice(0, 5).map((entry) => ({

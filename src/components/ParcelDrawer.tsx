@@ -1,12 +1,15 @@
 import React, { useMemo, useState } from "react";
 import {
+  AlertTriangle,
   ArrowUpCircle,
   ChevronDown,
   ChevronUp,
   Crosshair,
+  Sparkles,
   Trash2,
   Wrench,
   X,
+  Zap,
 } from "lucide-react";
 import {
   evaluateParcelInfrastructure,
@@ -83,6 +86,7 @@ interface ParcelDrawerProps {
   onDemolish: () => void;
   onCompleteContract: (contractId: string) => void;
   onFocusParcel: (row: number, col: number) => void;
+  onTriageParcel?: (row: number, col: number) => void;
   onClose: () => void;
   stopCanvasPropagation: (e: React.SyntheticEvent) => void;
 }
@@ -118,6 +122,7 @@ export function ParcelDrawer({
   onDemolish,
   onCompleteContract,
   onFocusParcel,
+  onTriageParcel,
   onClose,
   stopCanvasPropagation,
 }: ParcelDrawerProps) {
@@ -211,7 +216,11 @@ export function ParcelDrawer({
     if (occupiedStats.waterSupply > 0) mainStats.push(`+${occupiedStats.waterSupply} Water`);
     if (occupiedStats.powerSupply > 0) mainStats.push(`+${occupiedStats.powerSupply} Power`);
     const netDaily = occupiedStats.dailyRevenue - occupiedStats.dailyUpkeep;
-    mainStats.push(`${netDaily >= 0 ? `+$${netDaily}` : `-$${Math.abs(netDaily)}`}/day net`);
+    mainStats.push(
+      occupiedStats.dailyRevenue === 0
+        ? `-$${occupiedStats.dailyUpkeep}/day upkeep`
+        : `${netDaily >= 0 ? `+$${netDaily}` : `-$${Math.abs(netDaily)}`}/day net`
+    );
   }
 
   return (
@@ -219,7 +228,7 @@ export function ParcelDrawer({
       onPointerDown={stopCanvasPropagation}
       onPointerUp={stopCanvasPropagation}
       onWheel={stopCanvasPropagation}
-      className="pointer-events-auto absolute bottom-3 left-3 w-[340px] max-w-[calc(100vw-24px)] max-h-[calc(100vh-110px)] overflow-y-auto rounded-2xl bg-slate-950/92 backdrop-blur-md border border-white/12 p-4 shadow-2xl text-xs space-y-3 tabular-nums"
+      className="pointer-events-auto absolute bottom-44 sm:bottom-32 lg:bottom-20 left-3 w-[340px] max-w-[calc(100vw-24px)] max-h-[calc(100vh-215px)] sm:max-h-[calc(100vh-190px)] lg:max-h-[calc(100vh-160px)] overflow-y-auto rounded-2xl bg-slate-950/95 backdrop-blur-md border border-white/20 p-4 shadow-2xl text-xs space-y-3 tabular-nums"
     >
       {/* 1. Name, Level & Operational Condition */}
       <div className="flex items-start justify-between gap-2">
@@ -285,10 +294,44 @@ export function ParcelDrawer({
             {mainStats.join(" · ")}
           </div>
 
-          {operationalReport.shortfallNotes[0] && (
-            <p className={`text-[11px] ${block.damaged ? "text-rose-200" : "text-amber-200"}`}>
-              {operationalReport.shortfallNotes[0]}
-            </p>
+          {operationalReport.operationalStatus !== "operational" && (
+            <div className="rounded-xl bg-rose-500/15 border border-rose-400/35 p-3 space-y-2">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-rose-200">
+                <AlertTriangle className="w-4 h-4 text-rose-300 shrink-0" />
+                <span>
+                  {operationalReport.operationalStatus === "brownout"
+                    ? "Power Grid Deficit (Brownout)"
+                    : operationalReport.operationalStatus === "water_shortage"
+                      ? "Water Grid Shortage"
+                      : operationalReport.operationalStatus === "damaged"
+                        ? "Facility Sustained Damage"
+                        : operationalReport.operationalStatus === "understaffed"
+                          ? "Skilled Workforce Shortage"
+                          : "Civic Disruption"}
+                </span>
+              </div>
+              <p className="text-[11px] text-stone-200 leading-relaxed">
+                {operationalReport.operationalStatus === "brownout"
+                  ? `Grid power is running a deficit (${parcelInfra.powerSurplus} P). Building output is reduced to ${operationalReport.efficiencyPct}%.`
+                  : operationalReport.operationalStatus === "water_shortage"
+                    ? `Municipal water supply is short by ${Math.abs(parcelInfra.waterSurplus)} W. Output is reduced to ${operationalReport.efficiencyPct}%.`
+                    : operationalReport.operationalStatus === "damaged"
+                      ? "Physical structural damage is cutting output by 50% until repaired."
+                      : operationalReport.operationalStatus === "understaffed"
+                        ? `Lacks skilled technicians. City education coverage is ${region.services.educationCoverage}%.`
+                        : operationalReport.shortfallNotes.join(" · ")}
+              </p>
+              {onTriageParcel && (
+                <button
+                  type="button"
+                  onClick={() => onTriageParcel(block.row, block.col)}
+                  className="w-full flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs shadow transition"
+                >
+                  <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                  <span>Triage Issue in War Room</span>
+                </button>
+              )}
+            </div>
           )}
 
           {block.damaged && (
@@ -329,8 +372,8 @@ export function ParcelDrawer({
                 </span>
               </button>
             ) : (
-              <div className="flex-1 py-2 px-3 rounded-xl bg-white/5 text-center text-[11px] font-medium text-emerald-300">
-                Max Level ({MAX_BUILDING_LEVEL})
+              <div className="flex-1 py-2 px-3 rounded-xl bg-white/10 border border-white/15 text-center text-[11px] font-medium text-emerald-300">
+                Fully Upgraded (Level {MAX_BUILDING_LEVEL})
               </div>
             )}
 
@@ -433,7 +476,7 @@ export function ParcelDrawer({
         <button
           type="button"
           onClick={() => setShowDetails((v) => !v)}
-          className="w-full flex items-center justify-between text-[11px] text-stone-400 hover:text-stone-200 py-0.5"
+          className="w-full flex items-center justify-between text-[11px] text-stone-300 hover:text-white py-0.5"
         >
           <span>{showDetails ? "Hide details" : "More details"}</span>
           {showDetails ? (

@@ -44,7 +44,7 @@ function toneClass(tone: AppliedSimulationChange["tone"]): string {
     case "warning":
       return "border-amber-400/30 bg-amber-950/35 text-amber-100";
     default:
-      return "border-white/12 bg-white/5 text-stone-200";
+      return "border-white/15 bg-white/5 text-stone-200";
   }
 }
 
@@ -98,7 +98,7 @@ export function ResolutionGlassWindow({
       onWheel={stopCanvasPropagation}
       className="pointer-events-none fixed inset-0 z-30 flex items-end md:items-center justify-center p-3 sm:p-5"
     >
-      <div className="pointer-events-auto w-[min(780px,100%)] max-h-[86vh] overflow-y-auto rounded-2xl bg-slate-950/80 backdrop-blur-xl border border-white/15 p-5 shadow-2xl space-y-4 text-xs tabular-nums">
+      <div className="pointer-events-auto w-[min(780px,100%)] max-h-[86vh] overflow-y-auto rounded-2xl bg-slate-950/95 backdrop-blur-xl border border-white/20 p-5 shadow-2xl space-y-4 text-xs tabular-nums">
         {/* Header */}
         <div className="flex items-start justify-between gap-3 border-b border-white/10 pb-3">
           <div className="space-y-1 min-w-0">
@@ -135,13 +135,13 @@ export function ResolutionGlassWindow({
         </div>
 
         {/* 1. Question-Specific Recommendation & Source Disclosure */}
-        <div className="rounded-xl border border-amber-300/25 bg-slate-900/65 p-4 space-y-2">
+        <div className="rounded-xl border border-amber-300/30 bg-slate-900/90 p-4 space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 font-semibold text-amber-200">
               <Sparkles className="w-3.5 h-3.5 shrink-0" />
               <span>Council Assessment</span>
             </div>
-            <span className="text-[11px] text-stone-400">
+            <span className="text-[11px] text-stone-300">
               {loadingNarrative
                 ? "Drafting tailored assessment..."
                 : isLocalNarrative
@@ -182,7 +182,7 @@ export function ResolutionGlassWindow({
           ).map((item) => (
             <div
               key={item.id}
-              className="rounded-xl border border-white/12 bg-white/5 px-3 py-2.5 space-y-1"
+              className="rounded-xl border border-white/15 bg-white/5 px-3 py-2.5 space-y-1"
             >
               <div className={`text-[10px] font-semibold uppercase tracking-wider ${item.accent}`}>
                 {item.title}
@@ -195,8 +195,8 @@ export function ResolutionGlassWindow({
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          <div className="rounded-xl border border-white/12 bg-slate-900/60 px-3.5 py-2.5 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-stone-300">
+          <div className="rounded-xl border border-white/15 bg-slate-900/90 px-3.5 py-2.5 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-stone-200">
               <Landmark className="w-4 h-4 text-sky-300 shrink-0" />
               <span>Municipal Treasury Impact</span>
             </div>
@@ -206,17 +206,17 @@ export function ResolutionGlassWindow({
                   ? "text-rose-300"
                   : treasuryDelta > 0
                     ? "text-emerald-300"
-                    : "text-stone-200"
+                    : "text-stone-100"
               }`}
             >
               {treasuryText}
             </span>
           </div>
 
-          <div className="rounded-xl border border-white/12 bg-slate-900/60 px-3.5 py-2.5 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-stone-300">
+          <div className="rounded-xl border border-white/15 bg-slate-900/90 px-3.5 py-2.5 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-stone-200">
               <Coins className="w-4 h-4 text-amber-300 shrink-0" />
-              <span>Personal Governor Stipend</span>
+              <span>Council Performance Bonus</span>
             </div>
             <span className="font-semibold text-amber-200">
               +${reward?.finalReward ?? 0}
@@ -226,7 +226,7 @@ export function ResolutionGlassWindow({
 
         {/* 3. Actual City Changes (Derived strictly from committed state differences) */}
         <div className="space-y-2">
-          <div className="text-[11px] font-semibold uppercase tracking-wider text-stone-400">
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-stone-300">
             Actual City Changes Applied
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">

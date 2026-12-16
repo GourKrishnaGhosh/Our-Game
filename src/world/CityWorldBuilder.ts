@@ -19,6 +19,7 @@ import { createStylizedMaterialSet, type StylizedMaterialSet } from "./MaterialL
 import { buildSpatialPrototype, type SpatialPrototypeResult } from "./SpatialPrototype";
 import type { PreviewTierOption } from "./PrototypePreviewControl";
 import { buildGraphicsWorldSnapshot } from "./graphicsContract";
+import { WEATHER_CATALOG } from "../state/cityStore";
 import { gridCellCenter } from "./StreetNetwork";
 
 export interface CityWorldCallbacks {
@@ -338,14 +339,14 @@ export function createCityWorld(
   updateSelectionRingPos();
 
   interface TrafficActor {
+    instanceId: string;
     mesh: THREE.Group;
     axis: "x" | "z";
     laneCoord: number;
     dir: 1 | -1;
     speed: number;
-    minTransitLevel: number;
-    minTier?: CityTier;
     kind: "pickup" | "scooter" | "bus" | "tram";
+    phaseOffset: number;
   }
 
   interface PedestrianActor {
@@ -356,20 +357,18 @@ export function createCityWorld(
     walkPhase: number;
   }
 
+  interface PopAnimation {
+    target: THREE.Group;
+    elapsed: number;
+    duration: number;
+  }
+
   const trafficActors: TrafficActor[] = [];
   const pedestrianActors: PedestrianActor[] = [];
   const pedestrianPaths = buildValidatedPedestrianPaths();
-
-  const shouldShowTrafficActor = (actor: TrafficActor) => {
-    if (previewTierOverride !== null) return false;
-    return graphicsSnapshot.vehicles.some(
-      (v) =>
-        v.vehicleType === actor.kind &&
-        v.route.axis === actor.axis &&
-        Math.abs(v.route.laneCoord - actor.laneCoord) < 0.01 &&
-        v.route.direction === actor.dir
-    );
-  };
+  const knownBlockSignatures = new Map<string, string>();
+  const popAnimations: PopAnimation[] = [];
+  let hasBuiltOnce = false;
 
   const syncActiveHitMeshes = () => {
     blockHitMeshes.length = 0;
@@ -388,7 +387,7 @@ export function createCityWorld(
     selectionRing.visible = !inPreviewMode;
     hoverRing.visible = !inPreviewMode && hoveredCell !== null;
     trafficActors.forEach((actor) => {
-      actor.mesh.visible = shouldShowTrafficActor(actor);
+      actor.mesh.visible = !inPreviewMode;
     });
     const targetActivePeds = Math.min(
       pedestrianActors.length,
@@ -753,6 +752,11 @@ export function createCityWorld(
 
       // Unlocked urban parcel (position, rotation, level & assetId synced with Graphics Contract)
       const buildingContract = graphicsSnapshot.buildings[block.row * 12 + block.col];
+      const sigKey = `${block.row}:${block.col}`;
+      const nextSig = `${block.facility}:${block.facilityLevel ?? 1}`;
+      const prevSig = knownBlockSignatures.get(sigKey);
+      knownBlockSignatures.set(sigKey, nextSig);
+
       if (block.facility && block.facility !== "none") {
         const bGroup = buildFacilityBuilding(
           block.facility,
@@ -769,6 +773,50 @@ export function createCityWorld(
           assetId: buildingContract?.assetId,
           operationalStatus: buildingContract?.operationalStatus,
         };
+
+        // Visible 3D operational & damage markers
+        const opStatus = buildingContract?.operationalStatus;
+        if (opStatus === "damaged") {
+          for (const side of [-1, 1]) {
+            const beam = new THREE.Mesh(
+              new THREE.BoxGeometry(0.28, 3.6, 0.28),
+              mats.woodTimber
+            );
+            beam.position.set(side * 4.2, 1.8, side * 4.2);
+            beam.rotation.z = side * 0.22;
+            bGroup.add(beam);
+          }
+          const hazardBeacon = new THREE.Mesh(
+            new THREE.OctahedronGeometry(0.68, 0),
+            mats.protestCrimson
+          );
+          hazardBeacon.position.set(0, 6.4 + (block.facilityLevel ?? 1) * 1.1, 0);
+          bGroup.add(hazardBeacon);
+        } else if (opStatus === "brownout") {
+          const outageMarker = new THREE.Mesh(
+            new THREE.BoxGeometry(0.95, 0.95, 0.95),
+            mats.monumentBrass
+          );
+          outageMarker.position.set(2.4, 5.8 + (block.facilityLevel ?? 1) * 1.0, 2.4);
+          outageMarker.rotation.y = Math.PI / 4;
+          bGroup.add(outageMarker);
+        } else if (opStatus === "water_shortage") {
+          const waterMarker = new THREE.Mesh(
+            new THREE.ConeGeometry(0.65, 1.35, 8),
+            mats.waterFountain
+          );
+          waterMarker.position.set(-2.2, 5.9 + (block.facilityLevel ?? 1) * 1.0, 2.2);
+          waterMarker.rotation.x = Math.PI;
+          bGroup.add(waterMarker);
+        } else if (opStatus === "understaffed") {
+          const staffMarker = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.55, 0.55, 0.85, 8),
+            mats.monumentBrass
+          );
+          staffMarker.position.set(0, 5.5 + (block.facilityLevel ?? 1) * 0.9, -2.5);
+          bGroup.add(staffMarker);
+        }
+
         bGroup.traverse((child) => {
           if (child instanceof THREE.Mesh) {
             child.userData = { row: block.row, col: block.col };
@@ -776,6 +824,11 @@ export function createCityWorld(
           }
         });
         townGroup.add(bGroup);
+
+        if (hasBuiltOnce && prevSig !== nextSig) {
+          bGroup.scale.setScalar(0.28);
+          popAnimations.push({ target: bGroup, elapsed: 0, duration: 0.36 });
+        }
 
         // Boulevard edge street trees along inner parcels
         if (Math.abs(x) <= BLOCK_SIZE * 2 && (block.row + block.col) % 2 === 0) {
@@ -816,6 +869,7 @@ export function createCityWorld(
     if (previewTierOverride !== null) {
       rebuildPrototype(region);
     }
+    hasBuiltOnce = true;
     applyPreviewModeVisibility();
   };
 
@@ -847,6 +901,24 @@ export function createCityWorld(
       mats.outskirtsSoil.color.set("#9BAA72");
     }
 
+    // Foliage health tinting responds visibly to environmental score & greenery
+    if (graphicsSnapshot.foliageHealth === "thriving") {
+      mats.canopyLush.color.set("#FFFFFF");
+      mats.canopyOlive.color.set("#FFFFFF");
+      mats.canopyGold.color.set("#FFFFFF");
+      mats.foliageLush.color.set("#679C48");
+    } else if (graphicsSnapshot.foliageHealth === "wilted") {
+      mats.canopyLush.color.set("#B6A16B");
+      mats.canopyOlive.color.set("#AE9761");
+      mats.canopyGold.color.set("#B89854");
+      mats.foliageLush.color.set("#9E8E52");
+    } else {
+      mats.canopyLush.color.set("#DEE4BC");
+      mats.canopyOlive.color.set("#DCE0B4");
+      mats.canopyGold.color.set("#EBDFB2");
+      mats.foliageLush.color.set("#7C9D4E");
+    }
+
     const w = region.environment.weather;
     if (w === "rain" || w === "storm" || w === "flooding") {
       pMat.color.set("#CBE7FF");
@@ -871,51 +943,66 @@ export function createCityWorld(
 
   let cameraFocusTarget: { x: number; z: number } | null = null;
 
-  const spawnActors = () => {
-    const laneOffset = BLOCK_SIZE; // +/- 28 civic boulevards
-    const collectorOffset = BLOCK_SIZE * 2; // +/- 56 collector avenues
-    const configs: Array<{
-      kind: "pickup" | "scooter" | "bus" | "tram";
-      axis: "x" | "z";
-      laneCoord: number;
-      dir: 1 | -1;
-      speed: number;
-      minTransitLevel: number;
-      minTier?: CityTier;
-      startPos: number;
-    }> = [
-      { kind: "pickup", axis: "x", laneCoord: laneOffset + 1.45, dir: 1, speed: 12, minTransitLevel: 0, startPos: -40 },
-      { kind: "pickup", axis: "z", laneCoord: laneOffset - 1.45, dir: -1, speed: 11, minTransitLevel: 0, startPos: 45 },
-      { kind: "scooter", axis: "x", laneCoord: -laneOffset - 1.35, dir: -1, speed: 15, minTransitLevel: 0, startPos: 28 },
-      { kind: "pickup", axis: "z", laneCoord: -laneOffset + 1.45, dir: 1, speed: 12.5, minTransitLevel: 0, startPos: -22 },
-      { kind: "bus", axis: "x", laneCoord: laneOffset - 1.5, dir: -1, speed: 14, minTransitLevel: 1, startPos: 65 },
-      { kind: "bus", axis: "z", laneCoord: laneOffset + 1.5, dir: 1, speed: 13.5, minTransitLevel: 2, startPos: -50 },
-      { kind: "bus", axis: "x", laneCoord: -collectorOffset + 1.15, dir: 1, speed: 13, minTransitLevel: 2, minTier: 2, startPos: -30 },
-      { kind: "tram", axis: "z", laneCoord: -laneOffset, dir: 1, speed: 16, minTransitLevel: 3, startPos: -55 },
-      { kind: "tram", axis: "x", laneCoord: laneOffset, dir: -1, speed: 16.5, minTransitLevel: 4, startPos: 42 },
-    ];
+  const syncTrafficActors = () => {
+    const existingById = new Map<string, TrafficActor>();
+    for (const actor of trafficActors) {
+      existingById.set(actor.instanceId, actor);
+    }
 
-    configs.forEach((cfg) => {
-      const mesh = buildVehicle(mats, cfg.kind);
-      if (cfg.axis === "x") {
-        mesh.position.set(cfg.startPos, 0.1, cfg.laneCoord);
-        mesh.rotation.y = cfg.dir > 0 ? Math.PI / 2 : -Math.PI / 2;
+    const nextActors: TrafficActor[] = [];
+    const desiredIds = new Set<string>();
+
+    graphicsSnapshot.vehicles.forEach((v, idx) => {
+      desiredIds.add(v.instanceId);
+      const existing = existingById.get(v.instanceId);
+      if (existing && existing.kind === v.vehicleType) {
+        existing.axis = v.route.axis;
+        existing.laneCoord = v.route.laneCoord;
+        existing.dir = v.route.direction;
+        existing.speed = v.route.speed;
+        nextActors.push(existing);
+        return;
+      }
+
+      if (existing) {
+        scene.remove(existing.mesh);
+        disposeObjectGeometries(existing.mesh);
+      }
+
+      const mesh = buildVehicle(mats, v.vehicleType);
+      if (v.route.axis === "x") {
+        mesh.position.set(v.position.x, 0.1, v.route.laneCoord);
+        mesh.rotation.y = v.route.direction > 0 ? Math.PI / 2 : -Math.PI / 2;
       } else {
-        mesh.position.set(cfg.laneCoord, 0.1, cfg.startPos);
-        mesh.rotation.y = cfg.dir > 0 ? 0 : Math.PI;
+        mesh.position.set(v.route.laneCoord, 0.1, v.position.z);
+        mesh.rotation.y = v.route.direction > 0 ? 0 : Math.PI;
       }
       scene.add(mesh);
-      trafficActors.push({
+      nextActors.push({
+        instanceId: v.instanceId,
         mesh,
-        axis: cfg.axis,
-        laneCoord: cfg.laneCoord,
-        dir: cfg.dir,
-        speed: cfg.speed,
-        minTransitLevel: cfg.minTransitLevel,
-        minTier: cfg.minTier,
-        kind: cfg.kind,
+        axis: v.route.axis,
+        laneCoord: v.route.laneCoord,
+        dir: v.route.direction,
+        speed: v.route.speed,
+        kind: v.vehicleType,
+        phaseOffset: idx * 0.9,
       });
     });
+
+    for (const oldActor of trafficActors) {
+      if (!desiredIds.has(oldActor.instanceId)) {
+        scene.remove(oldActor.mesh);
+        disposeObjectGeometries(oldActor.mesh);
+      }
+    }
+
+    trafficActors.length = 0;
+    trafficActors.push(...nextActors);
+  };
+
+  const spawnActors = () => {
+    syncTrafficActors();
 
     for (let i = 0; i < 18; i++) {
       const ped = buildPedestrian(mats, 500 + i * 31);
@@ -1183,28 +1270,66 @@ export function createCityWorld(
       posAttr.needsUpdate = true;
     }
 
+    for (let i = popAnimations.length - 1; i >= 0; i--) {
+      const anim = popAnimations[i];
+      anim.elapsed += dt;
+      const t = Math.min(1, anim.elapsed / anim.duration);
+      const eased = 1 - Math.pow(1 - t, 3);
+      anim.target.scale.setScalar(0.28 + 0.72 * eased);
+      if (t >= 1) {
+        anim.target.scale.setScalar(1);
+        popAnimations.splice(i, 1);
+      }
+    }
+
+    const weatherCatalogEntry = WEATHER_CATALOG[w];
     const protestSlowdown =
       currentRegionState.factions.commons.resistance === "plaza_protest" ? 0.55 : 1.0;
-    const weatherSlowdown =
-      w === "storm" || w === "flooding" ? 0.5 : w === "rain" ? 0.78 : 1.0;
+    const weatherSlowdown = weatherCatalogEntry?.trafficSpeedMult ?? 1.0;
     const transitReliabilityScale =
       0.65 + 0.35 * ((currentRegionState.transit?.reliability ?? 50) / 100);
     const roadExtent = BLOCK_SIZE * getHalfSpanIdxForTier(currentRegionState.tier);
+    const loopLen = roadExtent * 2;
+    const contractById = new Map(graphicsSnapshot.vehicles.map((v) => [v.instanceId, v]));
 
     trafficActors.forEach((actor) => {
-      const contractVehicle = graphicsSnapshot.vehicles.find(
-        (v) =>
-          v.vehicleType === actor.kind &&
-          v.route.axis === actor.axis &&
-          Math.abs(v.route.laneCoord - actor.laneCoord) < 0.01 &&
-          v.route.direction === actor.dir
-      );
+      const contractVehicle = contractById.get(actor.instanceId);
       actor.mesh.visible = previewTierOverride === null && Boolean(contractVehicle);
       if (!actor.mesh.visible || !contractVehicle) return;
 
+      const curPos = actor.axis === "x" ? actor.mesh.position.x : actor.mesh.position.z;
+
+      // Headway spacing along the same lane/direction so vehicles never overlap
+      let minGap = Infinity;
+      for (const other of trafficActors) {
+        if (
+          other === actor ||
+          !other.mesh.visible ||
+          other.axis !== actor.axis ||
+          other.dir !== actor.dir ||
+          Math.abs(other.laneCoord - actor.laneCoord) > 0.4
+        ) {
+          continue;
+        }
+        const otherPos = other.axis === "x" ? other.mesh.position.x : other.mesh.position.z;
+        const delta = ((otherPos - curPos) * actor.dir + loopLen) % loopLen;
+        if (delta > 0.2 && delta < minGap) {
+          minGap = delta;
+        }
+      }
+      const headwayMult = minGap < 7.5 ? 0.1 : minGap < 14 ? (minGap - 7.5) / 6.5 : 1.0;
+      const nearIntersection = Math.abs(Math.abs(curPos) - BLOCK_SIZE) < 4.5 ? 0.8 : 1.0;
+
       const brownoutMult = contractVehicle.operationalState === "paused_brownout" ? 0.25 : 1.0;
       const effectiveSpeed =
-        actor.speed * transitReliabilityScale * protestSlowdown * weatherSlowdown * brownoutMult;
+        actor.speed *
+        transitReliabilityScale *
+        protestSlowdown *
+        weatherSlowdown *
+        brownoutMult *
+        headwayMult *
+        nearIntersection;
+
       if (actor.axis === "x") {
         actor.mesh.position.x += actor.dir * effectiveSpeed * dt;
         if (actor.mesh.position.x > roadExtent) {
@@ -1220,9 +1345,24 @@ export function createCityWorld(
           actor.mesh.position.z = roadExtent;
         }
       }
+
+      // Spin individual wheels and apply subtle engine/road suspension bob
+      const wheels = actor.mesh.userData.wheels as Array<{ obj: THREE.Object3D; radius: number }> | undefined;
+      if (wheels && effectiveSpeed > 0.1) {
+        for (const wItem of wheels) {
+          wItem.obj.rotation.x += (effectiveSpeed * dt) / Math.max(0.15, wItem.radius);
+        }
+      }
+      const chassis = actor.mesh.userData.chassis as THREE.Object3D | undefined;
+      if (chassis) {
+        chassis.position.y =
+          effectiveSpeed > 0.8
+            ? Math.sin(now * 0.013 + actor.phaseOffset) * 0.016
+            : 0;
+      }
     });
 
-    const pedWeatherMult = w === "storm" || w === "flooding" ? 0.35 : 1.0;
+    const pedWeatherMult = weatherCatalogEntry?.pedestrianSpeedMult ?? 1.0;
     pedestrianActors.forEach((p) => {
       if (!p.mesh.visible) return;
       p.progress = (p.progress + p.speed * pedWeatherMult * dt) % 1;
@@ -1263,6 +1403,7 @@ export function createCityWorld(
     updateRegion: (nextRegion: CityRegionState) => {
       currentRegionState = nextRegion;
       graphicsSnapshot = buildGraphicsWorldSnapshot(nextRegion);
+      syncTrafficActors();
       applyEnvironmentAtmosphere(nextRegion);
       rebuildTown(nextRegion);
     },

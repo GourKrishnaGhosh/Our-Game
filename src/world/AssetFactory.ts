@@ -569,6 +569,7 @@ function addVehicleWheel(
 ) {
   const wheel = new THREE.Group();
   wheel.position.set(x, y, z);
+  wheel.userData.isVehicleWheel = { radius };
 
   // Main tire cylinder + slight beveled shoulder rings for chunky stylized silhouette
   const tire = new THREE.Mesh(
@@ -1821,17 +1822,30 @@ export function buildVehicle(
   const g = new THREE.Group();
   const pal = getVehiclePalette();
 
+  let body: THREE.Group;
   if (kind === "pickup") {
     // Render the redesigned procedural pickup directly so legacy /models/vehicle_pickup.glb
     // does not overwrite it; loadGlbTemplate/attachGlbModel remain intact for other assets.
-    g.add(buildPickupMesh(mats, pal));
+    body = buildPickupMesh(mats, pal);
   } else if (kind === "scooter") {
-    g.add(buildScooterMesh(mats, pal));
+    body = buildScooterMesh(mats, pal);
   } else if (kind === "bus") {
-    g.add(buildBusMesh(mats, pal));
+    body = buildBusMesh(mats, pal);
   } else {
-    g.add(buildTramMesh(mats, pal));
+    body = buildTramMesh(mats, pal);
   }
+
+  const wheels: Array<{ obj: THREE.Object3D; radius: number }> = [];
+  body.traverse((child) => {
+    const wheelMeta = child.userData.isVehicleWheel as { radius?: number } | undefined;
+    if (wheelMeta && typeof wheelMeta.radius === "number") {
+      wheels.push({ obj: child, radius: wheelMeta.radius });
+    }
+  });
+
+  g.add(body);
+  g.userData.wheels = wheels;
+  g.userData.chassis = body;
 
   return shadowMesh(g);
 }

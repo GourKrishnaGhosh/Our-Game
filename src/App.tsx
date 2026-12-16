@@ -9,28 +9,36 @@ import {
 } from "./ai/dilemmaEngine";
 import { ChronicleModal } from "./components/ChronicleModal";
 import { CityOverviewModal } from "./components/CityOverviewModal";
+import { DevelopmentPanel } from "./components/DevelopmentPanel";
 import {
   HudNotifications,
   type HudNotificationItem,
 } from "./components/HudNotifications";
+import { JudgeMenuModal } from "./components/JudgeMenuModal";
 import { MissionsDrawer } from "./components/MissionsDrawer";
 import { ParcelDrawer } from "./components/ParcelDrawer";
 import { ResolutionGlassWindow } from "./components/ResolutionGlassWindow";
 import { TopHudBar } from "./components/TopHudBar";
 import { WorldDirectorModal } from "./components/WorldDirectorModal";
+import { soundEngine } from "./audio/soundEngine";
 import { deriveCityAlerts } from "./state/cityAlerts";
 import {
   advanceDay,
+  attemptAddVehicles,
   attemptCompleteContract,
   attemptConstructFacility,
   attemptDemolishFacility,
+  attemptHireWorkers,
   attemptRepairFacility,
   attemptUpgradeDistrict,
   attemptUpgradeFacility,
+  buildJudgePresetSave,
+  buildPowerCrisisDemoSave,
   canAskDilemmaToday,
+  computeCityEconomySummary,
+  computeServicesFromGrid,
   createDefaultRealmSave,
   exportRealmSaveJson,
-  FACILITY_CATALOG,
   importRealmSaveJson,
   loadRealmSave,
   persistRealmSave,
@@ -41,13 +49,13 @@ import type {
   CouncilAdvisorId,
   CouncilConversationTurn,
   FacilityType,
+  JudgeShowcaseTierId,
   LivingRealmSave,
   QuarterId,
   RegionId,
   UpgradeCategory,
 } from "./types/city";
 import { createCityWorld, type CityWorldController } from "./world/CityWorldBuilder";
-import type { PreviewTierOption } from "./world/PrototypePreviewControl";
 
 const COUNCIL_SESSION_STORAGE_KEY = "the_war_room_council_session_v1";
 const DEFAULT_COUNCIL_QUESTION = "How can we improve residents' daily quality of life?";
@@ -61,14 +69,6 @@ const QUARTER_LABELS: Record<QuarterId, string> = {
   transit_se: "SE Transit & Craft",
   outskirts: "Outskirts",
 };
-
-const PREVIEW_TIER_OPTIONS: Array<{ label: string; value: PreviewTierOption }> = [
-  { label: "Region", value: "region" },
-  { label: "T1", value: 1 },
-  { label: "T2", value: 2 },
-  { label: "T3", value: 3 },
-  { label: "T4", value: 4 },
-];
 
 function stopCanvasPropagation(e: React.SyntheticEvent) {
   e.stopPropagation();
@@ -179,19 +179,36 @@ export function App() {
   const [councilOpen, setCouncilOpen] = useState<boolean>(false);
   const [resolutionWindowOpen, setResolutionWindowOpen] = useState<boolean>(false);
   const [chronicleOpen, setChronicleOpen] = useState<boolean>(false);
+  const [judgeMenuOpen, setJudgeMenuOpen] = useState<boolean>(false);
+  const [onboardingBannerDismissed, setOnboardingBannerDismissed] = useState<boolean>(false);
+  const [sfxMuted, setSfxMuted] = useState<boolean>(() => soundEngine.isMuted());
+
+  // Non-destructive Judge Showcase state (isolated in memory; never overwrites localStorage save)
+  const [judgePreviewTier, setJudgePreviewTier] = useState<JudgeShowcaseTierId | null>(null);
+  const [judgePreviewSave, setJudgePreviewSave] = useState<LivingRealmSave | null>(null);
 
   const [zoningOverlay, setZoningOverlay] = useState<boolean>(false);
   const [selectedBlueprint, setSelectedBlueprint] =
     useState<Exclude<FacilityType, "none">>("clinic");
-  const [previewTier, setPreviewTier] = useState<PreviewTierOption>("region");
   const [notifications, setNotifications] = useState<HudNotificationItem[]>([]);
 
-  const activeRegion = save.regions[save.activeRegionId];
+  const displaySave = judgePreviewSave ?? save;
+  const activeRegion = displaySave.regions[displaySave.activeRegionId];
   const activeRegionRef = useRef(activeRegion);
-  const previewTierRef = useRef<PreviewTierOption>(previewTier);
   const zoningOverlayRef = useRef<boolean>(zoningOverlay);
   const selectedBlockRef = useRef(selectedBlock);
   const txLockRef = useRef<boolean>(false);
+
+  const applySaveMutation = useCallback(
+    (updater: (prev: LivingRealmSave) => LivingRealmSave) => {
+      if (judgePreviewTier !== null) {
+        setJudgePreviewSave((prev) => (prev ? updater(prev) : prev));
+      } else {
+        setSave(updater);
+      }
+    },
+    [judgePreviewTier]
+  );
 
   const pushNotification = useCallback(
     (
@@ -202,15 +219,27 @@ export function App() {
         tone?: HudNotificationItem["tone"];
       }
     ) => {
+      const nextDetail = options?.detail;
+      const nextDelta = options?.deltaText;
       const item: HudNotificationItem = {
         id: `notif_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         title,
-        detail: options?.detail,
-        deltaText: options?.deltaText,
+        detail: nextDetail,
+        deltaText: nextDelta,
         tone: options?.tone ?? "neutral",
         createdAt: Date.now(),
       };
-      setNotifications((prev) => [...prev.slice(-4), item]);
+      setNotifications((prev) => {
+        const filtered = prev.filter(
+          (existing) =>
+            !(
+              existing.title === title &&
+              existing.detail === nextDetail &&
+              existing.deltaText === nextDelta
+            )
+        );
+        return [...filtered.slice(-2), item];
+      });
     },
     []
   );
@@ -229,10 +258,6 @@ export function App() {
   }, [activeRegion]);
 
   useEffect(() => {
-    previewTierRef.current = previewTier;
-  }, [previewTier]);
-
-  useEffect(() => {
     zoningOverlayRef.current = zoningOverlay;
   }, [zoningOverlay]);
 
@@ -241,6 +266,7 @@ export function App() {
   }, [selectedBlock]);
 
   useEffect(() => {
+    // Only persist the player's real save — never persist Judge Showcase preview states
     persistRealmSave(save);
   }, [save]);
 
@@ -248,9 +274,9 @@ export function App() {
     persistCouncilSession(councilSession);
   }, [councilSession]);
 
-  const quota = useMemo(() => refreshDailyQuota(save.quota), [save.quota]);
-  const canAskToday = canAskDilemmaToday(save);
-  const quotaLabel = save.judgeDemoMode
+  const quota = useMemo(() => refreshDailyQuota(displaySave.quota), [displaySave.quota]);
+  const canAskToday = canAskDilemmaToday(displaySave);
+  const quotaLabel = displaySave.judgeDemoMode
     ? "∞"
     : `${quota.questionsUsed}/${quota.maxQuestionsPerDay}`;
 
@@ -264,42 +290,23 @@ export function App() {
     const ctrl = createCityWorld(host, activeRegionRef.current, {
       onSelectBlock: (row, col) => {
         setSelectedBlock({ row, col });
-        const currentReg = activeRegionRef.current;
-        const blk =
-          currentReg.grid[row * 12 + col] ??
-          currentReg.grid.find((b) => b.row === row && b.col === col);
-        if (blk) {
-          const facLabel =
-            blk.facility && blk.facility !== "none"
-              ? `${FACILITY_CATALOG[blk.facility].label} L${blk.facilityLevel ?? 1}`
-              : blk.unlocked
-                ? "Open Parcel"
-                : "Locked Outskirts";
-          pushNotification(`${QUARTER_LABELS[blk.quarter]} (${row + 1},${col + 1})`, {
-            detail: facLabel,
-            tone: blk.damaged ? "warning" : "neutral",
-          });
-        }
       },
     });
     if (selectedBlockRef.current) {
       ctrl.setSelectedBlock(selectedBlockRef.current.row, selectedBlockRef.current.col);
     }
-    ctrl.setPreviewTier?.(previewTierRef.current);
     ctrl.setZoningOverlay(zoningOverlayRef.current);
     worldCtrlRef.current = ctrl;
 
     return () => {
-      ctrl.setPreviewTier?.("region");
       ctrl.dispose();
       worldCtrlRef.current = null;
     };
-  }, [save.activeRegionId, pushNotification]);
+  }, [displaySave.activeRegionId]);
 
   useEffect(() => {
     worldCtrlRef.current?.updateRegion(activeRegion);
-    worldCtrlRef.current?.setPreviewTier?.(previewTier);
-  }, [activeRegion, previewTier]);
+  }, [activeRegion]);
 
   useEffect(() => {
     if (selectedBlock) {
@@ -348,6 +355,7 @@ export function App() {
     setOverviewOpen(false);
     setChronicleOpen(false);
     setResolutionWindowOpen(false);
+    setJudgeMenuOpen(false);
     setCouncilOpen(true);
   }
 
@@ -357,7 +365,7 @@ export function App() {
     setCouncilError(null);
     setCouncilRetryAfterSec(null);
     setResolutionWindowOpen(false);
-    setCouncilSession(createFreshCouncilSession(save.activeRegionId, nextQ));
+    setCouncilSession(createFreshCouncilSession(displaySave.activeRegionId, nextQ));
   }
 
   async function handleStartDialogue(questionOverride?: string, forceOffline = false) {
@@ -374,7 +382,7 @@ export function App() {
       id: `turn_q_${Date.now()}`,
       turnIndex: 0,
       speaker: "player",
-      speakerName: save.governor.name || "Governor",
+      speakerName: displaySave.governor.name || "Governor",
       message: query,
       source: forceOffline ? "offline_fallback" : "gemini",
       createdAt: Date.now(),
@@ -383,7 +391,7 @@ export function App() {
     const initialBudget = createDefaultCouncilBudget();
     setCouncilSession({
       sessionId: freshSessionId,
-      regionId: save.activeRegionId,
+      regionId: displaySave.activeRegionId,
       phase: "dialogue",
       question: query,
       activeAdvisorIndex: 0,
@@ -517,7 +525,7 @@ export function App() {
         id: `turn_p_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
         turnIndex: updatedTurns.length,
         speaker: "player",
-        speakerName: save.governor.name || "Governor",
+        speakerName: displaySave.governor.name || "Governor",
         message: cleanReply,
         selectedReplyLabel: cleanReply,
         source: councilSession.offlineMode ? "offline_fallback" : "gemini",
@@ -653,12 +661,13 @@ export function App() {
     try {
       // 1. Authoritative deterministic commit (0 LLM calls)
       const apiRes = await requestCouncilResolution({
-        save,
+        save: displaySave,
         pkg,
         selections,
         sessionId: councilSession.sessionId,
       });
       if (!apiRes.ok || !apiRes.resolution?.ok) {
+        soundEngine.playAlert();
         setCouncilError(
           apiRes.error ?? apiRes.resolution?.error ?? "Unable to resolve council selections."
         );
@@ -666,7 +675,7 @@ export function App() {
       }
 
       const committedResolution = apiRes.resolution;
-      setSave(committedResolution.save);
+      applySaveMutation(() => committedResolution.save);
 
       setCouncilSession((prev) => ({
         ...prev,
@@ -681,13 +690,18 @@ export function App() {
       const earned = committedResolution.reward?.finalReward ?? 0;
       const collapsed = committedResolution.disasters?.compoundCollapseTriggered;
       const synergy = committedResolution.synergy?.eligible;
+      if (collapsed) {
+        soundEngine.playAlert();
+      } else {
+        soundEngine.playCouncilCommit();
+      }
       pushNotification(
         collapsed ? "Compound Collapse!" : synergy ? "Thriving Synergy!" : "Council Enacted",
         {
           detail: collapsed
             ? "Repair damaged parcels and lift Core Meters above 25."
             : "Committed to Chronicle.",
-          deltaText: `+$${earned} Stipend`,
+          deltaText: `+$${earned} Bonus`,
           tone: collapsed ? "negative" : "positive",
         }
       );
@@ -749,28 +763,40 @@ export function App() {
 
   function handleAdvanceDay() {
     const nextDay = activeRegion.dayCount + 1;
-    setSave((prev) => advanceDay(prev));
+    const summary = computeCityEconomySummary(activeRegion);
+    applySaveMutation((prev) => advanceDay(prev));
+    soundEngine.playDayAdvance();
     pushNotification(`Day ${nextDay}`, {
-      detail: `${activeRegion.name} daily upkeep & revenue settled.`,
-      tone: "neutral",
+      detail: `${activeRegion.name} daily revenue $${summary.dailyRevenue} vs upkeep $${summary.dailyUpkeep}.`,
+      deltaText:
+        summary.netDailyIncome >= 0
+          ? `+$${summary.netDailyIncome}`
+          : `-$${Math.abs(summary.netDailyIncome)}`,
+      tone: summary.netDailyIncome >= 0 ? "positive" : "warning",
     });
   }
 
   function runAtomicTransaction(
-    fn: (latestSave: LivingRealmSave) => { save: LivingRealmSave; ok: boolean; reason: string }
+    fn: (latestSave: LivingRealmSave) => { save: LivingRealmSave; ok: boolean; reason: string },
+    onSuccessSound?: () => void
   ) {
     if (txLockRef.current) return;
     txLockRef.current = true;
     try {
       let outcomeReason = "";
       let outcomeOk = false;
-      setSave((prev) => {
+      applySaveMutation((prev) => {
         const res = fn(prev);
         outcomeReason = res.reason;
         outcomeOk = res.ok;
         return res.ok ? res.save : prev;
       });
       queueMicrotask(() => {
+        if (outcomeOk) {
+          onSuccessSound?.();
+        } else if (outcomeReason) {
+          soundEngine.playAlert();
+        }
         if (outcomeReason) {
           pushNotification(outcomeOk ? "City Action Applied" : "Action Blocked", {
             detail: outcomeReason,
@@ -788,8 +814,9 @@ export function App() {
     if (!inspectedBlock) return;
     const targetRow = inspectedBlock.row;
     const targetCol = inspectedBlock.col;
-    runAtomicTransaction((prev) =>
-      attemptConstructFacility(prev, targetRow, targetCol, facility)
+    runAtomicTransaction(
+      (prev) => attemptConstructFacility(prev, targetRow, targetCol, facility),
+      () => soundEngine.playBuild()
     );
   }
 
@@ -797,29 +824,58 @@ export function App() {
     if (!inspectedBlock) return;
     const targetRow = inspectedBlock.row;
     const targetCol = inspectedBlock.col;
-    runAtomicTransaction((prev) => attemptUpgradeFacility(prev, targetRow, targetCol));
+    runAtomicTransaction(
+      (prev) => attemptUpgradeFacility(prev, targetRow, targetCol),
+      () => soundEngine.playUpgrade()
+    );
   }
 
   function handleDemolishParcel() {
     if (!inspectedBlock) return;
     const targetRow = inspectedBlock.row;
     const targetCol = inspectedBlock.col;
-    runAtomicTransaction((prev) => attemptDemolishFacility(prev, targetRow, targetCol));
+    runAtomicTransaction(
+      (prev) => attemptDemolishFacility(prev, targetRow, targetCol),
+      () => soundEngine.playClick()
+    );
   }
 
   function handleRepairParcel() {
     if (!inspectedBlock) return;
     const targetRow = inspectedBlock.row;
     const targetCol = inspectedBlock.col;
-    runAtomicTransaction((prev) => attemptRepairFacility(prev, targetRow, targetCol));
+    runAtomicTransaction(
+      (prev) => attemptRepairFacility(prev, targetRow, targetCol),
+      () => soundEngine.playCoin()
+    );
   }
 
   function handlePurchaseUpgrade(category: UpgradeCategory) {
-    runAtomicTransaction((prev) => attemptUpgradeDistrict(prev, category));
+    runAtomicTransaction(
+      (prev) => attemptUpgradeDistrict(prev, category),
+      () => soundEngine.playUpgrade()
+    );
+  }
+
+  function handleHireWorkers() {
+    runAtomicTransaction(
+      (prev) => attemptHireWorkers(prev),
+      () => soundEngine.playHire()
+    );
+  }
+
+  function handleAddVehicles() {
+    runAtomicTransaction(
+      (prev) => attemptAddVehicles(prev),
+      () => soundEngine.playVehicle()
+    );
   }
 
   function handleCompleteContract(contractId: string) {
-    runAtomicTransaction((prev) => attemptCompleteContract(prev, contractId));
+    runAtomicTransaction(
+      (prev) => attemptCompleteContract(prev, contractId),
+      () => soundEngine.playCoin()
+    );
   }
 
   function handleFocusParcel(row: number, col: number) {
@@ -849,13 +905,96 @@ export function App() {
     }
   }
 
+  function handleSelectJudgeTier(tier: JudgeShowcaseTierId) {
+    const preset = buildJudgePresetSave(tier);
+    setSelectedBlock(null);
+    setOverviewOpen(false);
+    setMissionsOpen(false);
+    setChronicleOpen(false);
+    setResolutionWindowOpen(false);
+    setCouncilOpen(false);
+    setJudgePreviewTier(tier);
+    setJudgePreviewSave(preset);
+    soundEngine.playUpgrade();
+    pushNotification(`Showcase Tier ${tier} Loaded`, {
+      detail: "Non-destructive preview active. Your saved town is untouched.",
+      tone: "positive",
+    });
+  }
+
+  function handleSelectJudgeCrisisDemo() {
+    const crisisSave = buildPowerCrisisDemoSave();
+    setSelectedBlock({ row: 4, col: 5 });
+    setOverviewOpen(false);
+    setMissionsOpen(false);
+    setChronicleOpen(false);
+    setResolutionWindowOpen(false);
+    setCouncilOpen(false);
+    setJudgeMenuOpen(false);
+    setJudgePreviewTier(null);
+    setJudgePreviewSave(crisisSave);
+    worldCtrlRef.current?.focusBlock(4, 5);
+    soundEngine.playWarning();
+    pushNotification("Power Brownout Crisis Active", {
+      detail: "Workshop at (5, 6) is throttled to 72% output due to a 6-unit grid power deficit. Click 'Triage Issue in War Room' to resolve.",
+      tone: "warning",
+    });
+  }
+
+  function handleTriageParcel(row: number, col: number) {
+    const block = activeRegion.grid.find((b) => b.row === row && b.col === col);
+    if (!block) return;
+    const services =
+      activeRegion.services ??
+      computeServicesFromGrid(
+        activeRegion.grid,
+        activeRegion.population.total,
+        activeRegion.upgrades.infrastructure
+      );
+    const powerSurplus = services.powerSupply - services.powerDemand;
+    const waterSurplus = services.waterSupply - services.waterDemand;
+
+    let triageQuestion = "How can we improve residents' daily quality of life?";
+    if (powerSurplus < 0) {
+      triageQuestion = `How should we resolve our urgent electric power deficit (${Math.abs(powerSurplus)} P) and restore full workshop output?`;
+    } else if (waterSurplus < 0) {
+      triageQuestion = `What immediate infrastructure projects will resolve the town's water shortage (${Math.abs(waterSurplus)} W)?`;
+    } else if (block.damaged) {
+      triageQuestion = `How should we fund emergency repairs and structural rehabilitation for the damaged facility at (${row + 1}, ${col + 1})?`;
+    } else if (activeRegion.workforce && activeRegion.workforce.workerEfficiency < 90) {
+      triageQuestion = `How can we rapidly upskill workers and expand school capacity for advanced buildings?`;
+    }
+
+    soundEngine.playClick();
+    worldCtrlRef.current?.focusBlock(row, col);
+    setTopicInput(triageQuestion);
+    setMissionsOpen(false);
+    setOverviewOpen(false);
+    setChronicleOpen(false);
+    setResolutionWindowOpen(false);
+    setJudgeMenuOpen(false);
+    setCouncilOpen(true);
+    void handleStartDialogue(triageQuestion);
+  }
+
+  function handleExitJudgePreview() {
+    setJudgePreviewTier(null);
+    setJudgePreviewSave(null);
+    setSelectedBlock(null);
+    soundEngine.playClick();
+    pushNotification("Returned to Saved Town", {
+      detail: "Restored your persistent city state.",
+      tone: "neutral",
+    });
+  }
+
   function handleSwitchRegion(regionId: RegionId) {
-    const target = save.regions[regionId];
-    if (!target || (!target.unlocked && !save.judgeDemoMode)) return;
+    const target = displaySave.regions[regionId];
+    if (!target || (!target.unlocked && !displaySave.judgeDemoMode)) return;
     setSelectedBlock(null);
     setOverviewOpen(false);
     setResolutionWindowOpen(false);
-    setSave((prev) => ({ ...prev, activeRegionId: regionId }));
+    applySaveMutation((prev) => ({ ...prev, activeRegionId: regionId }));
     const switchQuestion = `What is the priority in ${target.name} today?`;
     setTopicInput(switchQuestion);
     setCouncilSession(createFreshCouncilSession(regionId, switchQuestion));
@@ -885,6 +1024,8 @@ export function App() {
       const imported = importRealmSaveJson(text);
       if (imported) {
         const nextReg = imported.regions[imported.activeRegionId];
+        setJudgePreviewTier(null);
+        setJudgePreviewSave(null);
         setSave(imported);
         setSelectedBlock(null);
         setOverviewOpen(false);
@@ -913,6 +1054,8 @@ export function App() {
 
   function handleResetRealm() {
     const fresh = createDefaultRealmSave(save.governor);
+    setJudgePreviewTier(null);
+    setJudgePreviewSave(null);
     setSave(fresh);
     setSelectedBlock(null);
     setOverviewOpen(false);
@@ -959,7 +1102,6 @@ export function App() {
       <div className="pointer-events-none absolute inset-0 z-20">
         <TopHudBar
           region={activeRegion}
-          playerWalletBalance={save.playerWallet.balance}
           alerts={cityAlerts}
           quotaLabel={quotaLabel}
           activeMissionCount={activeMissions.length}
@@ -967,46 +1109,128 @@ export function App() {
           missionsOpen={missionsOpen}
           overviewOpen={overviewOpen}
           councilOpen={councilOpen}
+          judgeMenuOpen={judgeMenuOpen}
+          sfxMuted={sfxMuted}
           councilResumeLabel={councilResumeLabel}
-          onToggleZoning={() => setZoningOverlay((v) => !v)}
+          onToggleMute={() => setSfxMuted(soundEngine.toggleMute())}
+          onToggleJudgeMenu={() => {
+            soundEngine.playClick();
+            setMissionsOpen(false);
+            setOverviewOpen(false);
+            setChronicleOpen(false);
+            setCouncilOpen(false);
+            setResolutionWindowOpen(false);
+            setJudgeMenuOpen((o) => !o);
+          }}
+          onToggleZoning={() => {
+            soundEngine.playClick();
+            setZoningOverlay((v) => !v);
+          }}
           onOpenDirector={() => {
+            soundEngine.playClick();
             setMissionsOpen(false);
             setOverviewOpen(false);
             setChronicleOpen(false);
             setResolutionWindowOpen(false);
+            setJudgeMenuOpen(false);
             setCouncilOpen((o) => !o);
           }}
           onToggleMissions={() => {
+            soundEngine.playClick();
             setCouncilOpen(false);
             setOverviewOpen(false);
             setChronicleOpen(false);
             setResolutionWindowOpen(false);
+            setJudgeMenuOpen(false);
             setMissionsOpen((o) => !o);
           }}
           onToggleOverview={() => {
+            soundEngine.playClick();
             setMissionsOpen(false);
             setCouncilOpen(false);
             setChronicleOpen(false);
             setResolutionWindowOpen(false);
+            setJudgeMenuOpen(false);
             setOverviewOpen((o) => !o);
           }}
           onOpenChronicle={() => {
+            soundEngine.playClick();
             setMissionsOpen(false);
             setOverviewOpen(false);
             setCouncilOpen(false);
             setResolutionWindowOpen(false);
+            setJudgeMenuOpen(false);
             setChronicleOpen((o) => !o);
           }}
           onAdvanceDay={handleAdvanceDay}
           onOpenAlertOverview={() => {
+            soundEngine.playClick();
             setMissionsOpen(false);
             setCouncilOpen(false);
             setChronicleOpen(false);
             setResolutionWindowOpen(false);
+            setJudgeMenuOpen(false);
             setOverviewOpen(true);
           }}
           stopCanvasPropagation={stopCanvasPropagation}
         />
+
+        {/* Judge Showcase Preview Banner */}
+        {judgePreviewTier !== null && (
+          <div
+            onPointerDown={stopCanvasPropagation}
+            onPointerUp={stopCanvasPropagation}
+            onWheel={stopCanvasPropagation}
+            className="pointer-events-auto mx-auto mt-1 w-fit flex items-center gap-3 rounded-xl border border-amber-300/45 bg-amber-950/95 backdrop-blur-xl px-3.5 py-1.5 text-xs text-amber-100 shadow-lg"
+          >
+            <span>
+              <strong>Showcase Preview: Tier {judgePreviewTier}</strong> · Your saved town is safely
+              preserved
+            </span>
+            <button
+              type="button"
+              onClick={handleExitJudgePreview}
+              className="rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-semibold px-2.5 py-1 text-[11px]"
+            >
+              Exit Showcase
+            </button>
+          </div>
+        )}
+
+        {/* Day 1 Gentle Onboarding Strip */}
+        {judgePreviewTier === null &&
+          !onboardingBannerDismissed &&
+          activeRegion.dayCount === 1 &&
+          activeRegion.chronicle.length === 0 && (
+            <div
+              onPointerDown={stopCanvasPropagation}
+              onPointerUp={stopCanvasPropagation}
+              onWheel={stopCanvasPropagation}
+              className="pointer-events-auto mx-auto mt-1 w-fit max-w-[calc(100vw-24px)] flex flex-wrap items-center gap-2.5 rounded-xl border border-white/20 bg-slate-950/90 backdrop-blur-xl px-3.5 py-1.5 text-[11px] text-stone-100 shadow-lg"
+            >
+              <span>
+                Grow your town: <strong>Earn</strong> daily revenue, <strong>Invest</strong> below,
+                and <strong>Expand</strong> parcels.
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  soundEngine.playClick();
+                  setJudgeMenuOpen(true);
+                }}
+                className="text-amber-300 hover:text-amber-200 font-semibold underline"
+              >
+                Open 1-Minute Guide
+              </button>
+              <button
+                type="button"
+                onClick={() => setOnboardingBannerDismissed(true)}
+                className="text-stone-300 hover:text-white"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
 
         {/* Contextual Parcel Drawer (appears only when player selects a parcel) */}
         {inspectedBlock ? (
@@ -1022,6 +1246,7 @@ export function App() {
             onDemolish={handleDemolishParcel}
             onCompleteContract={handleCompleteContract}
             onFocusParcel={handleFocusParcel}
+            onTriageParcel={handleTriageParcel}
             onClose={() => setSelectedBlock(null)}
             stopCanvasPropagation={stopCanvasPropagation}
           />
@@ -1030,13 +1255,13 @@ export function App() {
             onPointerDown={stopCanvasPropagation}
             onPointerUp={stopCanvasPropagation}
             onWheel={stopCanvasPropagation}
-            className="pointer-events-auto absolute bottom-3 left-3 flex items-center gap-3 rounded-xl bg-slate-950/76 backdrop-blur-xl border border-white/15 px-3.5 py-2 text-xs text-stone-300 shadow-lg"
+            className="pointer-events-auto absolute bottom-3 left-3 flex items-center gap-3 rounded-xl bg-slate-950/90 backdrop-blur-xl border border-white/20 px-3 py-2 text-xs text-stone-200 shadow-lg"
           >
             <span>Click any parcel to inspect or build</span>
             <button
               type="button"
               onClick={() => handleSelectVacantPlot()}
-              className="text-sky-300 hover:text-sky-200 font-medium whitespace-nowrap"
+              className="text-sky-300 hover:text-sky-200 font-semibold whitespace-nowrap"
             >
               Find Open Plot
             </button>
@@ -1052,6 +1277,18 @@ export function App() {
           stopCanvasPropagation={stopCanvasPropagation}
         />
 
+        {/* Primary Tycoon Development Bar (4 Core Actions) */}
+        {!councilOpen && !resolutionWindowOpen && (
+          <DevelopmentPanel
+            region={activeRegion}
+            onHireWorkers={handleHireWorkers}
+            onAddVehicles={handleAddVehicles}
+            onUpgradeInfrastructure={() => handlePurchaseUpgrade("infrastructure")}
+            onUpgradeSchools={() => handlePurchaseUpgrade("schools")}
+            stopCanvasPropagation={stopCanvasPropagation}
+          />
+        )}
+
         {/* Camera Zoom Controls */}
         <div
           onPointerDown={stopCanvasPropagation}
@@ -1059,11 +1296,11 @@ export function App() {
           onWheel={stopCanvasPropagation}
           className="pointer-events-auto absolute bottom-3 right-3 flex items-center gap-2"
         >
-          <div className="flex items-center rounded-xl bg-slate-950/76 backdrop-blur-xl border border-white/15 p-1 shadow-lg">
+          <div className="flex items-center rounded-xl bg-slate-950/90 backdrop-blur-xl border border-white/20 p-1 shadow-lg">
             <button
               type="button"
               onClick={() => worldCtrlRef.current?.adjustZoom(-16)}
-              className="p-1.5 rounded-lg text-stone-300 hover:text-white hover:bg-white/10 transition"
+              className="p-1.5 rounded-lg text-stone-200 hover:text-white hover:bg-white/15 transition"
               title="Zoom in"
               aria-label="Zoom in"
             >
@@ -1072,7 +1309,7 @@ export function App() {
             <button
               type="button"
               onClick={() => worldCtrlRef.current?.adjustZoom(16)}
-              className="p-1.5 rounded-lg text-stone-300 hover:text-white hover:bg-white/10 transition"
+              className="p-1.5 rounded-lg text-stone-200 hover:text-white hover:bg-white/15 transition"
               title="Zoom out"
               aria-label="Zoom out"
             >
@@ -1080,32 +1317,6 @@ export function App() {
             </button>
           </div>
         </div>
-
-        {/* Dev-Only Spatial Tier Preview */}
-        {import.meta.env.DEV && (
-          <div
-            onPointerDown={stopCanvasPropagation}
-            onPointerUp={stopCanvasPropagation}
-            onWheel={stopCanvasPropagation}
-            className="pointer-events-auto fixed bottom-3 left-1/2 -translate-x-1/2 hidden xl:flex items-center gap-1 rounded-xl bg-slate-950/76 backdrop-blur-xl border border-white/15 px-2 py-1 text-[11px] text-stone-300 shadow-lg"
-          >
-            <span className="text-amber-300 px-1">Proto</span>
-            {PREVIEW_TIER_OPTIONS.map((opt) => (
-              <button
-                key={String(opt.value)}
-                type="button"
-                onClick={() => setPreviewTier(opt.value)}
-                className={`px-2 py-0.5 rounded-lg transition cursor-pointer whitespace-nowrap ${
-                  previewTier === opt.value
-                    ? "bg-emerald-600 text-white font-semibold"
-                    : "hover:bg-white/10 text-stone-300"
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
-          </div>
-        )}
 
         {/* Closed-by-Default Missions Drawer */}
         {missionsOpen && (
@@ -1131,16 +1342,27 @@ export function App() {
         )}
       </div>
 
-      {/* Separate City Overview Modal */}
+      {/* Judge Guide & 4-Tier Non-Destructive Showcase Menu */}
+      {judgeMenuOpen && (
+        <JudgeMenuModal
+          activeJudgeTier={judgePreviewTier}
+          onSelectJudgeTier={handleSelectJudgeTier}
+          onSelectCrisisDemo={handleSelectJudgeCrisisDemo}
+          onExitJudgePreview={handleExitJudgePreview}
+          onClose={() => setJudgeMenuOpen(false)}
+          stopCanvasPropagation={stopCanvasPropagation}
+        />
+      )}
+
+      {/* City Overview Modal */}
       {overviewOpen && (
         <CityOverviewModal
-          save={save}
+          save={displaySave}
           region={activeRegion}
           onPurchaseUpgrade={handlePurchaseUpgrade}
+          onHireWorkers={handleHireWorkers}
+          onAddVehicles={handleAddVehicles}
           onSwitchRegion={handleSwitchRegion}
-          onToggleUnlimited={() =>
-            setSave((prev) => ({ ...prev, judgeDemoMode: !prev.judgeDemoMode }))
-          }
           onExportSave={handleExportSave}
           onImportFile={handleImportFile}
           onResetRealm={handleResetRealm}

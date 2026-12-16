@@ -1,8 +1,12 @@
 import React, { useRef, useState } from "react";
-import { ShieldAlert, X } from "lucide-react";
+import { CloudRain, ShieldAlert, Sun, X } from "lucide-react";
 import {
+  computeCityEconomySummary,
   computeServicesFromGrid,
+  getAddVehiclesValidation,
   getDistrictUpgradeValidation,
+  getHireWorkersValidation,
+  WEATHER_CATALOG,
 } from "../state/cityStore";
 import type {
   CityRegionState,
@@ -24,13 +28,17 @@ const UPGRADE_DESCRIPTIONS: Record<UpgradeCategory, { title: string; summary: st
     title: "District Infrastructure",
     summary: "Expands water and power mains and unlocks Level 2–3 buildings.",
   },
+  schools: {
+    title: "Public Schools",
+    summary: "Adds school seats, lifts skilled worker supply, and boosts economic productivity.",
+  },
   transit: {
     title: "Public Transit Fleet",
-    summary: "Upgrades vehicles from buses to trams, cutting traffic smog.",
+    summary: "Upgrades vehicles from buses to trams, raising fare revenue and cutting smog.",
   },
   workers: {
     title: "Workforce Training",
-    summary: "Trains skilled specialists to keep advanced facilities efficient.",
+    summary: "Trains skilled specialists to keep advanced facilities operating at full output.",
   },
 };
 
@@ -38,8 +46,9 @@ interface CityOverviewModalProps {
   save: LivingRealmSave;
   region: CityRegionState;
   onPurchaseUpgrade: (category: UpgradeCategory) => void;
+  onHireWorkers: () => void;
+  onAddVehicles: () => void;
   onSwitchRegion: (regionId: RegionId) => void;
-  onToggleUnlimited: () => void;
   onExportSave: () => void;
   onImportFile: (e: React.ChangeEvent<HTMLInputElement>) => void;
   onResetRealm: () => void;
@@ -47,21 +56,22 @@ interface CityOverviewModalProps {
   stopCanvasPropagation: (e: React.SyntheticEvent) => void;
 }
 
-type OverviewTab = "services" | "upgrades" | "council";
+type OverviewTab = "matrix" | "transit" | "vision";
 
 export function CityOverviewModal({
   save,
   region,
   onPurchaseUpgrade,
+  onHireWorkers,
+  onAddVehicles,
   onSwitchRegion,
-  onToggleUnlimited,
   onExportSave,
   onImportFile,
   onResetRealm,
   onClose,
   stopCanvasPropagation,
 }: CityOverviewModalProps) {
-  const [tab, setTab] = useState<OverviewTab>("services");
+  const [tab, setTab] = useState<OverviewTab>("matrix");
   const importInputRef = useRef<HTMLInputElement | null>(null);
 
   const services =
@@ -71,7 +81,9 @@ export function CityOverviewModal({
       region.population.total,
       region.upgrades.infrastructure
     );
+  const economy = computeCityEconomySummary(region);
   const env = region.environment;
+  const weatherInfo = WEATHER_CATALOG[env.weather] ?? WEATHER_CATALOG.clear;
   const wf = region.workforce;
   const tr = region.transit;
   const coreMeters = region.coreMeters ?? {
@@ -81,9 +93,18 @@ export function CityOverviewModal({
     order: 50,
   };
   const damagedCount = region.grid.filter((b) => b.unlocked && b.damaged).length;
-  const activeResistances = (["guild", "commons", "directorate"] as FactionId[])
+  const activeDisruptions = (["guild", "commons", "directorate"] as FactionId[])
     .map((id) => region.factions[id])
     .filter((f) => f.resistance !== "none");
+  const civicMorale = Math.round(
+    (region.factions.guild.loyalty +
+      region.factions.commons.loyalty +
+      region.factions.directorate.loyalty) /
+      3
+  );
+
+  const hireCheck = getHireWorkersValidation(region);
+  const vehicleCheck = getAddVehiclesValidation(region);
 
   return (
     <div
@@ -95,21 +116,21 @@ export function CityOverviewModal({
     >
       <div
         onClick={stopCanvasPropagation}
-        className="w-[min(700px,100%)] max-h-[86vh] flex flex-col rounded-2xl bg-slate-950 border border-white/15 p-5 shadow-2xl text-xs space-y-4 tabular-nums"
+        className="w-[min(720px,100%)] max-h-[86vh] flex flex-col rounded-2xl bg-slate-950 border border-white/15 p-5 shadow-2xl text-xs space-y-4 tabular-nums"
       >
         <div className="flex items-center justify-between gap-3">
           <div>
-            <h2 className="text-base font-semibold text-stone-100">
+            <h2 className="text-base font-semibold text-white">
               {region.name} · City Overview
             </h2>
-            <p className="text-[11px] text-stone-400">
+            <p className="text-[11px] text-stone-300">
               Tier {region.tier} · Day {region.dayCount} · {region.subtitle}
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-1.5 rounded-lg bg-white/5 hover:bg-white/15 text-stone-300 hover:text-white"
+            className="p-1.5 rounded-lg bg-white/5 hover:bg-white/15 text-stone-200 hover:text-white"
             aria-label="Close city overview"
           >
             <X className="w-4 h-4" />
@@ -117,12 +138,12 @@ export function CityOverviewModal({
         </div>
 
         {/* Clean Tab Bar */}
-        <div className="flex items-center gap-1 bg-slate-900 p-1 rounded-xl border border-white/10">
+        <div className="flex items-center gap-1 bg-slate-900 p-1 rounded-xl border border-white/15">
           {(
             [
-              { id: "services", label: "Services & Economy" },
-              { id: "upgrades", label: "Upgrades & Transit" },
-              { id: "council", label: "Factions, Regions & Save" },
+              { id: "matrix", label: "City Overview" },
+              { id: "transit", label: "Economy & Upgrades" },
+              { id: "vision", label: "Administration & Save" },
             ] as const
           ).map((item) => (
             <button
@@ -141,13 +162,13 @@ export function CityOverviewModal({
         </div>
 
         <div className="overflow-y-auto pr-1 space-y-4">
-          {tab === "services" && (
+          {tab === "matrix" && (
             <div className="space-y-3">
               {(region.recoveryTurnRequired || damagedCount > 0) && (
                 <div className="rounded-xl border border-rose-400/35 bg-rose-950/40 px-3.5 py-2.5 text-[11px] text-rose-200 flex flex-wrap items-center justify-between gap-2">
                   <span>
                     {region.recoveryTurnRequired
-                      ? "Recovery Turn active — stabilize Core Meters above 25 to lift Compound Collapse."
+                      ? "Recovery Turn active — stabilize city pillars above 25 to lift Compound Collapse."
                       : "Compound Collapse damage present."}
                   </span>
                   {damagedCount > 0 && (
@@ -160,9 +181,9 @@ export function CityOverviewModal({
 
               <section className="rounded-xl bg-slate-900/90 border border-white/10 p-3.5 space-y-2">
                 <div className="flex items-center justify-between gap-2">
-                  <h3 className="font-semibold text-stone-200">Core Council Meters & Personal Wallet</h3>
-                  <span className="text-[11px] text-amber-200 font-semibold">
-                    Wallet: ${save.playerWallet.balance.toLocaleString()} (Total Earned: ${save.playerWallet.totalEarned.toLocaleString()})
+                  <h3 className="font-semibold text-stone-200">City Pillars</h3>
+                  <span className="text-[11px] text-stone-300">
+                    Trust {region.metrics.trust}% · Stability {region.metrics.stability}% · Momentum {region.metrics.momentum}%
                   </span>
                 </div>
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
@@ -176,162 +197,199 @@ export function CityOverviewModal({
                       key={m.label}
                       className="rounded-lg bg-slate-950/70 border border-white/10 px-2.5 py-2 flex items-center justify-between"
                     >
-                      <span className="text-stone-400">{m.label}</span>
+                      <span className="text-stone-300">{m.label}</span>
                       <span className={`font-semibold ${m.val < 25 ? "text-rose-300" : m.tone}`}>
                         {m.val}
                       </span>
                     </div>
                   ))}
                 </div>
-                {save.playerWallet.ledger.length > 0 && (
-                  <div className="text-[11px] text-stone-400 pt-0.5 truncate">
-                    Latest Stipend: +${save.playerWallet.ledger[0].amount} on Day {save.playerWallet.ledger[0].day} ({save.playerWallet.ledger[0].reasonCode})
-                  </div>
-                )}
               </section>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <section className="rounded-xl bg-slate-900/90 border border-white/10 p-3.5 space-y-2">
-                <h3 className="font-semibold text-stone-200">Governance & Economy</h3>
-                <div className="space-y-1.5 text-[11px]">
-                  <div className="flex justify-between">
-                    <span className="text-stone-400">Municipal Treasury</span>
-                    <span className={region.metrics.cash < 0 ? "text-rose-300 font-semibold" : "text-emerald-300 font-semibold"}>
-                      {region.metrics.cash < 0
-                        ? `-$${Math.abs(region.metrics.cash).toLocaleString()}`
-                        : `$${region.metrics.cash.toLocaleString()}`}
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-stone-400">Employment</span>
-                    <span className="text-stone-100">
-                      {region.population.employed} / {region.population.total} employed ({region.population.jobsAvailable} jobs)
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-stone-400">Reputation · Stability</span>
-                    <span className="text-stone-100">
-                      {region.metrics.reputation} Rep · {region.metrics.stability}%
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-stone-400">Momentum · Trust</span>
-                    <span className="text-stone-100">
-                      {region.metrics.momentum}% · {region.metrics.trust}%
-                    </span>
-                  </div>
-                </div>
-              </section>
-
-              <section className="rounded-xl bg-slate-900/90 border border-white/10 p-3.5 space-y-2">
-                <h3 className="font-semibold text-stone-200">Workforce</h3>
-                {wf && (
+                <section className="rounded-xl bg-slate-900/90 border border-white/10 p-3.5 space-y-2">
+                  <h3 className="font-semibold text-stone-200">Treasury & Daily Economy</h3>
                   <div className="space-y-1.5 text-[11px]">
                     <div className="flex justify-between">
-                      <span className="text-stone-400">Staff Efficiency</span>
-                      <span className={wf.workerEfficiency < 90 ? "text-amber-300 font-semibold" : "text-emerald-300 font-semibold"}>
-                        {wf.workerEfficiency}%
+                      <span className="text-stone-300">Treasury Balance</span>
+                      <span className={region.metrics.cash < 0 ? "text-rose-300 font-semibold" : "text-emerald-300 font-semibold"}>
+                        {region.metrics.cash < 0
+                          ? `-$${Math.abs(region.metrics.cash).toLocaleString()}`
+                          : `$${region.metrics.cash.toLocaleString()}`}
                       </span>
                     </div>
                     <div className="flex justify-between">
-                      <span className="text-stone-400">Skilled Workers</span>
+                      <span className="text-stone-300">Daily Revenue vs Upkeep</span>
                       <span className="text-stone-100">
-                        {wf.skilledWorkers} / {wf.requiredSkilledWorkers} required
+                        +${economy.dailyRevenue} / -${economy.dailyUpkeep}
                       </span>
                     </div>
                     <div className="flex justify-between">
-                      <span className="text-stone-400">Total Workers</span>
+                      <span className="text-stone-300">Net Daily Cashflow</span>
+                      <span className={economy.netDailyIncome < 0 ? "text-rose-300 font-semibold" : "text-emerald-300 font-semibold"}>
+                        {economy.netDailyIncome >= 0 ? `+$${economy.netDailyIncome}/day` : `-$${Math.abs(economy.netDailyIncome)}/day`}
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-stone-300">Employment</span>
                       <span className="text-stone-100">
-                        {wf.totalWorkers} / {wf.requiredWorkers} required
+                        {region.population.employed} / {region.population.total} ({economy.employmentPct}%)
+                      </span>
+                    </div>
+                  </div>
+                </section>
+
+                <section className="rounded-xl bg-slate-900/90 border border-white/10 p-3.5 space-y-2">
+                  <h3 className="font-semibold text-stone-200">Workforce & Education</h3>
+                  {wf && (
+                    <div className="space-y-1.5 text-[11px]">
+                      <div className="flex justify-between">
+                        <span className="text-stone-300">Staff Efficiency</span>
+                        <span className={wf.workerEfficiency < 90 ? "text-amber-300 font-semibold" : "text-emerald-300 font-semibold"}>
+                          {wf.workerEfficiency}%
+                        </span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-stone-300">Skilled Workers</span>
+                        <span className="text-stone-100">
+                          {wf.skilledWorkers} / {wf.requiredSkilledWorkers} required
+                        </span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-stone-300">Total Workers (Hired)</span>
+                        <span className="text-stone-100">
+                          {wf.totalWorkers} / {wf.requiredWorkers} (+{region.hiredWorkers ?? 0} hired)
+                        </span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-stone-300">School Seats</span>
+                        <span className={services.educationCoverage < 60 ? "text-amber-300 font-semibold" : "text-emerald-300 font-semibold"}>
+                          {services.educationCapacity} / {services.educationDemand} ({services.educationCoverage}%)
+                        </span>
+                      </div>
+                    </div>
+                  )}
+                </section>
+
+                <section className="rounded-xl bg-slate-900/90 border border-white/10 p-3.5 space-y-2">
+                  <h3 className="font-semibold text-stone-200">Utilities & Public Health</h3>
+                  <div className="space-y-1.5 text-[11px]">
+                    <div className="flex justify-between">
+                      <span className="text-stone-300">Water Grid</span>
+                      <span className={services.waterSupply < services.waterDemand ? "text-rose-300 font-semibold" : "text-sky-200"}>
+                        {services.waterDemand} used / {services.waterSupply} supply ({env.waterSecurity}% sec)
                       </span>
                     </div>
                     <div className="flex justify-between">
-                      <span className="text-stone-400">Training Level</span>
-                      <span className="text-stone-100">Level {wf.trainingLevel}</span>
+                      <span className="text-stone-300">Power Grid</span>
+                      <span className={services.powerSupply < services.powerDemand ? "text-rose-300 font-semibold" : "text-amber-200"}>
+                        {services.powerDemand} used / {services.powerSupply} supply ({env.energySecurity}% sec)
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-stone-300">Healthcare Coverage</span>
+                      <span className={services.healthcareCoverage < 60 ? "text-amber-300" : "text-emerald-300"}>
+                        {services.healthcareCapacity} / {services.healthcareDemand} ({services.healthcareCoverage}%)
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-stone-300">Air Pollution · Greenery</span>
+                      <span className={env.pollution >= 55 ? "text-amber-300 font-semibold" : "text-stone-100"}>
+                        {env.pollution}% smog · {env.greenery}% green
+                      </span>
                     </div>
                   </div>
-                )}
-              </section>
+                </section>
 
-              <section className="rounded-xl bg-slate-900/90 border border-white/10 p-3.5 space-y-2">
-                <h3 className="font-semibold text-stone-200">Utilities & Public Services</h3>
-                <div className="space-y-1.5 text-[11px]">
-                  <div className="flex justify-between">
-                    <span className="text-stone-400">Water Grid</span>
-                    <span className={services.waterSupply < services.waterDemand ? "text-rose-300 font-semibold" : "text-sky-200"}>
-                      {services.waterDemand} used / {services.waterSupply} supply ({env.waterSecurity}% sec)
+                <section className="rounded-xl bg-slate-900/90 border border-white/10 p-3.5 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="font-semibold text-stone-200">Active Weather</h3>
+                    <span
+                      className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-semibold uppercase ${
+                        weatherInfo.polarity === "good"
+                          ? "bg-emerald-500/20 text-emerald-300"
+                          : weatherInfo.polarity === "bad"
+                            ? "bg-rose-500/20 text-rose-200"
+                            : "bg-sky-500/20 text-sky-200"
+                      }`}
+                    >
+                      {weatherInfo.polarity === "good" ? (
+                        <Sun className="w-3 h-3" />
+                      ) : (
+                        <CloudRain className="w-3 h-3" />
+                      )}
+                      <span>
+                        {weatherInfo.label} ({weatherInfo.polarity})
+                      </span>
                     </span>
                   </div>
-                  <div className="flex justify-between">
-                    <span className="text-stone-400">Power Grid</span>
-                    <span className={services.powerSupply < services.powerDemand ? "text-rose-300 font-semibold" : "text-amber-200"}>
-                      {services.powerDemand} used / {services.powerSupply} supply ({env.energySecurity}% sec)
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-stone-400">Healthcare Coverage</span>
-                    <span className={services.healthcareCoverage < 60 ? "text-amber-300" : "text-emerald-300"}>
-                      {services.healthcareCapacity} / {services.healthcareDemand} ({services.healthcareCoverage}%)
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-stone-400">School Coverage</span>
-                    <span className={services.educationCoverage < 60 ? "text-amber-300" : "text-emerald-300"}>
-                      {services.educationCapacity} / {services.educationDemand} ({services.educationCoverage}%)
-                    </span>
-                  </div>
-                </div>
-              </section>
-
-              <section className="rounded-xl bg-slate-900/90 border border-white/10 p-3.5 space-y-2">
-                <h3 className="font-semibold text-stone-200">Environment & Weather</h3>
-                <div className="space-y-1.5 text-[11px]">
-                  <div className="flex justify-between">
-                    <span className="text-stone-400">Public Health</span>
-                    <span className="text-stone-100">{env.publicHealth}%</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-stone-400">Air Pollution</span>
-                    <span className={env.pollution >= 55 ? "text-amber-300 font-semibold" : "text-stone-100"}>
-                      {env.pollution}%
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-stone-400">Greenery · Cleanliness</span>
-                    <span className="text-stone-100">
-                      {env.greenery}% · {env.cleanliness}%
-                    </span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-stone-400">Flood Risk · Weather</span>
-                    <span className="text-stone-100 capitalize">
-                      {env.floodRisk}% · {env.weather}
-                    </span>
-                  </div>
-                </div>
-              </section>
+                  <p className="text-[11px] text-stone-300 leading-relaxed">{weatherInfo.summary}</p>
+                  <p className="text-[11px] text-amber-200 font-medium">{weatherInfo.effectsLabel}</p>
+                </section>
               </div>
             </div>
           )}
 
-          {tab === "upgrades" && (
+          {tab === "transit" && (
             <div className="space-y-3">
               {tr && (
                 <div className="rounded-xl bg-slate-900/90 border border-white/10 p-3.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
                   <div>
                     <div className="font-semibold text-stone-100">{tr.tierLabel}</div>
-                    <div className="text-stone-400">
+                    <div className="text-stone-300">
                       {tr.fleetVehicles} vehicles · Capacity {tr.passengerCapacity} · {tr.reliability}% reliability
                     </div>
                   </div>
                   <div className="text-emerald-300 font-semibold">
-                    +${tr.dailyTransitRevenue}/day fares · -{tr.dailyTransitUpkeep}/day upkeep
+                    +${tr.dailyTransitRevenue}/day fares · -${tr.dailyTransitUpkeep}/day upkeep
                   </div>
                 </div>
               )}
 
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div className="rounded-xl bg-slate-900/90 border border-white/10 p-3.5 flex items-center justify-between gap-2">
+                  <div className="space-y-0.5 min-w-0">
+                    <div className="font-semibold text-stone-100">Hire Municipal Workers</div>
+                    <div className="text-[11px] text-stone-300">
+                      +{hireCheck.batchSize} staff ({hireCheck.currentHired}/{hireCheck.maxHired} hired · +${hireCheck.dailyPayrollDelta}/d)
+                    </div>
+                    {hireCheck.reason && (
+                      <div className="text-[11px] text-amber-300">{hireCheck.reason}</div>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={!hireCheck.permitted}
+                    onClick={onHireWorkers}
+                    className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-800 disabled:text-stone-500 text-white font-semibold shrink-0"
+                  >
+                    Hire (${hireCheck.cost})
+                  </button>
+                </div>
+
+                <div className="rounded-xl bg-slate-900/90 border border-white/10 p-3.5 flex items-center justify-between gap-2">
+                  <div className="space-y-0.5 min-w-0">
+                    <div className="font-semibold text-stone-100">Add Transit Vehicles</div>
+                    <div className="text-[11px] text-stone-300">
+                      +{vehicleCheck.batchSize} fleet units ({vehicleCheck.currentExtra}/{vehicleCheck.maxExtra} extra)
+                    </div>
+                    {vehicleCheck.reason && (
+                      <div className="text-[11px] text-amber-300">{vehicleCheck.reason}</div>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={!vehicleCheck.permitted}
+                    onClick={onAddVehicles}
+                    className="px-3 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 disabled:bg-slate-800 disabled:text-stone-500 text-white font-semibold shrink-0"
+                  >
+                    Add (${vehicleCheck.cost})
+                  </button>
+                </div>
+              </div>
+
               <div className="space-y-2">
-                {(["infrastructure", "transit", "workers"] as UpgradeCategory[]).map((cat) => {
+                {(["infrastructure", "schools", "transit", "workers"] as UpgradeCategory[]).map((cat) => {
                   const check = getDistrictUpgradeValidation(region, cat);
                   const copy = UPGRADE_DESCRIPTIONS[cat];
                   return (
@@ -343,7 +401,7 @@ export function CityOverviewModal({
                         <div className="font-semibold text-stone-100">
                           {copy.title} · Level {check.level}/4
                         </div>
-                        <p className="text-[11px] text-stone-400">{copy.summary}</p>
+                        <p className="text-[11px] text-stone-300">{copy.summary}</p>
                         {!check.permitted && check.reason && (
                           <p className="text-[11px] text-amber-300">{check.reason}</p>
                         )}
@@ -363,34 +421,37 @@ export function CityOverviewModal({
             </div>
           )}
 
-          {tab === "council" && (
+          {tab === "vision" && (
             <div className="space-y-4">
               <section className="rounded-xl bg-slate-900/90 border border-white/10 p-3.5 space-y-2">
-                <h3 className="font-semibold text-stone-200">City Factions</h3>
-                <div className="space-y-1.5 text-[11px]">
-                  {(["guild", "commons", "directorate"] as FactionId[]).map((fId) => {
-                    const fac = region.factions[fId];
-                    return (
-                      <div key={fId} className="flex items-center justify-between gap-2">
-                        <span className="text-stone-200">{fac.name}</span>
-                        <span className={fac.resistance !== "none" ? "text-rose-300 font-semibold" : "text-stone-300"}>
-                          {fac.loyalty}% loyalty
-                          {fac.resistance !== "none" ? ` (${fac.resistance.replace("_", " ")})` : ""}
-                        </span>
-                      </div>
-                    );
-                  })}
-                  {activeResistances.length > 0 && (
-                    <div className="flex items-center gap-1.5 text-rose-300 pt-1">
-                      <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
-                      <span>Active unrest lowers revenue or raises build costs until loyalty recovers.</span>
-                    </div>
-                  )}
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="font-semibold text-stone-200">Civic Administration</h3>
+                  <span
+                    className={`font-semibold text-[11px] ${
+                      civicMorale < 45 ? "text-rose-300" : "text-emerald-300"
+                    }`}
+                  >
+                    Administration Standing: {civicMorale}%
+                  </span>
                 </div>
+                <p className="text-[11px] text-stone-300 leading-relaxed">
+                  Your administration coordinates municipal builders, neighborhood health services,
+                  and urban operations. Keep Trust and Prosperity rising to prevent delays.
+                </p>
+                {activeDisruptions.length > 0 && (
+                  <div className="flex items-center gap-1.5 text-rose-300 pt-1 text-[11px]">
+                    <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+                    <span>
+                      Civic disruption active (
+                      {activeDisruptions.map((f) => f.resistance.replace("_", " ")).join(", ")}):
+                      raise city pillars and Trust to restore normal operations.
+                    </span>
+                  </div>
+                )}
               </section>
 
               <section className="rounded-xl bg-slate-900/90 border border-white/10 p-3.5 space-y-2">
-                <h3 className="font-semibold text-stone-200">Regions</h3>
+                <h3 className="font-semibold text-stone-200">City Regions</h3>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   {REGION_ORDER.map((rId) => {
                     const reg = save.regions[rId];
@@ -417,36 +478,32 @@ export function CityOverviewModal({
                 </div>
               </section>
 
-              <section className="rounded-xl bg-slate-900/90 border border-white/10 p-3.5 flex flex-wrap items-center justify-between gap-2">
-                <button
-                  type="button"
-                  onClick={onToggleUnlimited}
-                  className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-stone-200 font-medium text-[11px]"
-                >
-                  Unlimited Director & Regions: {save.judgeDemoMode ? "ON" : "OFF"}
-                </button>
+              <section className="rounded-xl bg-slate-900/90 border border-white/15 p-3.5 flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] text-stone-300">
+                  Progress saves automatically in your browser. You can also export, import, or reset your town.
+                </span>
 
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
                     onClick={onExportSave}
-                    className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 font-medium"
+                    className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-stone-100 font-medium"
                   >
                     Export Save
                   </button>
                   <button
                     type="button"
                     onClick={() => importInputRef.current?.click()}
-                    className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 font-medium"
+                    className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-stone-100 font-medium"
                   >
                     Import Save
                   </button>
                   <button
                     type="button"
                     onClick={onResetRealm}
-                    className="px-3 py-1.5 rounded-lg bg-rose-950 hover:bg-rose-900 text-rose-200 font-medium"
+                    className="px-3 py-1.5 rounded-lg bg-rose-950 hover:bg-rose-900 border border-rose-500/30 text-rose-200 font-medium"
                   >
-                    Reset
+                    Reset Town
                   </button>
                   <input
                     ref={importInputRef}

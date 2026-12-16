@@ -96,7 +96,7 @@ export interface GraphicsWorkerCitizenEntity {
 }
 
 export interface GraphicsInfrastructureNode {
-  category: "infrastructure" | "transit" | "workers" | "water" | "power";
+  category: "infrastructure" | "transit" | "workers" | "schools" | "water" | "power";
   label: string;
   currentLevel: number;
   maxLevel: number;

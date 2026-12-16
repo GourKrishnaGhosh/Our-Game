@@ -37,7 +37,7 @@ export function MissionsDrawer({
       onPointerDown={stopCanvasPropagation}
       onPointerUp={stopCanvasPropagation}
       onWheel={stopCanvasPropagation}
-      className="pointer-events-auto absolute top-16 right-3 w-[320px] max-w-[calc(100vw-24px)] max-h-[calc(100vh-110px)] overflow-y-auto rounded-2xl bg-slate-950/92 backdrop-blur-md border border-white/12 p-4 shadow-2xl text-xs space-y-3 tabular-nums"
+      className="pointer-events-auto absolute top-16 right-3 w-[320px] max-w-[calc(100vw-24px)] max-h-[calc(100vh-110px)] overflow-y-auto rounded-2xl bg-slate-950/95 backdrop-blur-md border border-white/15 p-4 shadow-2xl text-xs space-y-3 tabular-nums"
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 font-semibold text-stone-100">

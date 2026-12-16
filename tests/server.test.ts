@@ -43,10 +43,11 @@ test("Test K1: sliding-window rate limiter enforces max requests and retryAfter"
   assert.equal(check("1.2.3.4", t0 + 60_500).allowed, true);
 });
 
-test("Test K2: Express /api/dilemma validates payloads (400), missing key (503), and rate limit (429)", async () => {
+test("Test K2: legacy unauthenticated POST /api/dilemma endpoint is disabled (404)", async () => {
   const app = createApp({
-    maxRequestsPerMinute: 2,
-    geminiClientFactory: () => null,
+    council: {
+      geminiClientFactory: () => null,
+    },
   });
   const server = app.listen(0, "127.0.0.1");
   await new Promise<void>((resolve) => server.once("listening", () => resolve()));
@@ -56,24 +57,7 @@ test("Test K2: Express /api/dilemma validates payloads (400), missing key (503),
     const baseUrl = `http://127.0.0.1:${port}`;
     const save = createDefaultRealmSave({ name: "Verifier" });
 
-    // Invalid region -> 400
-    const badRegion = await fetch(`${baseUrl}/api/dilemma`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ governor: save.governor, region: { bad: true } }),
-    });
-    assert.equal(badRegion.status, 400);
-
-    // Invalid governor -> 400
-    const badGov = await fetch(`${baseUrl}/api/dilemma`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ region: save.regions.sunlit_valley }),
-    });
-    assert.equal(badGov.status, 400);
-
-    // 3rd request exceeds maxRequestsPerMinute (2) -> 429 + Retry-After
-    const rateLimited = await fetch(`${baseUrl}/api/dilemma`, {
+    const res = await fetch(`${baseUrl}/api/dilemma`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -82,38 +66,10 @@ test("Test K2: Express /api/dilemma validates payloads (400), missing key (503),
         region: save.regions.sunlit_valley,
       }),
     });
-    assert.equal(rateLimited.status, 429);
-    assert.ok(rateLimited.headers.get("retry-after"));
+    assert.equal(res.status, 404);
   } finally {
     await new Promise<void>((resolve, reject) =>
       server.close((err) => (err ? reject(err) : resolve()))
-    );
-  }
-
-  // Fresh app verifying 503 when key is absent
-  const appNoKey = createApp({
-    maxRequestsPerMinute: 10,
-    geminiClientFactory: () => null,
-  });
-  const serverNoKey = appNoKey.listen(0, "127.0.0.1");
-  await new Promise<void>((resolve) => serverNoKey.once("listening", () => resolve()));
-
-  try {
-    const port = (serverNoKey.address() as AddressInfo).port;
-    const save = createDefaultRealmSave({ name: "Verifier" });
-    const missingKeyRes = await fetch(`http://127.0.0.1:${port}/api/dilemma`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        topicPrompt: "How should we expand transit?",
-        governor: save.governor,
-        region: save.regions.sunlit_valley,
-      }),
-    });
-    assert.equal(missingKeyRes.status, 503);
-  } finally {
-    await new Promise<void>((resolve, reject) =>
-      serverNoKey.close((err) => (err ? reject(err) : resolve()))
     );
   }
 });
@@ -1371,3 +1327,152 @@ test("Test C12: post-commit narrative failure never re-runs simulation or double
     );
   }
 });
+
+test("Test C13: failed Gemini calls refund session budget, model-not-found falls back to flash-lite, cache reacts to prosperity & facilities, and resolve recovers on 401/404", async () => {
+  const modelsTried: string[] = [];
+  let mode: "model_not_found_once" | "throw" | "ok" = "throw";
+  const mockAi = {
+    models: {
+      generateContent: async (req: { model?: string; contents?: unknown }) => {
+        if (req.model) modelsTried.push(req.model);
+        if (mode === "throw") {
+          throw new Error("Transient upstream failure");
+        }
+        if (mode === "model_not_found_once" && req.model !== "gemini-3.5-flash-lite") {
+          throw new Error("404 NOT_FOUND: model not found");
+        }
+        const promptStr = String(req.contents ?? "");
+        if (promptStr.includes("playerQuestion")) {
+          return { text: buildValidProviderJson(`C13_${modelsTried.length}`) };
+        }
+        return { text: buildValidTurnJson(`C13Turn_${modelsTried.length}`) };
+      },
+    },
+  } as unknown as GoogleGenAI;
+
+  const app = createApp({
+    council: {
+      geminiClientFactory: () => mockAi,
+      cooldownSec: 0,
+      maxDailyPlayerDeliberations: 20,
+      maxIpRequestsPerMinute: 40,
+    },
+  });
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise<void>((resolve) => server.once("listening", () => resolve()));
+
+  const originalFetch = globalThis.fetch;
+  let storedCookie = "";
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const headers = new Headers(init?.headers);
+    if (storedCookie) headers.set("Cookie", storedCookie);
+    const res = await originalFetch(input, { ...init, headers });
+    const sc = res.headers.get("set-cookie");
+    if (sc) storedCookie = sc.split(";")[0];
+    return res;
+  }) as typeof fetch;
+
+  try {
+    const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const save = createDefaultRealmSave();
+    const reg = save.regions.sunlit_valley;
+    const sessionId = "csess_c13_refund";
+
+    // 1. Failed turn refunds session geminiCallsUsed (stays 0) while tracking offlineFallbackCount
+    mode = "throw";
+    const failTurn = await requestCouncilTurn({
+      sessionId,
+      question: "How should we expand school and clinic capacity?",
+      advisorId: "guild",
+      turns: [],
+      region: reg,
+      baseUrl,
+    });
+    assert.equal(failTurn.ok, true);
+    assert.equal(failTurn.offlineMode, true);
+    assert.equal(failTurn.budget.geminiCallsUsed, 0);
+    assert.equal(failTurn.budget.offlineFallbackCount, 1);
+
+    // 2. Model-not-found on primary retries once with gemini-3.5-flash-lite and succeeds
+    mode = "model_not_found_once";
+    modelsTried.length = 0;
+    const fallbackModelTurn = await requestCouncilTurn({
+      sessionId,
+      question: "How should we expand school and clinic capacity?",
+      advisorId: "commons",
+      turns: [],
+      playerResponse: "Focus on neighborhood clinics first.",
+      region: reg,
+      budget: failTurn.budget,
+      baseUrl,
+    });
+    assert.equal(fallbackModelTurn.ok, true);
+    assert.equal(fallbackModelTurn.source, "gemini");
+    assert.deepEqual(modelsTried, ["gemini-4-hydrogen", "gemini-3.5-flash-lite"]);
+    assert.equal(fallbackModelTurn.budget.geminiCallsUsed, 1);
+
+    // 3. Cache sensitivity: prosperity bucket and facilityCounts change cache key -> MISS
+    mode = "ok";
+    const snapA = buildBoundedWorldSnapshot(reg);
+    const d1 = await originalFetch(`${baseUrl}/api/council/deliberate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: storedCookie },
+      body: JSON.stringify({
+        question: "How do we expand workshops cleanly?",
+        worldSnapshot: snapA,
+      }),
+    });
+    assert.equal(d1.headers.get("x-council-cache"), "MISS");
+    const pkg1 = (await d1.json()) as { deliberationId: string };
+
+    const snapHigherProsperity = {
+      ...snapA,
+      coreMeters: { ...snapA.coreMeters, prosperity: 80 },
+    };
+    const d2 = await originalFetch(`${baseUrl}/api/council/deliberate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: storedCookie },
+      body: JSON.stringify({
+        question: "How do we expand workshops cleanly?",
+        worldSnapshot: snapHigherProsperity,
+      }),
+    });
+    assert.equal(d2.headers.get("x-council-cache"), "MISS");
+
+    const snapMoreClinics = {
+      ...snapA,
+      facilityCounts: { ...snapA.facilityCounts, clinic: 2 },
+    };
+    const d3 = await originalFetch(`${baseUrl}/api/council/deliberate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: storedCookie },
+      body: JSON.stringify({
+        question: "How do we expand workshops cleanly?",
+        worldSnapshot: snapMoreClinics,
+      }),
+    });
+    assert.equal(d3.headers.get("x-council-cache"), "MISS");
+
+    // 4. Mid-session 401/404 recovery in requestCouncilResolution when session cookie rotates
+    storedCookie = ""; // Simulate expired/missing cookie forcing 401 -> session refresh -> 404 -> local deterministic recovery
+    const parsedPkg = CouncilDeliberationPackageSchema.parse(pkg1);
+    const recoveredResolve = await requestCouncilResolution({
+      save,
+      pkg: parsedPkg,
+      selections: {
+        guild: parsedPkg.advisors[0].options[0].id,
+        commons: parsedPkg.advisors[1].options[0].id,
+        directorate: parsedPkg.advisors[2].options[0].id,
+      },
+      baseUrl,
+    });
+    assert.equal(recoveredResolve.ok, true);
+    assert.ok(recoveredResolve.resolution?.ok);
+  } finally {
+    globalThis.fetch = originalFetch;
+    await new Promise<void>((resolve, reject) =>
+      server.close((err) => (err ? reject(err) : resolve()))
+    );
+  }
+});
+
