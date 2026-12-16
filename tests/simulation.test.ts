@@ -897,8 +897,6 @@ test("Test R: v2 to v3 save migration preserves city data and initializes Stage 
 test("Save hydration rejects invalid or locked active regions and preserves valid selections", () => {
   const base = createDefaultRealmSave();
   const raw = JSON.parse(exportRealmSaveJson(base)) as Record<string, unknown>;
-  const regions = raw.regions as Record<string, Record<string, unknown>>;
-
   raw.activeRegionId = "not_a_region";
   const invalidRegionSave = hydrateRealmSave(raw);
   assert.ok(invalidRegionSave);
