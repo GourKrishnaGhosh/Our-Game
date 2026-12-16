@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Minus, Plus } from "lucide-react";
-import { ChronicleModal } from "./components/ChronicleModal";
 import { CityOverviewModal } from "./components/CityOverviewModal";
 import { DevelopmentPanel } from "./components/DevelopmentPanel";
 import {
@@ -8,7 +7,6 @@ import {
   type HudNotificationItem,
 } from "./components/HudNotifications";
 import { JudgeMenuModal } from "./components/JudgeMenuModal";
-import { MissionsDrawer } from "./components/MissionsDrawer";
 import { ParcelDrawer } from "./components/ParcelDrawer";
 import { CommunityRequestsPanel } from "./components/CommunityRequestsPanel";
 import { TopHudBar } from "./components/TopHudBar";
@@ -60,10 +58,8 @@ export function App() {
   const [save, setSave] = useState<LivingRealmSave>(() => loadRealmSave());
   // Contextual panels: closed by default so the 3D city is the primary focus.
   const [selectedBlock, setSelectedBlock] = useState<{ row: number; col: number } | null>(null);
-  const [missionsOpen, setMissionsOpen] = useState<boolean>(false);
   const [overviewOpen, setOverviewOpen] = useState<boolean>(false);
   const [communityRequestsOpen, setCommunityRequestsOpen] = useState<boolean>(false);
-  const [chronicleOpen, setChronicleOpen] = useState<boolean>(false);
   const [judgeMenuOpen, setJudgeMenuOpen] = useState<boolean>(false);
   const [onboardingBannerDismissed, setOnboardingBannerDismissed] = useState<boolean>(false);
   const [sfxMuted, setSfxMuted] = useState<boolean>(() => soundEngine.isMuted());
@@ -392,8 +388,6 @@ export function App() {
     const preset = buildJudgePresetSave(tier);
     setSelectedBlock(null);
     setOverviewOpen(false);
-    setMissionsOpen(false);
-    setChronicleOpen(false);
     setCommunityRequestsOpen(false);
     setJudgePreviewTier(tier);
     setJudgePreviewSave(preset);
@@ -408,8 +402,6 @@ export function App() {
     const crisisSave = buildPowerCrisisDemoSave();
     setSelectedBlock({ row: 4, col: 5 });
     setOverviewOpen(false);
-    setMissionsOpen(false);
-    setChronicleOpen(false);
     setCommunityRequestsOpen(false);
     setJudgeMenuOpen(false);
     setJudgePreviewTier(null);
@@ -529,9 +521,7 @@ export function App() {
           onToggleMute={() => setSfxMuted(soundEngine.toggleMute())}
           onToggleJudgeMenu={() => {
             soundEngine.playClick();
-            setMissionsOpen(false);
             setOverviewOpen(false);
-            setChronicleOpen(false);
             setCommunityRequestsOpen(false);
             setJudgeMenuOpen((o) => !o);
           }}
@@ -541,26 +531,20 @@ export function App() {
           }}
           onOpenCommunityRequests={() => {
             soundEngine.playClick();
-            setMissionsOpen(false);
             setOverviewOpen(false);
-            setChronicleOpen(false);
             setJudgeMenuOpen(false);
             setCommunityRequestsOpen((o) => !o);
           }}
           onToggleOverview={() => {
             soundEngine.playClick();
-            setMissionsOpen(false);
             setCommunityRequestsOpen(false);
-            setChronicleOpen(false);
             setJudgeMenuOpen(false);
             setOverviewOpen((o) => !o);
           }}
           onAdvanceDay={handleAdvanceDay}
           onOpenAlertOverview={() => {
             soundEngine.playClick();
-            setMissionsOpen(false);
             setCommunityRequestsOpen(false);
-            setChronicleOpen(false);
             setJudgeMenuOpen(false);
             setOverviewOpen(true);
           }}
@@ -710,24 +694,6 @@ export function App() {
           </div>
         </div>
 
-        {/* Closed-by-Default Missions Drawer */}
-        {missionsOpen && (
-          <MissionsDrawer
-            region={activeRegion}
-            openContracts={openContracts}
-            canAskToday={true}
-            loadingDilemma={false}
-            onFocusVacantPlot={handleSelectVacantPlot}
-            onFocusParcel={handleFocusParcel}
-            onCompleteContract={handleCompleteContract}
-            onOpenCommunityRequests={() => {
-              setMissionsOpen(false);
-              setCommunityRequestsOpen(true);
-            }}
-            onClose={() => setMissionsOpen(false)}
-            stopCanvasPropagation={stopCanvasPropagation}
-          />
-        )}
       </div>
 
       {/* Judge Guide & 4-Tier Non-Destructive Showcase Menu */}
@@ -769,14 +735,7 @@ export function App() {
         />
       )}
 
-      {/* Chronicle Modal */}
-      {chronicleOpen && (
-        <ChronicleModal
-          region={activeRegion}
-          onClose={() => setChronicleOpen(false)}
-          stopCanvasPropagation={stopCanvasPropagation}
-        />
-      )}
+
     </div>
   );
 }
