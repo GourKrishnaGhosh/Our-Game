@@ -176,9 +176,10 @@ export function createCommunityRequestsRouter() {
       let remainingPlots = snapshot.vacantPlots;
       let remainingMoney = snapshot.money;
       const requests = modelParsed.data.requests
-        .filter((item) => affordableFacilities.includes(item.facility) && !seen.has(item.facility as FacilityType))
+        .filter((item) => affordableFacilities.includes(item.facility))
         .slice(0, 3)
         .flatMap((item) => {
+          if (seen.has(item.facility as FacilityType)) return [];
           const spec = FACILITY_CATALOG[item.facility];
           const additionalBuildings = Math.min(
             item.additionalBuildings,
