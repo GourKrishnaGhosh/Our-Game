@@ -80,10 +80,17 @@ export function CommunityRequestsPanel({
   stopCanvasPropagation,
 }: CommunityRequestsPanelProps) {
   const storageKey = `${STORAGE_PREFIX}_${region.id}`;
-  const [stored, setStored] = useState<StoredRequests | null>(null);
+  const [stored, setStored] = useState<StoredRequests | null>(() => {
+    try {
+      const raw = window.localStorage.getItem(storageKey);
+      return raw ? (JSON.parse(raw) as StoredRequests) : null;
+    } catch {
+      return null;
+    }
+  });
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const facilityCounts = useMemo(() => getFacilityCounts(region), [region.grid]);
+  const facilityCounts = useMemo(() => getFacilityCounts(region), [region]);
   const vacantPlots = useMemo(
     () => region.grid.filter((block) => block.unlocked && block.facility === "none").length,
     [region.grid]
@@ -95,15 +102,6 @@ export function CommunityRequestsPanel({
       ),
     [region.tier, region.metrics.cash]
   );
-
-  useEffect(() => {
-    try {
-      const raw = window.localStorage.getItem(storageKey);
-      setStored(raw ? (JSON.parse(raw) as StoredRequests) : null);
-    } catch {
-      setStored(null);
-    }
-  }, [storageKey]);
 
   useEffect(() => {
     if (!stored) return;
@@ -154,7 +152,7 @@ export function CommunityRequestsPanel({
     } catch (err) {
       setStored({
         source: "fallback",
-        requests: createFallbackRequests(region, facilityCounts, availableFacilities),
+        requests: createFallbackRequests(facilityCounts, availableFacilities),
       });
       setError(err instanceof Error ? `${err.message} Built-in requests are available instead.` : "Gemini is unavailable. Showing built-in requests.");
     } finally {
