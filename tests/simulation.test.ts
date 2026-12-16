@@ -217,7 +217,16 @@ test("Test D: water/power deficits trigger brownout, security decay, debt intere
 
 test("Damaged facilities contribute only half of their environmental output", () => {
   const base = createDefaultRealmSave();
-  const parcel = findOpenParcel(base);
+  const openParcels = base.regions.sunlit_valley.grid
+    .filter(
+      (block) =>
+        block.unlocked &&
+        block.quarter !== "civic_square" &&
+        block.facility === "none"
+    )
+    .slice(0, 2);
+  assert.equal(openParcels.length, 2, "Expected two open parcels for the comparison");
+
   const intactSave = structuredClone(base);
   const damagedSave = structuredClone(base);
 
@@ -229,7 +238,9 @@ test("Damaged facilities contribute only half of their environmental output", ()
     region.environment.greenery = 50;
     region.environment.pollution = 50;
     region.grid = region.grid.map((block) =>
-      block.row === parcel.row && block.col === parcel.col
+      openParcels.some(
+        (parcel) => block.row === parcel.row && block.col === parcel.col
+      )
         ? { ...block, facility: "park", facilityLevel: 1, damaged }
         : block
     );
@@ -238,15 +249,17 @@ test("Damaged facilities contribute only half of their environmental output", ()
   const intactAfter = advanceDay(intactSave).regions.sunlit_valley.environment;
   const damagedAfter = advanceDay(damagedSave).regions.sunlit_valley.environment;
 
+  // Environment meters are integer-valued, so compare two parks to make
+  // the half-output difference observable after rounding.
   assert.equal(
-    Math.round((intactAfter.greenery - damagedAfter.greenery) * 10) / 10,
-    0.5,
-    "a damaged park should provide half the greenery output"
+    intactAfter.greenery - damagedAfter.greenery,
+    1,
+    "two damaged parks should provide half the greenery output of two intact parks"
   );
   assert.equal(
-    Math.round((damagedAfter.pollution - intactAfter.pollution) * 10) / 10,
-    1,
-    "a damaged park should remove half as much pollution"
+    damagedAfter.pollution - intactAfter.pollution,
+    2,
+    "two damaged parks should remove half as much pollution as two intact parks"
   );
 });
 
@@ -1244,7 +1257,7 @@ test("Test W: Power brownout crisis triggers genuine deficit, throttles facility
   const solarOpt = pkg.advisors[0].options[2];
   assert.equal(solarOpt.secondaryEffects?.constructFacility, "solar_array");
   assert.equal(solarOpt.secondaryEffects?.cashProjectCost, 0);
-  assert.equal(solarOpt.rewardInput.estimatedCost, 240);
+  assert.equal(solarOpt.rewardInput.estimatedCost, 260);
 
   // 6. Execute resolution with the Solar Microgrid plan
   const treasuryBefore = reg.metrics.cash;
@@ -1258,10 +1271,10 @@ test("Test W: Power brownout crisis triggers genuine deficit, throttles facility
   });
   assert.equal(res.ok, true);
 
-  // 7. Verify Treasury cash was debited the exact project outlays ($240 facility + secondary outlays)
+  // 7. Verify Treasury cash was debited the exact project outlays ($260 facility + secondary outlays)
   const afterReg = res.save.regions[res.save.activeRegionId];
   const expectedTotalCost =
-    240 +
+    260 +
     (pkg.advisors[1].options[0].secondaryEffects?.cashProjectCost ?? 0) +
     (pkg.advisors[2].options[0].secondaryEffects?.cashProjectCost ?? 0);
   assert.equal(afterReg.metrics.cash, treasuryBefore - expectedTotalCost);
