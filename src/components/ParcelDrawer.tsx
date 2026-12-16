@@ -163,7 +163,7 @@ interface ParcelDrawerProps {
   onDemolish: () => void;
   onCompleteContract: (contractId: string) => void;
   onFocusParcel: (row: number, col: number) => void;
-  onTriageParcel?: (row: number, col: number) => void;
+  onOpenCommunityRequests?: (row: number, col: number) => void;
   onClose: () => void;
   stopCanvasPropagation: (e: React.SyntheticEvent) => void;
 }
@@ -199,7 +199,7 @@ export function ParcelDrawer({
   onDemolish,
   onCompleteContract,
   onFocusParcel,
-  onTriageParcel,
+  onOpenCommunityRequests,
   onClose,
   stopCanvasPropagation,
 }: ParcelDrawerProps) {
@@ -398,10 +398,10 @@ export function ParcelDrawer({
                         ? `Lacks skilled technicians. City education coverage is ${region.services.educationCoverage}%.`
                         : operationalReport.shortfallNotes.join(" · ")}
               </p>
-              {onTriageParcel && (
+              {onOpenCommunityRequests && (
                 <button
                   type="button"
-                  onClick={() => onTriageParcel(block.row, block.col)}
+                  onClick={() => onOpenCommunityRequests(block.row, block.col)}
                   className="w-full flex items-center justify-center gap-1.5 py-1.5 px-3 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs shadow transition"
                 >
                   <Sparkles className="w-3.5 h-3.5 shrink-0" />
