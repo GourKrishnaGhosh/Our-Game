@@ -449,7 +449,7 @@ export function App() {
     setSelectedBlock(null);
     setOverviewOpen(false);
     applySaveMutation((prev) => ({ ...prev, activeRegionId: regionId }));
-    const switchQuestion = `What is the priority in ${target.name} today?`;pushNotification(`Switched to ${target.name}`, {
+    pushNotification(`Switched to ${target.name}`, {
       detail: `Day ${target.dayCount} · Tier ${target.tier}`,
       tone: "neutral",
     });
