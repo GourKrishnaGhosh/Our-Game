@@ -43,7 +43,6 @@ function getFacilityCounts(region: CityRegionState): Record<string, number> {
 }
 
 function createFallbackRequests(
-  region: CityRegionState,
   facilityCounts: Record<string, number>,
   availableFacilities: BuildableFacility[]
 ): CommunityRequest[] {
@@ -148,7 +147,7 @@ export function CommunityRequestsPanel({
       } else {
         setStored({
           source: "fallback",
-          requests: createFallbackRequests(region, facilityCounts, availableFacilities),
+          requests: createFallbackRequests(facilityCounts, availableFacilities),
         });
         setError("Gemini API key is not configured. Showing built-in requests instead.");
       }
