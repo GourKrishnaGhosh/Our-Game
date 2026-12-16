@@ -24,6 +24,7 @@ import type { PreviewTierOption } from "./PrototypePreviewControl";
 import { buildGraphicsWorldSnapshot } from "./graphicsContract";
 import { WEATHER_CATALOG } from "../state/cityStore";
 import { gridCellCenter } from "./StreetNetwork";
+import { buildParcelGrassMesh } from "./GrassSystem";
 import {
   createTrafficSimulationState,
   stepTrafficSystem,
@@ -729,6 +730,8 @@ export function createCityWorld(
     // 3. Project ALL 144 parcels + conditional Zoning Overlay
     const padSize = BLOCK_SIZE - 6.6;
     const parcelGrassGeo = new THREE.BoxGeometry(padSize, 0.04, padSize);
+    const parcelGrassMesh = buildParcelGrassMesh(region.grid, seed, 28);
+    if (parcelGrassMesh) townGroup.add(parcelGrassMesh);
     const hitPadGeo = new THREE.BoxGeometry(BLOCK_SIZE - 4.0, 0.05, BLOCK_SIZE - 4.0);
     const zoneOverlayGeo = new THREE.BoxGeometry(padSize + 0.6, 0.1, padSize + 0.6);
     const zoneWireGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(padSize + 0.7, 0.22, padSize + 0.7));

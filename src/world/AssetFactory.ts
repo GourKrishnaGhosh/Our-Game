@@ -2557,23 +2557,24 @@ export function buildFacilityBuilding(
           g.add(hedge);
         });
       } else if (tier >= 3) {
-        // Mature districts use courtyard apartments until reaching Metropolis high-rises.
+        // Higher-tier residential districts stay low-rise: varied homes and villas,
+        // never apartment towers. Metropolis density comes from compact neighbourhoods.
         const yard = new THREE.Mesh(new THREE.BoxGeometry(17.8, 0.12, 17.8), mats.foliageOlive);
         yard.position.y = 0.08;
         g.add(yard);
 
-        const towerA = buildTownBuilding("brick_tall", mats, seed + 1, 0.92);
-        towerA.position.set(-4.6, 0.1, -3.5);
-        g.add(towerA);
+        const homeA = buildTownBuilding("luxury_villa", mats, seed + 1, 0.78);
+        homeA.position.set(-4.6, 0.1, -3.5);
+        g.add(homeA);
 
-        const towerB = buildTownBuilding("brick_tall", mats, seed + 19, 0.84);
-        towerB.position.set(4.8, 0.1, 3.6);
-        towerB.rotation.y = Math.PI;
-        g.add(towerB);
+        const homeB = buildTownBuilding("house_brick", mats, seed + 19, 0.82);
+        homeB.position.set(4.8, 0.1, 3.6);
+        homeB.rotation.y = Math.PI;
+        g.add(homeB);
 
-        const lowWing = buildTownBuilding("flat_block", mats, seed + 37, 0.72);
-        lowWing.position.set(4.8, 0.1, -4.6);
-        g.add(lowWing);
+        const homeC = buildTownBuilding("house_stucco", mats, seed + 37, 0.76);
+        homeC.position.set(4.8, 0.1, -4.6);
+        g.add(homeC);
 
         const tree = buildStylizedTree(mats, "metro", 1.05, seed + 71);
         tree.position.set(-4.6, 0.1, 5.4);
