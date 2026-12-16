@@ -422,7 +422,7 @@ export function App() {
     });
   }
 
-  function handleTriageParcel(row: number, col: number) {
+  function handleOpenCommunityRequests(row: number, col: number) {
     worldCtrlRef.current?.focusBlock(row, col);
     setSelectedBlock({ row, col });
     setCommunityRequestsOpen(true);
@@ -638,7 +638,7 @@ export function App() {
             onDemolish={handleDemolishParcel}
             onCompleteContract={handleCompleteContract}
             onFocusParcel={handleFocusParcel}
-            onTriageParcel={handleTriageParcel}
+            onOpenCommunityRequests={handleOpenCommunityRequests}
             onClose={() => setSelectedBlock(null)}
             stopCanvasPropagation={stopCanvasPropagation}
           />
