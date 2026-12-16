@@ -474,7 +474,7 @@ export function App() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `living-realm-${save.activeRegionId}.json`;
+    a.download = `newleaf-${save.activeRegionId}.json`;
     a.click();
     URL.revokeObjectURL(url);
   }
@@ -519,7 +519,8 @@ export function App() {
     setJudgePreviewSave(null);
     setSave(fresh);
     setSelectedBlock(null);
-    setOverviewOpen(false);pushNotification("Realm Reset", {
+    setOverviewOpen(false);
+    pushNotification("Town Reset", {
       detail: "Sunlit Valley initialized on Day 1.",
       tone: "neutral",
     });
@@ -735,7 +736,7 @@ export function App() {
       )}
 
       {/* Community Requests replaces the former War Room interface */}
-      {communityRequestsOpen && (
+      {communityRequestsOpen && judgePreviewTier === null && (
         <CommunityRequestsPanel
           region={activeRegion}
           onReward={handleCommunityReward}
