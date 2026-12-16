@@ -13,7 +13,7 @@ import {
   Volume2,
   VolumeX,
 } from "lucide-react";
-import { computeCityEconomySummary, WEATHER_CATALOG } from "../state/cityStore";
+import { computeCityEconomySummary, computeServicesFromGrid, WEATHER_CATALOG } from "../state/cityStore";
 import type { CityAlertItem } from "../state/cityAlerts";
 import type { CityRegionState } from "../types/city";
 
@@ -69,12 +69,6 @@ export function TopHudBar({
       ? `-$${Math.abs(region.metrics.cash).toLocaleString()}`
       : `$${region.metrics.cash.toLocaleString()}`;
 
-  const meters = region.coreMeters ?? {
-    environment: 50,
-    publicHealth: 50,
-    prosperity: 50,
-    order: 50,
-  };
   const economy = computeCityEconomySummary(region);
   const netText =
     economy.netDailyIncome >= 0
