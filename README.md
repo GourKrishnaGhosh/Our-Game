@@ -1,69 +1,62 @@
-# The War Room
+# Newleaf
 
-**A living 3D city simulation where you diagnose problems, weigh trade-offs, and turn decisions into real changes in a growing town.**
+**A Little Town, A Big Future.**
 
-The War Room combines a hands-on city builder with an AI-assisted decision system. Build and improve a town, watch its economy and infrastructure respond, then use the War Room to examine a real city problem and choose a plan.
+Newleaf is a 3D town-building tycoon game. Build homes and local businesses, welcome residents, earn money, unlock new buildings, and grow a town people love.
 
-## What makes it different
+## Core gameplay
 
-The AI is connected to the simulation rather than sitting beside it as a generic chatbot:
+- Build and upgrade residential, commercial, civic, utility, and recreation facilities.
+- Grow the resident population and expand available housing.
+- Earn daily revenue while managing building costs.
+- Unlock more construction options as the town develops.
+- Explore a living 3D town with pedestrians, vehicles, vegetation, and changing environments.
 
-1. **It reads the current city.** The game prepares a bounded snapshot of the active region, including treasury, population, services, environment, weather, upgrades, and facility counts.
-2. **It explores trade-offs.** The War Room presents three distinct perspectives: production and budget, residents and public health, and infrastructure and risk. Players can discuss the issue before choosing.
-3. **The player stays in control.** The player selects the final options. The server resolves the issued deliberation through deterministic simulation logic; the language model does not directly write to the game state.
-4. **The city responds.** Approved changes affect the simulation and are recorded in the city chronicle. When live Gemini is unavailable, the game can continue with its disclosed local Offline Council mode.
+## Community Requests (Gemini AI)
 
-## Play
+Newleaf includes a server-side Google Gemini integration that generates a small set of town-building goals from a structured snapshot of the active region.
 
-- **Build a town:** Develop a 12×12 parcel grid with housing, markets, workshops, clinics, schools, water plants, solar arrays, parks, recycling facilities, and transit hubs.
-- **Manage connected systems:** Population, employment, skilled workers, water, electricity, transit, upkeep, revenue, and environmental conditions interact.
-- **Respond to changing conditions:** Weather, facility damage, brownouts, shortages, and other pressures can affect operations.
-- **Grow through upgrades:** Improve buildings and district infrastructure as the town develops.
-- **Explore regions:** Govern four distinct regions and keep your progress with local save persistence and JSON export/import.
-- **Try the showcase:** Use the Judge Menu to preview prepared city tiers and the power-crisis scenario without replacing the player's saved town.
+The model can suggest goals, but it cannot directly change the simulation or issue rewards. The game checks construction progress and handles rewards through its own logic. If Gemini is not configured or unavailable, the interface clearly identifies and uses built-in requests instead.
 
-## AI and API disclosure
+### Configure the Gemini API
 
-The live AI integration uses the **Google Gemini API** through the server-side @google/genai SDK.
+1. Create or select a Gemini API key in Google AI Studio.
+2. Add it to the server environment as `GEMINI_API_KEY`.
+3. Optionally set `GEMINI_MODEL` to a model available to your API key. The current default is `gemini-4-hydrogen`.
+4. Restart the server and open Community Requests to generate a live request.
 
-- The browser does not need or receive the Gemini API key.
-- The server uses structured responses and validates the returned deliberation data.
-- Council sessions, issued options, and resolution requests are handled by the server.
-- Final simulation changes are calculated by deterministic game logic from the server-issued options and the player's selections.
-- If GEMINI_API_KEY is missing, the provider is unavailable, or the configured quota reserve is reached, the game transparently switches to its local Offline Council experience.
+For local development, put the key in a local `.env` file if the runtime loads environment files, or set it in your shell/hosting environment. Never put the key in frontend code, a `VITE_*` variable, a save file, or a committed file. AI Studio's secure Secrets panel may be used when that environment injects the secret into the server process.
 
-**A live Gemini response is available only when the deployment is configured with a valid GEMINI_API_KEY.** Without that key, the local simulation and offline decision experience remain available. Do not claim a live Gemini demonstration unless the running deployment confirms it.
+The status endpoint reports whether a key is configured; a successful generation request is the actual test that Gemini is reachable.
 
-## Run locally
+## Development
 
-Requirements: Node.js compatible with the versions in the lockfile, and npm.
+Requirements: Node.js 22 and npm.
 
-~~~bash
+```bash
 npm ci
 npm run dev
-~~~
+```
 
-Open http://localhost:3000.
+The Express server and Vite development middleware run together on port 3000 by default.
 
-For live Gemini deliberations, configure GEMINI_API_KEY in the server environment. For a persistent deployment, also configure a strong SESSION_SECRET (at least 32 characters). Never put either secret in a VITE_* variable or commit a real secret.
+## Quality checks
 
-See .env.example for the supported server configuration. External KV storage and Cloudflare Turnstile are optional; the single-instance development setup has built-in alternatives.
-
-## Verification commands
-
-~~~bash
+```bash
 npm run test
 npm run lint
 npm run build
-~~~
+```
 
-Run all three against the exact commit being submitted. A successful build does not replace a browser play-through, and a test result from an earlier commit does not verify a later one.
+## Technical overview
 
-## Tech stack
+- React + TypeScript
+- Three.js for the 3D world
+- Vite for frontend development and production bundling
+- Express for server-side API routes
+- Google GenAI SDK for Gemini
+- Zod for request and model-output validation
 
-React 19 · TypeScript · Three.js · Vite · Tailwind CSS · Express · Google Gemini API (@google/genai)
+## Save data
 
-## Project links
-
-- Source code: [GitHub repository](https://github.com/GourKrishnaGhosh/Our-Game)
-- Development and simulation notes: [Architecture](ARCHITECTURE.md)
+Player progress is stored locally in the browser. The game supports JSON save export/import. Keep a copy of important saves before testing major changes.
