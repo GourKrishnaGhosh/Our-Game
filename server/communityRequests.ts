@@ -1,4 +1,5 @@
 import { GoogleGenAI, Type } from "@google/genai";
+import { randomUUID } from "node:crypto";
 import express, { type Request, type Response } from "express";
 import { z } from "zod";
 import { FACILITY_CATALOG } from "../src/state/cityStore.ts";
@@ -176,7 +177,7 @@ export function createCommunityRequestsRouter() {
           const additionalBuildings = Math.min(item.additionalBuildings, snapshot.vacantPlots);
           const reward = Math.max(25, Math.min(180, Math.round(spec.cost * additionalBuildings * 0.18)));
           return {
-            id: `community_${cryptoRandomId()}`,
+            id: `community_${randomUUID()}`,
             title: item.title,
             description: item.description,
             reason: item.reason,
