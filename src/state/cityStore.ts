@@ -3325,19 +3325,21 @@ export function advanceDay(save: LivingRealmSave): LivingRealmSave {
   for (const b of reg.grid) {
     if (!b.unlocked || !b.facility || b.facility === "none") continue;
     const level = b.facilityLevel ?? 1;
+    const dmgMult = b.damaged ? 0.5 : 1.0;
+    // Damaged facilities provide only half of their environmental output.
     if (b.facility === "workshop" || b.facility === "market") {
-      dailyPollution += b.facility === "workshop" ? 2 + level : level;
+      dailyPollution += (b.facility === "workshop" ? 2 + level : level) * dmgMult;
     }
     if (b.facility === "park") {
-      dailyPollution -= 1 + level;
-      dailyGreenery += 1;
+      dailyPollution -= (1 + level) * dmgMult;
+      dailyGreenery += dmgMult;
     }
     if (b.facility === "recycling") {
-      dailyPollution -= 2 + level;
-      dailyCleanliness += 2 + level;
+      dailyPollution -= (2 + level) * dmgMult;
+      dailyCleanliness += (2 + level) * dmgMult;
     }
     if (b.facility === "solar_array") {
-      dailyPollution -= 1;
+      dailyPollution -= dmgMult;
     }
   }
 
@@ -4800,9 +4802,36 @@ export function hydrateRealmSave(raw: unknown): LivingRealmSave | null {
       : Date.now();
   const baseDefaults = createDefaultRealmSave(parsed.governor);
 
+  const regions = {
+    sunlit_valley: hydrateRegion(parsed.regions.sunlit_valley),
+    coastal_harbor: hydrateRegion(
+      parsed.regions.coastal_harbor ?? baseDefaults.regions.coastal_harbor
+    ),
+    alpine_hub: hydrateRegion(
+      parsed.regions.alpine_hub ?? baseDefaults.regions.alpine_hub
+    ),
+    arid_oasis: hydrateRegion(
+      parsed.regions.arid_oasis ?? baseDefaults.regions.arid_oasis
+    ),
+  } satisfies Record<RegionId, CityRegionState>;
+
+  const requestedRegionId = parsed.activeRegionId;
+  const supportedRegionIds: readonly RegionId[] = [
+    "sunlit_valley",
+    "coastal_harbor",
+    "alpine_hub",
+    "arid_oasis",
+  ];
+  const activeRegionId =
+    typeof requestedRegionId === "string" &&
+    supportedRegionIds.includes(requestedRegionId as RegionId) &&
+    regions[requestedRegionId as RegionId].unlocked
+      ? (requestedRegionId as RegionId)
+      : "sunlit_valley";
+
   return {
     version: 3,
-    activeRegionId: parsed.activeRegionId ?? "sunlit_valley",
+    activeRegionId,
     governor: parsed.governor
       ? {
           name: parsed.governor.name || "Governor",
@@ -4813,18 +4842,7 @@ export function hydrateRealmSave(raw: unknown): LivingRealmSave | null {
       : baseDefaults.governor,
     quota: parsed.quota ? refreshDailyQuota(parsed.quota) : baseDefaults.quota,
     judgeDemoMode: Boolean(parsed.judgeDemoMode),
-    regions: {
-      sunlit_valley: hydrateRegion(parsed.regions.sunlit_valley),
-      coastal_harbor: hydrateRegion(
-        parsed.regions.coastal_harbor ?? baseDefaults.regions.coastal_harbor
-      ),
-      alpine_hub: hydrateRegion(
-        parsed.regions.alpine_hub ?? baseDefaults.regions.alpine_hub
-      ),
-      arid_oasis: hydrateRegion(
-        parsed.regions.arid_oasis ?? baseDefaults.regions.arid_oasis
-      ),
-    },
+    regions,
     playerWallet: hydratePlayerWallet(parsed.playerWallet),
     lastSavedAt:
       typeof parsed.lastSavedAt === "number" && Number.isFinite(parsed.lastSavedAt)
