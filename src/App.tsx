@@ -13,6 +13,7 @@ import { soundEngine } from "./audio/soundEngine";
 import { deriveCityAlerts } from "./state/cityAlerts";
 import {
   advanceDay,
+  FACILITY_CATALOG,
   attemptAddVehicles,
   attemptCompleteContract,
   attemptConstructFacility,
@@ -204,16 +205,36 @@ export function App() {
     [activeRegion.contracts]
   );
 
-  function handleCommunityReward(requestId: string, amount: number) {
+  function handleCommunityReward(
+    requestId: string,
+    facility: Exclude<FacilityType, "none">,
+    baselineCount: number,
+    targetCount: number
+  ): boolean {
+    const currentCount = activeRegion.grid.filter((block) => block.facility === facility).length;
+    const buildingsRequired = targetCount - baselineCount;
+    if (
+      currentCount < targetCount ||
+      buildingsRequired < 1 ||
+      buildingsRequired > 2 ||
+      !FACILITY_CATALOG[facility]
+    ) {
+      return false;
+    }
+
     const ledgerKey = `newleaf_claimed_community_rewards_${activeRegion.id}`;
     try {
       const previous = JSON.parse(window.localStorage.getItem(ledgerKey) ?? "[]") as string[];
-      if (previous.includes(requestId)) return;
+      if (previous.includes(requestId)) return false;
       window.localStorage.setItem(ledgerKey, JSON.stringify([...previous, requestId]));
     } catch {
-      // The panel also tracks claimed requests; keep the reward flow available if storage is blocked.
+      // The panel also tracks claimed requests; keep the current session usable if storage is blocked.
     }
 
+    const amount = Math.max(
+      25,
+      Math.min(180, Math.round(FACILITY_CATALOG[facility].cost * buildingsRequired * 0.18))
+    );
     applySaveMutation((prev) => {
       const regionId = prev.activeRegionId;
       const region = prev.regions[regionId];
@@ -233,10 +254,11 @@ export function App() {
     });
     soundEngine.playCoin();
     pushNotification("Community goal complete!", {
-      detail: `Your town earned ${amount.toLocaleString()}.`,
-      deltaText: `+${amount.toLocaleString()}`,
+      detail: `Your town earned $${amount.toLocaleString()}.`,
+      deltaText: `+$${amount.toLocaleString()}`,
       tone: "positive",
     });
+    return true;
   }
 
   function handleAdvanceDay() {
