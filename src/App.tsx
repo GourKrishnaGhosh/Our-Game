@@ -1,19 +1,19 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Minus, Plus } from "lucide-react";
+import { ChronicleModal } from "./components/ChronicleModal";
 import { CityOverviewModal } from "./components/CityOverviewModal";
+import { CommunityRequestsDrawer } from "./components/CommunityRequestsDrawer";
 import {
   HudNotifications,
   type HudNotificationItem,
 } from "./components/HudNotifications";
 import { JudgeMenuModal } from "./components/JudgeMenuModal";
 import { ParcelDrawer } from "./components/ParcelDrawer";
-import { CommunityRequestsPanel } from "./components/CommunityRequestsPanel";
 import { TopHudBar } from "./components/TopHudBar";
+import { TownPlannerDrawer } from "./components/TownPlannerDrawer";
 import { soundEngine } from "./audio/soundEngine";
 import { deriveCityAlerts } from "./state/cityAlerts";
 import {
-  advanceDay,
-  FACILITY_CATALOG,
   attemptAddVehicles,
   attemptCompleteContract,
   attemptConstructFacility,
@@ -22,73 +22,124 @@ import {
   attemptRepairFacility,
   attemptUpgradeDistrict,
   attemptUpgradeFacility,
-  buildJudgePresetSave,
-  buildPowerCrisisDemoSave,
-  computeCityEconomySummary,
+  buildTownPresetSave,
   createDefaultRealmSave,
   exportRealmSaveJson,
+  FACILITY_CATALOG,
   importRealmSaveJson,
   loadRealmSave,
   persistRealmSave,
+  tickTownSimulation,
+  validateFacilityConstruction,
 } from "./state/cityStore";
+import {
+  attemptClaimCommunityRequest,
+  buildBoundedTownSnapshot,
+  evaluateCommunityRequestProgress,
+  generateBuiltInRequests,
+  mergeIncomingRequests,
+} from "./state/communityRequests";
+import {
+  buildTownPlannerSnapshot,
+  generateBuiltInPlannerAdvice,
+  TOWN_PLANNER_FALLBACK_BANNER,
+} from "./state/townPlanner";
 import type {
+  CommunityRequestsGenerateResponse,
+  CommunityRequestsStatusResponse,
   FacilityType,
-  JudgeShowcaseTierId,
   LivingRealmSave,
   QuarterId,
   RegionId,
+  SimSpeed,
+  TownPlannerAskResponse,
+  TownPlannerRecommendation,
+  TownPlannerSource,
+  TownPlannerStatusResponse,
+  TownPresetTierId,
   UpgradeCategory,
 } from "./types/city";
+import { disposeBuildingThumbnailRenderer } from "./world/BuildingThumbnails";
 import { createCityWorld, type CityWorldController } from "./world/CityWorldBuilder";
 
 const QUARTER_LABELS: Record<QuarterId, string> = {
   civic_square: "Town Square",
-  commercial_nw: "NW Commercial",
-  residential_ne: "NE Residential",
-  waterfront_sw: "SW Parkland",
-  transit_se: "SE Transit & Craft",
-  outskirts: "Outskirts",
+  commercial_nw: "Market Quarter",
+  residential_ne: "Maple Homes",
+  waterfront_sw: "Meadow Parkland",
+  transit_se: "Craft & Transit",
+  outskirts: "Outer Meadow",
 };
 
 function stopCanvasPropagation(e: React.SyntheticEvent) {
   e.stopPropagation();
 }
 
+function shouldAutostartFromQuery(): boolean {
+  if (typeof window === "undefined") return false;
+  const params = new URLSearchParams(window.location.search);
+  return params.get("autostart") === "1";
+}
+
 export function App() {
   const [save, setSave] = useState<LivingRealmSave>(() => loadRealmSave());
-  // Contextual panels: closed by default so the 3D city is the primary focus.
+  const [hasEnteredTown, setHasEnteredTown] = useState<boolean>(() =>
+    shouldAutostartFromQuery()
+  );
+  const [simSpeed, setSimSpeed] = useState<SimSpeed>(1);
+
+  // Contextual panels: closed by default so the 3D town is front and center.
   const [selectedBlock, setSelectedBlock] = useState<{ row: number; col: number } | null>(null);
+  const [plannerOpen, setPlannerOpen] = useState<boolean>(false);
+  const [requestsOpen, setRequestsOpen] = useState<boolean>(false);
   const [overviewOpen, setOverviewOpen] = useState<boolean>(false);
-  const [communityRequestsOpen, setCommunityRequestsOpen] = useState<boolean>(false);
-  const [judgeMenuOpen, setJudgeMenuOpen] = useState<boolean>(false);
-  const [onboardingBannerDismissed, setOnboardingBannerDismissed] = useState<boolean>(false);
+  const [journalOpen, setJournalOpen] = useState<boolean>(false);
+  const [guideOpen, setGuideOpen] = useState<boolean>(false);
   const [sfxMuted, setSfxMuted] = useState<boolean>(() => soundEngine.isMuted());
 
-  // Non-destructive Judge Showcase state (isolated in memory; never overwrites localStorage save)
-  const [judgePreviewTier, setJudgePreviewTier] = useState<JudgeShowcaseTierId | null>(null);
-  const [judgePreviewSave, setJudgePreviewSave] = useState<LivingRealmSave | null>(null);
+  // Community Requests fetch state
+  const [loadingRequests, setLoadingRequests] = useState<boolean>(false);
+  const [requestsError, setRequestsError] = useState<string | null>(null);
+  const [requestsRetryAfterSec, setRequestsRetryAfterSec] = useState<number | null>(null);
+
+  // Town Planner AI advisor state
+  const [plannerAiConfigured, setPlannerAiConfigured] = useState<boolean>(false);
+  const [plannerLoading, setPlannerLoading] = useState<boolean>(false);
+  const [plannerSource, setPlannerSource] = useState<TownPlannerSource | null>(null);
+  const [plannerFallbackBanner, setPlannerFallbackBanner] = useState<string | null>(null);
+  const [plannerError, setPlannerError] = useState<string | null>(null);
+  const [plannerDiagnosis, setPlannerDiagnosis] = useState<string | null>(null);
+  const [plannerRecommendations, setPlannerRecommendations] = useState<TownPlannerRecommendation[]>([]);
+  const [plannerLastQuestion, setPlannerLastQuestion] = useState<string | null>(null);
+
+  // Non-destructive Town Level Showcase state
+  const [previewTier, setPreviewTier] = useState<TownPresetTierId | null>(null);
+  const [previewSave, setPreviewSave] = useState<LivingRealmSave | null>(null);
 
   const [zoningOverlay, setZoningOverlay] = useState<boolean>(false);
   const [selectedBlueprint, setSelectedBlueprint] =
-    useState<Exclude<FacilityType, "none">>("clinic");
+    useState<Exclude<FacilityType, "none">>("housing");
+  const [hoveredBlueprint, setHoveredBlueprint] =
+    useState<Exclude<FacilityType, "none"> | null>(null);
   const [notifications, setNotifications] = useState<HudNotificationItem[]>([]);
 
-  const displaySave = judgePreviewSave ?? save;
+  const displaySave = previewSave ?? save;
   const activeRegion = displaySave.regions[displaySave.activeRegionId];
   const activeRegionRef = useRef(activeRegion);
   const zoningOverlayRef = useRef<boolean>(zoningOverlay);
   const selectedBlockRef = useRef(selectedBlock);
+  const simSpeedRef = useRef<0 | 1 | 2>(simSpeed);
   const txLockRef = useRef<boolean>(false);
 
   const applySaveMutation = useCallback(
     (updater: (prev: LivingRealmSave) => LivingRealmSave) => {
-      if (judgePreviewTier !== null) {
-        setJudgePreviewSave((prev) => (prev ? updater(prev) : prev));
+      if (previewTier !== null) {
+        setPreviewSave((prev) => (prev ? updater(prev) : prev));
       } else {
         setSave(updater);
       }
     },
-    [judgePreviewTier]
+    [previewTier]
   );
 
   const pushNotification = useCallback(
@@ -125,10 +176,45 @@ export function App() {
     []
   );
 
+  const handleStartTown = useCallback(() => {
+    document.body.dataset.state = "playing";
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+    soundEngine.playClick();
+    setHasEnteredTown(true);
+  }, []);
+
+  useEffect(() => {
+    document.body.dataset.state = hasEnteredTown ? "playing" : "title";
+  }, [hasEnteredTown]);
+
+  useEffect(() => {
+    if (hasEnteredTown) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        handleStartTown();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [hasEnteredTown, handleStartTown]);
+
+  // Continuous real-time tycoon simulation tick (Pause = 0x, 1x, 2x)
+  useEffect(() => {
+    if (!hasEnteredTown || simSpeed === 0) return;
+    const tickMs = 250;
+    const timer = window.setInterval(() => {
+      applySaveMutation((prev) => tickTownSimulation(prev, tickMs / 1000, simSpeed));
+    }, tickMs);
+    return () => window.clearInterval(timer);
+  }, [applySaveMutation, hasEnteredTown, simSpeed]);
+
   useEffect(() => {
     if (notifications.length === 0) return;
     const timer = window.setInterval(() => {
-      const cutoff = Date.now() - 5500;
+      const cutoff = Date.now() - 5200;
       setNotifications((prev) => prev.filter((item) => item.createdAt > cutoff));
     }, 800);
     return () => window.clearInterval(timer);
@@ -147,9 +233,55 @@ export function App() {
   }, [selectedBlock]);
 
   useEffect(() => {
-    // Only persist the player's real save — never persist Judge Showcase preview states
     persistRealmSave(save);
   }, [save]);
+
+  // Check whether Gemini API key is configured on the server for Community Requests & Town Planner
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/requests/status")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: CommunityRequestsStatusResponse | null) => {
+        if (cancelled || !data) return;
+        setSave((prev) => ({
+          ...prev,
+          requests: {
+            ...prev.requests,
+            aiConfigured: Boolean(data.aiConfigured),
+            fallbackReason: data.aiConfigured
+              ? undefined
+              : "Using built-in requests tailored to your town. Live resident notes activate when GEMINI_API_KEY is added in Settings > Secrets.",
+          },
+        }));
+      })
+      .catch(() => {
+        // Keep current honest fallback status
+      });
+
+    fetch("/api/planner/status")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: TownPlannerStatusResponse | null) => {
+        if (cancelled || !data) return;
+        const configured = Boolean(data.aiConfigured);
+        setPlannerAiConfigured(configured);
+        setPlannerFallbackBanner(configured ? null : TOWN_PLANNER_FALLBACK_BANNER);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setPlannerAiConfigured(false);
+        setPlannerFallbackBanner(TOWN_PLANNER_FALLBACK_BANNER);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      disposeBuildingThumbnailRenderer();
+    };
+  }, []);
 
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
   const worldCtrlRef = useRef<CityWorldController | null>(null);
@@ -167,6 +299,7 @@ export function App() {
       ctrl.setSelectedBlock(selectedBlockRef.current.row, selectedBlockRef.current.col);
     }
     ctrl.setZoningOverlay(zoningOverlayRef.current);
+    ctrl.setSimSpeed?.(simSpeedRef.current);
     worldCtrlRef.current = ctrl;
 
     return () => {
@@ -180,8 +313,15 @@ export function App() {
   }, [activeRegion]);
 
   useEffect(() => {
+    simSpeedRef.current = simSpeed;
+    worldCtrlRef.current?.setSimSpeed?.(simSpeed);
+  }, [simSpeed]);
+
+  useEffect(() => {
     if (selectedBlock) {
       worldCtrlRef.current?.setSelectedBlock(selectedBlock.row, selectedBlock.col);
+    } else {
+      worldCtrlRef.current?.setSelectedBlock(null, null);
     }
   }, [selectedBlock]);
 
@@ -198,6 +338,33 @@ export function App() {
     );
   }, [activeRegion.grid, selectedBlock]);
 
+  // Sync 3D Placement Preview Ghost on vacant plots
+  useEffect(() => {
+    const ctrl = worldCtrlRef.current;
+    if (!ctrl) return;
+    if (
+      !inspectedBlock ||
+      !inspectedBlock.unlocked ||
+      inspectedBlock.quarter === "civic_square" ||
+      inspectedBlock.facility !== "none"
+    ) {
+      ctrl.setPlacementPreview(null);
+      return;
+    }
+    const previewFacility = hoveredBlueprint ?? selectedBlueprint;
+    const validation = validateFacilityConstruction(
+      activeRegion,
+      inspectedBlock,
+      previewFacility
+    );
+    ctrl.setPlacementPreview({
+      row: inspectedBlock.row,
+      col: inspectedBlock.col,
+      facility: previewFacility,
+      valid: validation.permitted,
+    });
+  }, [activeRegion, hoveredBlueprint, inspectedBlock, selectedBlueprint]);
+
   const cityAlerts = useMemo(() => deriveCityAlerts(activeRegion, 2), [activeRegion]);
 
   const openContracts = useMemo(
@@ -205,74 +372,153 @@ export function App() {
     [activeRegion.contracts]
   );
 
-  function handleCommunityReward(
-    requestId: string,
-    facility: Exclude<FacilityType, "none">,
-    baselineCount: number,
-    targetCount: number
-  ): boolean {
-    const currentCount = activeRegion.grid.filter((block) => block.facility === facility).length;
-    const buildingsRequired = targetCount - baselineCount;
-    if (
-      currentCount < targetCount ||
-      buildingsRequired < 1 ||
-      buildingsRequired > 2 ||
-      !FACILITY_CATALOG[facility]
-    ) {
-      return false;
-    }
+  const readyRequestCount = useMemo(
+    () =>
+      displaySave.requests.active.filter(
+        (req) => evaluateCommunityRequestProgress(activeRegion, req).satisfied
+      ).length,
+    [activeRegion, displaySave.requests.active]
+  );
 
-    const ledgerKey = `newleaf_claimed_community_rewards_${activeRegion.id}`;
+  async function handleAskPlanner(question: string) {
+    if (plannerLoading) return;
+    const trimmed = question.trim();
+    if (trimmed.length < 2) return;
+
+    setPlannerLoading(true);
+    setPlannerError(null);
+    const snapshot = buildTownPlannerSnapshot(activeRegion);
+
     try {
-      const previous = JSON.parse(window.localStorage.getItem(ledgerKey) ?? "[]") as string[];
-      if (previous.includes(requestId)) return false;
-      window.localStorage.setItem(ledgerKey, JSON.stringify([...previous, requestId]));
-    } catch {
-      // The panel also tracks claimed requests; keep the current session usable if storage is blocked.
-    }
+      const res = await fetch("/api/planner/ask", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ question: trimmed, snapshot }),
+      });
 
-    const amount = Math.max(
-      25,
-      Math.min(180, Math.round(FACILITY_CATALOG[facility].cost * buildingsRequired * 0.18))
-    );
-    applySaveMutation((prev) => {
-      const regionId = prev.activeRegionId;
-      const region = prev.regions[regionId];
-      return {
-        ...prev,
-        regions: {
-          ...prev.regions,
-          [regionId]: {
-            ...region,
-            metrics: {
-              ...region.metrics,
-              cash: region.metrics.cash + amount,
-            },
-          },
-        },
-      };
-    });
-    soundEngine.playCoin();
-    pushNotification("Community goal complete!", {
-      detail: `Your town earned $${amount.toLocaleString()}.`,
-      deltaText: `+$${amount.toLocaleString()}`,
-      tone: "positive",
-    });
-    return true;
+      const payload = (await res.json().catch(() => null)) as TownPlannerAskResponse | null;
+      if (!res.ok || !payload?.ok) {
+        setPlannerError(
+          payload?.error ?? "Unable to reach the Town Planner right now."
+        );
+        return;
+      }
+
+      setPlannerAiConfigured(Boolean(payload.aiConfigured));
+      setPlannerSource(payload.source);
+      setPlannerFallbackBanner(
+        payload.fallbackBanner ??
+          (payload.source === "gemini" ? null : TOWN_PLANNER_FALLBACK_BANNER)
+      );
+      setPlannerDiagnosis(payload.diagnosis);
+      setPlannerRecommendations(payload.recommendations ?? []);
+      setPlannerLastQuestion(trimmed);
+      soundEngine.playClick();
+    } catch {
+      const builtIn = generateBuiltInPlannerAdvice(snapshot, trimmed);
+      setPlannerSource("built_in");
+      setPlannerFallbackBanner(TOWN_PLANNER_FALLBACK_BANNER);
+      setPlannerDiagnosis(builtIn.diagnosis);
+      setPlannerRecommendations(builtIn.recommendations);
+      setPlannerLastQuestion(trimmed);
+    } finally {
+      setPlannerLoading(false);
+    }
   }
 
-  function handleAdvanceDay() {
-    const nextDay = activeRegion.dayCount + 1;
-    const summary = computeCityEconomySummary(activeRegion);
-    applySaveMutation((prev) => advanceDay(prev));
-    soundEngine.playDayAdvance();
-    pushNotification(`Day ${nextDay}`, {
-      detail: `${activeRegion.name} daily revenue $${summary.dailyRevenue} vs upkeep $${summary.dailyUpkeep}.`,
-      deltaText:
-        summary.netDailyIncome >= 0
-          ? `+$${summary.netDailyIncome}`
-          : `-$${Math.abs(summary.netDailyIncome)}`,
-      tone: summary.netDailyIncome >= 0 ? "positive" : "warning",
+  async function handleAskResidents() {
+    if (loadingRequests) return;
+    setLoadingRequests(true);
+    setRequestsError(null);
+    setRequestsRetryAfterSec(null);
+
+    const snapshot = buildBoundedTownSnapshot(activeRegion, displaySave.requests);
+
+    try {
+      const res = await fetch("/api/requests/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ snapshot }),
+      });
+
+      const payload = (await res.json().catch(() => null)) as CommunityRequestsGenerateResponse | null;
+      if (!res.ok || !payload?.ok) {
+        if (payload?.retryAfterSec) {
+          setRequestsRetryAfterSec(payload.retryAfterSec);
+        }
+        setRequestsError(
+          payload?.error ?? "Unable to check for new requests right now."
+        );
+        return;
+      }
+
+      applySaveMutation((prev) => {
+        const nextReqState = mergeIncomingRequests(
+          prev.requests,
+          payload.requests,
+          payload.source,
+          payload.aiConfigured,
+          payload.fallbackReason
+        );
+        return {
+          ...prev,
+          requests: nextReqState,
+          lastSavedAt: Date.now(),
+        };
+      });
+
+      soundEngine.playClick();
+      pushNotification(
+        payload.source === "gemini" ? "New Resident Notes" : "New Town Requests Ready",
+        {
+          detail:
+            payload.source === "gemini"
+              ? "Fresh requests arrived from Newleaf neighbors."
+              : "Using built-in requests matched to your town.",
+          tone: "positive",
+        }
+      );
+    } catch {
+      const builtIn = generateBuiltInRequests(snapshot, 3);
+      applySaveMutation((prev) => ({
+        ...prev,
+        requests: mergeIncomingRequests(
+          prev.requests,
+          builtIn,
+          "built_in",
+          false,
+          "Using built-in requests because the server could not be reached."
+        ),
+        lastSavedAt: Date.now(),
+      }));
+    } finally {
+      setLoadingRequests(false);
+    }
+  }
+
+  function handleClaimRequest(requestId: string) {
+    let claimResult: ReturnType<typeof attemptClaimCommunityRequest> | null = null;
+    applySaveMutation((prev) => {
+      claimResult = attemptClaimCommunityRequest(prev, requestId);
+      return claimResult.ok ? claimResult.save : prev;
+    });
+
+    queueMicrotask(() => {
+      if (!claimResult) return;
+      if (claimResult.ok) {
+        soundEngine.playReward();
+        pushNotification("Request Fulfilled!", {
+          detail: claimResult.reason,
+          deltaText: claimResult.rewardCash > 0 ? `+$${claimResult.rewardCash}` : undefined,
+          tone: "positive",
+        });
+      } else {
+        soundEngine.playAlert();
+        pushNotification("Not Ready Yet", {
+          detail: claimResult.reason,
+          tone: "warning",
+        });
+      }
     });
   }
 
@@ -298,7 +544,7 @@ export function App() {
           soundEngine.playAlert();
         }
         if (outcomeReason) {
-          pushNotification(outcomeOk ? "City Action Applied" : "Action Blocked", {
+          pushNotification(outcomeOk ? "Town Updated" : "Cannot Complete Action", {
             detail: outcomeReason,
             tone: outcomeOk ? "positive" : "warning",
           });
@@ -393,77 +639,60 @@ export function App() {
     if (vacant) {
       setSelectedBlock({ row: vacant.row, col: vacant.col });
       worldCtrlRef.current?.focusBlock(vacant.row, vacant.col);
-      pushNotification(`Open Parcel (${vacant.row + 1},${vacant.col + 1})`, {
-        detail: QUARTER_LABELS[vacant.quarter],
+      const specLabel = preferredFacility ? FACILITY_CATALOG[preferredFacility].label : "Building";
+      pushNotification(`Open Plot (${vacant.row + 1},${vacant.col + 1})`, {
+        detail: `${QUARTER_LABELS[vacant.quarter]} · Ready for ${specLabel}`,
         tone: "neutral",
       });
     } else {
-      pushNotification("No Open Parcels", {
-        detail: "Expand city tier or clear an existing parcel.",
+      pushNotification("No Open Plots", {
+        detail: "Grow your Town Level to unlock outer blocks, or clear an existing plot.",
         tone: "warning",
       });
     }
   }
 
-  function handleSelectJudgeTier(tier: JudgeShowcaseTierId) {
-    const preset = buildJudgePresetSave(tier);
+  function handleSelectPresetTier(tier: TownPresetTierId) {
+    const preset = buildTownPresetSave(tier);
     setSelectedBlock(null);
+    setPlannerOpen(false);
     setOverviewOpen(false);
-    setCommunityRequestsOpen(false);
-    setJudgePreviewTier(tier);
-    setJudgePreviewSave(preset);
+    setRequestsOpen(false);
+    setJournalOpen(false);
+    setPreviewTier(tier);
+    setPreviewSave(preset);
     soundEngine.playUpgrade();
-    pushNotification(`Showcase Tier ${tier} Loaded`, {
-      detail: "Non-destructive preview active. Your saved town is untouched.",
+    const labelMap: Record<TownPresetTierId, string> = {
+      1: "Cozy Town",
+      2: "Growing Town",
+      3: "Bustling City",
+      4: "Metropolis",
+    };
+    pushNotification(`Level ${tier} · ${labelMap[tier]}`, {
+      detail: "Previewing safely without changing your saved town.",
       tone: "positive",
     });
   }
 
-  function handleSelectJudgeCrisisDemo() {
-    const crisisSave = buildPowerCrisisDemoSave();
-    setSelectedBlock({ row: 4, col: 5 });
-    setOverviewOpen(false);
-    setCommunityRequestsOpen(false);
-    setJudgeMenuOpen(false);
-    setJudgePreviewTier(null);
-    setJudgePreviewSave(crisisSave);
-    worldCtrlRef.current?.focusBlock(4, 5);
-    soundEngine.playAlert();
-    pushNotification("Power Brownout Crisis Active", {
-      detail: "Workshop at (5, 6) is throttled to 72% output due to a 6-unit grid power deficit. Click 'Open Community Requests' to resolve.",
-      tone: "warning",
-    });
-  }
-
-  function handleOpenCommunityRequests(row: number, col: number) {
-    worldCtrlRef.current?.focusBlock(row, col);
-    setSelectedBlock({ row, col });
-    setCommunityRequestsOpen(true);
-    pushNotification("Community Requests", {
-      detail: "Check what your residents would like you to build next.",
-      tone: "neutral",
-    });
-  }
-
-  function handleExitJudgePreview() {
-    setJudgePreviewTier(null);
-    setJudgePreviewSave(null);
+  function handleExitPresetPreview() {
+    setPreviewTier(null);
+    setPreviewSave(null);
     setSelectedBlock(null);
     soundEngine.playClick();
-    pushNotification("Returned to Saved Town", {
-      detail: "Restored your persistent city state.",
+    pushNotification("Returned to Your Town", {
+      detail: "Restored your saved town.",
       tone: "neutral",
     });
   }
 
   function handleSwitchRegion(regionId: RegionId) {
     const target = displaySave.regions[regionId];
-    if (!target || (!target.unlocked && !displaySave.judgeDemoMode)) return;
+    if (!target || (!target.unlocked && !displaySave.showcaseMode)) return;
     setSelectedBlock(null);
     setOverviewOpen(false);
     applySaveMutation((prev) => ({ ...prev, activeRegionId: regionId }));
-    pushNotification(`Switched to ${target.name}`, {
-      detail: `Day ${target.dayCount} · Tier ${target.tier}`,
+    pushNotification(`Moved to ${target.name}`, {
+      detail: `Level ${target.tier} · Day ${target.dayCount}`,
       tone: "neutral",
     });
   }
@@ -488,8 +717,8 @@ export function App() {
       const imported = importRealmSaveJson(text);
       if (imported) {
         const nextReg = imported.regions[imported.activeRegionId];
-        setJudgePreviewTier(null);
-        setJudgePreviewSave(null);
+        setPreviewTier(null);
+        setPreviewSave(null);
         setSave(imported);
         setSelectedBlock(null);
         setOverviewOpen(false);
@@ -499,14 +728,14 @@ export function App() {
         });
       } else {
         pushNotification("Import Failed", {
-          detail: "Selected file is not a valid Newleaf save.",
+          detail: "That file is not a valid Newleaf town save.",
           tone: "negative",
         });
       }
     };
     reader.onerror = () => {
       pushNotification("Read Error", {
-        detail: "Unable to read selected save file.",
+        detail: "Unable to read the selected save file.",
         tone: "negative",
       });
     };
@@ -516,210 +745,322 @@ export function App() {
 
   function handleResetRealm() {
     const fresh = createDefaultRealmSave(save.governor);
-    setJudgePreviewTier(null);
-    setJudgePreviewSave(null);
+    setPreviewTier(null);
+    setPreviewSave(null);
     setSave(fresh);
     setSelectedBlock(null);
     setOverviewOpen(false);
-    pushNotification("Town Reset", {
-      detail: "Sunlit Valley initialized on Day 1.",
+    pushNotification("Started a Fresh Town", {
+      detail: "Sunlit Valley begins on Day 1.",
       tone: "neutral",
     });
   }
 
   return (
-    <div className="relative w-screen h-screen overflow-hidden bg-slate-950 text-stone-100 select-none">
-      {/* Full-Bleed 3D City Viewport */}
-      <div ref={canvasHostRef} className="w-full h-full" />
+    <div className="relative w-screen h-screen overflow-hidden bg-[#0F1E24] text-[#F6F3EB] select-none">
+      {/* Full-Bleed 3D Town Viewport */}
+      <div
+        ref={canvasHostRef}
+        data-testid="newleaf-canvas-host"
+        className="w-full h-full"
+      />
 
-      {/* Pointer-Isolated Minimal HUD Layer */}
-      <div className="pointer-events-none absolute inset-0 z-20">
-        <TopHudBar
-          region={activeRegion}
-          alerts={cityAlerts}
-          zoningOverlay={zoningOverlay}
-          communityRequestsOpen={communityRequestsOpen}
-          judgeMenuOpen={judgeMenuOpen}
-          sfxMuted={sfxMuted}
-          onToggleMute={() => setSfxMuted(soundEngine.toggleMute())}
-          onToggleJudgeMenu={() => {
-            soundEngine.playClick();
-            setOverviewOpen(false);
-            setCommunityRequestsOpen(false);
-            setJudgeMenuOpen((o) => !o);
-          }}
-          onToggleZoning={() => {
-            soundEngine.playClick();
-            setZoningOverlay((v) => !v);
-          }}
-          onOpenCommunityRequests={() => {
-            soundEngine.playClick();
-            setOverviewOpen(false);
-            setJudgeMenuOpen(false);
-            setCommunityRequestsOpen((o) => !o);
-          }}
-          onToggleOverview={() => {
-            soundEngine.playClick();
-            setCommunityRequestsOpen(false);
-            setJudgeMenuOpen(false);
-            setOverviewOpen((o) => !o);
-          }}
-          onAdvanceDay={handleAdvanceDay}
-          onOpenAlertOverview={() => {
-            soundEngine.playClick();
-            setCommunityRequestsOpen(false);
-            setJudgeMenuOpen(false);
-            setOverviewOpen(true);
-          }}
-          stopCanvasPropagation={stopCanvasPropagation}
-        />
-
-        {/* Judge Showcase Preview Banner */}
-        {judgePreviewTier !== null && (
-          <div
-            onPointerDown={stopCanvasPropagation}
-            onPointerUp={stopCanvasPropagation}
-            onWheel={stopCanvasPropagation}
-            className="pointer-events-auto mx-auto mt-1 w-fit flex items-center gap-3 rounded-xl border border-amber-300/45 bg-amber-950/95 backdrop-blur-xl px-3.5 py-1.5 text-xs text-amber-100 shadow-lg"
-          >
-            <span>
-              <strong>Showcase Preview: Tier {judgePreviewTier}</strong> · Your saved town is safely
-              preserved
-            </span>
-            <button
-              type="button"
-              onClick={handleExitJudgePreview}
-              className="rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-semibold px-2.5 py-1 text-[11px]"
-            >
-              Exit Showcase
-            </button>
-          </div>
-        )}
-
-        {/* Day 1 Gentle Onboarding Strip */}
-        {judgePreviewTier === null &&
-          !onboardingBannerDismissed &&
-          activeRegion.dayCount === 1 &&
-          activeRegion.chronicle.length === 0 && (
-            <div
-              onPointerDown={stopCanvasPropagation}
-              onPointerUp={stopCanvasPropagation}
-              onWheel={stopCanvasPropagation}
-              className="pointer-events-auto mx-auto mt-1 w-fit max-w-[calc(100vw-24px)] flex flex-wrap items-center gap-2.5 rounded-xl border border-white/20 bg-slate-950/90 backdrop-blur-xl px-3.5 py-1.5 text-[11px] text-stone-100 shadow-lg"
-            >
-              <span>
-                Grow your town: <strong>Earn</strong> daily revenue, <strong>Invest</strong> below,
-                and <strong>Expand</strong> parcels.
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  soundEngine.playClick();
-                  setJudgeMenuOpen(true);
-                }}
-                className="text-amber-300 hover:text-amber-200 font-semibold underline"
-              >
-                Open 1-Minute Guide
-              </button>
-              <button
-                type="button"
-                onClick={() => setOnboardingBannerDismissed(true)}
-                className="text-stone-300 hover:text-white"
-              >
-                Dismiss
-              </button>
-            </div>
-          )}
-
-        {/* Contextual Parcel Drawer (appears only when player selects a parcel) */}
-        {inspectedBlock ? (
-          <ParcelDrawer
-            region={activeRegion}
-            block={inspectedBlock}
-            selectedBlueprint={selectedBlueprint}
-            openContracts={openContracts}
-            onSelectBlueprint={setSelectedBlueprint}
-            onBuild={handleBuildFacility}
-            onUpgrade={handleUpgradeFacility}
-            onRepair={handleRepairParcel}
-            onDemolish={handleDemolishParcel}
-            onCompleteContract={handleCompleteContract}
-            onFocusParcel={handleFocusParcel}
-            onOpenCommunityRequests={handleOpenCommunityRequests}
-            onClose={() => setSelectedBlock(null)}
-            stopCanvasPropagation={stopCanvasPropagation}
-          />
-        ) : (
-          <div
-            onPointerDown={stopCanvasPropagation}
-            onPointerUp={stopCanvasPropagation}
-            onWheel={stopCanvasPropagation}
-            className="pointer-events-auto absolute bottom-3 left-3 flex items-center gap-3 rounded-xl bg-slate-950/90 backdrop-blur-xl border border-white/20 px-3 py-2 text-xs text-stone-200 shadow-lg"
-          >
-            <span>Click any parcel to inspect or build</span>
-            <button
-              type="button"
-              onClick={() => handleSelectVacantPlot()}
-              className="text-sky-300 hover:text-sky-200 font-semibold whitespace-nowrap"
-            >
-              Find Open Plot
-            </button>
-          </div>
-        )}
-
-        {/* Restructured Tycoon Notifications */}
-        <HudNotifications
-          items={notifications}
-          onDismiss={(id) =>
-            setNotifications((prev) => prev.filter((item) => item.id !== id))
-          }
-          stopCanvasPropagation={stopCanvasPropagation}
-        />
-
-        {/* Camera Zoom Controls */}
+      {/* Title Screen Overlay (Live 3D Town Tour Backdrop) */}
+      {!hasEnteredTown && (
         <div
           onPointerDown={stopCanvasPropagation}
           onPointerUp={stopCanvasPropagation}
           onWheel={stopCanvasPropagation}
-          className="pointer-events-auto absolute bottom-3 right-3 flex items-center gap-2"
+          className="fixed inset-0 z-40 flex flex-col justify-between p-6 sm:p-10 bg-black/35"
         >
-          <div className="flex items-center rounded-xl bg-slate-950/90 backdrop-blur-xl border border-white/20 p-1 shadow-lg">
-            <button
-              type="button"
-              onClick={() => worldCtrlRef.current?.adjustZoom(-16)}
-              className="p-1.5 rounded-lg text-stone-200 hover:text-white hover:bg-white/15 transition"
-              title="Zoom in"
-              aria-label="Zoom in"
-            >
-              <Plus className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => worldCtrlRef.current?.adjustZoom(16)}
-              className="p-1.5 rounded-lg text-stone-200 hover:text-white hover:bg-white/15 transition"
-              title="Zoom out"
-              aria-label="Zoom out"
-            >
-              <Minus className="w-3.5 h-3.5" />
-            </button>
+          <div className="max-w-md rounded-2xl bg-[#0F1E24]/95 border border-white/15 p-6 sm:p-7 shadow-2xl space-y-4">
+            <div className="flex items-center gap-3">
+              <svg
+                viewBox="0 0 40 40"
+                className="w-10 h-10 shrink-0"
+                aria-hidden="true"
+              >
+                <rect width="40" height="40" rx="10" fill="#234F3E" />
+                <path
+                  d="M20 8C14.5 11.5 11.5 17 12.5 23C13.5 28 17.2 31 20 31C22.8 31 26.5 28 27.5 23C28.5 17 25.5 11.5 20 8Z"
+                  fill="#76C876"
+                />
+                <path
+                  d="M20 13V32M20 20L24.5 16.5M20 24L15.5 20.5"
+                  stroke="#F6F3EB"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                />
+              </svg>
+              <div>
+                <h1 className="font-display text-3xl font-bold tracking-tight text-[#F6F3EB]">
+                  Newleaf
+                </h1>
+                <p className="text-xs text-amber-200 font-medium">
+                  A Little Town, A Big Future
+                </p>
+              </div>
+            </div>
+
+            <p className="text-sm text-stone-200 leading-relaxed">
+              Turn a quiet green square into a lively neighborhood. Place homes and shops, earn continuous income, ask your AI Town Planner for advice, and watch your town grow block by block.
+            </p>
+
+            <div className="flex flex-wrap items-center gap-3 pt-1">
+              <button
+                type="button"
+                data-start="true"
+                onClick={handleStartTown}
+                className="px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-sm shadow-lg transition"
+              >
+                Enter Town
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  handleStartTown();
+                  setGuideOpen(true);
+                }}
+                className="px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 text-stone-100 font-medium text-sm transition"
+              >
+                How to Play
+              </button>
+            </div>
+          </div>
+
+          <div className="text-xs text-[#F6F3EB] font-medium drop-shadow">
+            Click plots to build · Drag or WASD to explore · Scroll to zoom · Press Enter to start
           </div>
         </div>
+      )}
 
-      </div>
+      {/* Playing HUD Layer */}
+      {hasEnteredTown && (
+        <div className="pointer-events-none absolute inset-0 z-20">
+          <TopHudBar
+            region={activeRegion}
+            alerts={cityAlerts}
+            activeRequestCount={displaySave.requests.active.length}
+            readyRequestCount={readyRequestCount}
+            simSpeed={simSpeed}
+            zoningOverlay={zoningOverlay}
+            plannerOpen={plannerOpen}
+            requestsOpen={requestsOpen}
+            overviewOpen={overviewOpen}
+            guideOpen={guideOpen}
+            journalOpen={journalOpen}
+            sfxMuted={sfxMuted}
+            onChangeSimSpeed={(speed) => {
+              soundEngine.playClick();
+              setSimSpeed(speed);
+            }}
+            onToggleMute={() => setSfxMuted(soundEngine.toggleMute())}
+            onToggleGuide={() => {
+              soundEngine.playClick();
+              setPlannerOpen(false);
+              setRequestsOpen(false);
+              setOverviewOpen(false);
+              setJournalOpen(false);
+              setGuideOpen((o) => !o);
+            }}
+            onTogglePlots={() => {
+              soundEngine.playClick();
+              setZoningOverlay((v) => !v);
+            }}
+            onTogglePlanner={() => {
+              soundEngine.playClick();
+              setRequestsOpen(false);
+              setOverviewOpen(false);
+              setJournalOpen(false);
+              setGuideOpen(false);
+              setPlannerOpen((o) => !o);
+            }}
+            onToggleRequests={() => {
+              soundEngine.playClick();
+              setPlannerOpen(false);
+              setOverviewOpen(false);
+              setJournalOpen(false);
+              setGuideOpen(false);
+              setRequestsOpen((o) => !o);
+            }}
+            onToggleTownHall={() => {
+              soundEngine.playClick();
+              setPlannerOpen(false);
+              setRequestsOpen(false);
+              setJournalOpen(false);
+              setGuideOpen(false);
+              setOverviewOpen((o) => !o);
+            }}
+            onToggleJournal={() => {
+              soundEngine.playClick();
+              setPlannerOpen(false);
+              setRequestsOpen(false);
+              setOverviewOpen(false);
+              setGuideOpen(false);
+              setJournalOpen((o) => !o);
+            }}
+            onOpenAlertOverview={() => {
+              soundEngine.playClick();
+              setPlannerOpen(false);
+              setRequestsOpen(false);
+              setJournalOpen(false);
+              setGuideOpen(false);
+              setOverviewOpen(true);
+            }}
+            stopCanvasPropagation={stopCanvasPropagation}
+          />
 
-      {/* Judge Guide & 4-Tier Non-Destructive Showcase Menu */}
-      {judgeMenuOpen && (
+          {/* Level Showcase Preview Banner */}
+          {previewTier !== null && (
+            <div
+              onPointerDown={stopCanvasPropagation}
+              onPointerUp={stopCanvasPropagation}
+              onWheel={stopCanvasPropagation}
+              data-testid="showcase-preview-banner"
+              className="pointer-events-auto mx-auto mt-1 w-fit flex items-center gap-3 rounded-xl border border-amber-300/45 bg-[#1B2B25]/95 px-3.5 py-1.5 text-xs text-amber-100 shadow-lg"
+            >
+              <span>
+                <strong>Town Preview: Level {previewTier}</strong> · Your saved town is safe
+              </span>
+              <button
+                type="button"
+                data-testid="exit-showcase-btn"
+                onClick={handleExitPresetPreview}
+                className="rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-semibold px-2.5 py-1 text-[11px]"
+              >
+                Return to My Town
+              </button>
+            </div>
+          )}
+
+          {/* Contextual Plot Drawer */}
+          {inspectedBlock ? (
+            <div className={plannerOpen || requestsOpen ? "hidden md:block" : ""}>
+              <ParcelDrawer
+                region={activeRegion}
+                block={inspectedBlock}
+                selectedBlueprint={selectedBlueprint}
+                openContracts={openContracts}
+                onSelectBlueprint={setSelectedBlueprint}
+                onHoverBlueprint={setHoveredBlueprint}
+                onBuild={handleBuildFacility}
+                onUpgrade={handleUpgradeFacility}
+                onRepair={handleRepairParcel}
+                onDemolish={handleDemolishParcel}
+                onCompleteContract={handleCompleteContract}
+                onFocusParcel={handleFocusParcel}
+                onClose={() => setSelectedBlock(null)}
+                stopCanvasPropagation={stopCanvasPropagation}
+              />
+            </div>
+          ) : (
+            <div
+              onPointerDown={stopCanvasPropagation}
+              onPointerUp={stopCanvasPropagation}
+              onWheel={stopCanvasPropagation}
+              className="pointer-events-auto absolute bottom-3 left-3 flex items-center gap-3 rounded-xl bg-[#0F1E24]/95 border border-white/15 px-3 py-2 text-xs text-stone-200 shadow-lg"
+            >
+              <span className="hidden sm:inline">Click any plot to build or inspect</span>
+              <button
+                type="button"
+                data-testid="find-open-plot-btn"
+                onClick={() => handleSelectVacantPlot()}
+                className="text-emerald-300 hover:text-emerald-200 font-semibold whitespace-nowrap"
+              >
+                Find Open Plot
+              </button>
+            </div>
+          )}
+
+          {/* Notifications */}
+          <HudNotifications
+            items={notifications}
+            onDismiss={(id) =>
+              setNotifications((prev) => prev.filter((item) => item.id !== id))
+            }
+            stopCanvasPropagation={stopCanvasPropagation}
+          />
+
+          {/* Camera Zoom Controls */}
+          <div
+            onPointerDown={stopCanvasPropagation}
+            onPointerUp={stopCanvasPropagation}
+            onWheel={stopCanvasPropagation}
+            className="pointer-events-auto absolute bottom-3 right-3 flex items-center gap-2"
+          >
+            <div className="flex items-center rounded-xl bg-[#0F1E24]/95 border border-white/15 p-1 shadow-lg">
+              <button
+                type="button"
+                onClick={() => worldCtrlRef.current?.adjustZoom(-16)}
+                className="p-1.5 rounded-lg text-stone-200 hover:text-white hover:bg-white/15 transition"
+                title="Zoom in"
+                aria-label="Zoom in"
+              >
+                <Plus className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => worldCtrlRef.current?.adjustZoom(16)}
+                className="p-1.5 rounded-lg text-stone-200 hover:text-white hover:bg-white/15 transition"
+                title="Zoom out"
+                aria-label="Zoom out"
+              >
+                <Minus className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+
+          {/* Newleaf Town Planner Advisory Drawer */}
+          {plannerOpen && (
+            <TownPlannerDrawer
+              region={activeRegion}
+              aiConfigured={plannerAiConfigured}
+              loading={plannerLoading}
+              lastSource={plannerSource}
+              fallbackBanner={plannerFallbackBanner}
+              errorMessage={plannerError}
+              diagnosis={plannerDiagnosis}
+              recommendations={plannerRecommendations}
+              lastQuestion={plannerLastQuestion}
+              onAskQuestion={(q) => void handleAskPlanner(q)}
+              onClose={() => setPlannerOpen(false)}
+              stopCanvasPropagation={stopCanvasPropagation}
+            />
+          )}
+
+          {/* Community Requests Drawer */}
+          {requestsOpen && (
+            <CommunityRequestsDrawer
+              region={activeRegion}
+              requestState={displaySave.requests}
+              loading={loadingRequests}
+              errorMessage={requestsError}
+              retryAfterSec={requestsRetryAfterSec}
+              onAskResidents={() => void handleAskResidents()}
+              onClaimRequest={handleClaimRequest}
+              onFocusVacantPlot={(fac) => {
+                setRequestsOpen(false);
+                handleSelectVacantPlot(fac);
+              }}
+              onClose={() => setRequestsOpen(false)}
+              stopCanvasPropagation={stopCanvasPropagation}
+            />
+          )}
+        </div>
+      )}
+
+      {/* Town Guide & Level 1-4 Showcase */}
+      {guideOpen && (
         <JudgeMenuModal
-          activeJudgeTier={judgePreviewTier}
-          onSelectJudgeTier={handleSelectJudgeTier}
-          onSelectCrisisDemo={handleSelectJudgeCrisisDemo}
-          onExitJudgePreview={handleExitJudgePreview}
-          onClose={() => setJudgeMenuOpen(false)}
+          activeTier={previewTier}
+          onSelectPresetTier={handleSelectPresetTier}
+          onExitPresetPreview={handleExitPresetPreview}
+          onClose={() => setGuideOpen(false)}
           stopCanvasPropagation={stopCanvasPropagation}
         />
       )}
 
-      {/* City Overview Modal */}
+      {/* Town Hall Modal */}
       {overviewOpen && (
         <CityOverviewModal
           save={displaySave}
@@ -736,17 +1077,14 @@ export function App() {
         />
       )}
 
-      {/* Community Requests replaces the former War Room interface */}
-      {communityRequestsOpen && judgePreviewTier === null && (
-        <CommunityRequestsPanel
+      {/* Town Journal Modal */}
+      {journalOpen && (
+        <ChronicleModal
           region={activeRegion}
-          onReward={handleCommunityReward}
-          onClose={() => setCommunityRequestsOpen(false)}
+          onClose={() => setJournalOpen(false)}
           stopCanvasPropagation={stopCanvasPropagation}
         />
       )}
-
-
     </div>
   );
 }

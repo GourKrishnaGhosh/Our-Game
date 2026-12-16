@@ -4,18 +4,6 @@
 
 @layer base {
   body {
-    @apply bg-slate-950 text-stone-100 antialiased;
-    font-family: "Nunito", "Inter", ui-sans-serif, system-ui, sans-serif;
-    background-image:
-      radial-gradient(circle at 14% 0%, rgba(52, 211, 153, 0.12), transparent 34%),
-      radial-gradient(circle at 88% 8%, rgba(125, 211, 252, 0.08), transparent 30%);
-    background-attachment: fixed;
-  }
-
-  button,
-  input,
-  select,
-  textarea {
-    font: inherit;
+    @apply bg-[#0F1E24] text-[#F6F3EB] font-sans antialiased selection:bg-emerald-500/30 selection:text-white;
   }
 }

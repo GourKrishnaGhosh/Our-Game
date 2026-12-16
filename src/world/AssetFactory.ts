@@ -1933,7 +1933,7 @@ function addFacadeTrim(
     };
 
     addPanel(new THREE.BoxGeometry(width + 0.18, height + 0.18, 0.14), mats.stuccoCream, 0, 0, 0);
-    addPanel(new THREE.BoxGeometry(width, height, 0.075), mats.glassWindow, 0, 0, 0.075);
+    addPanel(new THREE.BoxGeometry(width, height, 0.075), isShop || h < 6.4 ? mats.warmWindowGlow : mats.glassWindow, 0, 0, 0.075);
     addPanel(new THREE.BoxGeometry(0.045, height, 0.09), mats.stuccoSand, 0, 0, 0.13);
     addPanel(new THREE.BoxGeometry(width + 0.24, 0.1, 0.25), mats.slateRoof, 0, -height / 2 - 0.1, 0.08);
   };
@@ -2012,8 +2012,6 @@ function addFacadeTrim(
 export type TownBuildingArchetype =
   | "house_stucco"
   | "house_brick"
-  | "house_cottage"
-  | "house_modern"
   | "brick_tall"
   | "flat_block"
   | "shop_awning"
@@ -2031,8 +2029,6 @@ export function buildTownBuilding(
   const fallback = new THREE.Group();
 
   const isTallBrick = archetype === "brick_tall";
-  const isCottage = archetype === "house_cottage";
-  const isModern = archetype === "house_modern";
   const isFlatBlock = archetype === "flat_block";
   const isShop = archetype === "shop_awning";
   const isCivic = archetype === "civic_hall";
@@ -2047,11 +2043,7 @@ export function buildTownBuilding(
           ? 10.2
           : isFlatBlock
             ? 9.2
-            : isModern
-              ? 8.4 + rand() * 0.7
-              : isCottage
-                ? 7.1 + rand() * 0.9
-                : 7.4 + rand() * 1.8) * scaleMult;
+            : 7.4 + rand() * 1.8) * scaleMult;
   const d =
     (isCivic
       ? 9.4
@@ -2061,11 +2053,7 @@ export function buildTownBuilding(
           ? 8.6
           : isFlatBlock
             ? 8.0
-            : isModern
-              ? 7.2 + rand() * 0.5
-              : isCottage
-                ? 6.3 + rand() * 0.6
-                : 6.8 + rand() * 1.5) * scaleMult;
+            : 6.8 + rand() * 1.5) * scaleMult;
   const h =
     (isCivic
       ? 7.8 + rand() * 2.0
@@ -2075,18 +2063,12 @@ export function buildTownBuilding(
           ? 5.9
           : isFlatBlock
             ? 3.9 + rand() * 1.8
-            : isModern
-              ? 5.0 + rand() * 0.55
-              : isCottage
-                ? 4.2 + rand() * 0.5
-                : 3.7 + rand() * 2.0) * scaleMult;
+            : 3.7 + rand() * 2.0) * scaleMult;
 
   const wallMat =
     archetype === "house_brick" || isTallBrick
       ? mats.brickWarm
-      : isCottage
-        ? mats.stuccoSand
-        : isCivic
+      : isCivic
         ? mats.stuccoSand
         : isLuxuryVilla
           ? mats.stuccoCream
@@ -2096,7 +2078,16 @@ export function buildTownBuilding(
               : mats.sidewalkConcrete
             : mats.stuccoCream;
 
-  const roofMat = isModern ? mats.slateRoof : mats.brickTerracotta;
+  const roofChoices = [
+    mats.brickTerracotta,
+    mats.roofSage,
+    mats.roofSlateBlue,
+    mats.roofCedar,
+  ];
+  const roofMat =
+    isTallBrick || isCivic
+      ? mats.slateRoof
+      : roofChoices[Math.abs(Math.floor(seed)) % roofChoices.length];
   const roofSlopeH = (1.15 + rand() * 0.45) * scaleMult;
 
   const bodyHeight = isLuxuryVilla ? h * 0.62 : h;
@@ -2218,7 +2209,7 @@ export function buildTownBuilding(
     fallback.add(roofPlant);
   }
 
-  if (isFlatBlock || isLuxuryVilla || isModern) {
+  if (isFlatBlock || isLuxuryVilla) {
     const parapet = new THREE.Mesh(
       new THREE.BoxGeometry(w + 0.28, 0.3, d + 0.28),
       isLuxuryVilla ? mats.slateRoof : mats.sidewalkConcrete
@@ -2227,91 +2218,145 @@ export function buildTownBuilding(
     fallback.add(parapet);
   } else {
     addPitchedRoof(fallback, w + 0.36, d + 0.36, roofSlopeH, h, roofMat);
+    // Warm chimney & cozy front dormer window on residential pitched roofs
+    if (archetype === "house_stucco" || archetype === "house_brick") {
+      const chimney = new THREE.Mesh(
+        new THREE.BoxGeometry(0.62 * scaleMult, 1.45 * scaleMult, 0.62 * scaleMult),
+        mats.brickWarm
+      );
+      chimney.position.set(-w * 0.26, h + roofSlopeH * 0.65, -d * 0.18);
+      fallback.add(chimney);
+
+      const dormerBody = new THREE.Mesh(
+        new THREE.BoxGeometry(1.45 * scaleMult, 0.92 * scaleMult, 1.25 * scaleMult),
+        mats.stuccoCream
+      );
+      dormerBody.position.set(w * 0.08, h + roofSlopeH * 0.42, d * 0.22);
+      fallback.add(dormerBody);
+
+      const dormerWindow = new THREE.Mesh(
+        new THREE.BoxGeometry(0.75 * scaleMult, 0.56 * scaleMult, 0.12 * scaleMult),
+        mats.warmWindowGlow
+      );
+      dormerWindow.position.set(w * 0.08, h + roofSlopeH * 0.42, d * 0.22 + 0.64 * scaleMult);
+      fallback.add(dormerWindow);
+
+      const dormerRoof = new THREE.Mesh(
+        new THREE.ConeGeometry(1.06 * scaleMult, 0.64 * scaleMult, 4),
+        roofMat
+      );
+      dormerRoof.rotation.y = Math.PI / 4;
+      dormerRoof.position.set(w * 0.08, h + roofSlopeH * 0.42 + 0.72 * scaleMult, d * 0.22);
+      fallback.add(dormerRoof);
+    }
+  }
+
+  if (archetype === "house_stucco" || archetype === "house_brick") {
+    [-w * 0.27, w * 0.27].forEach((fx, idx) => {
+      const planter = new THREE.Mesh(
+        new THREE.BoxGeometry(0.95 * scaleMult, 0.22 * scaleMult, 0.32 * scaleMult),
+        mats.woodTimber
+      );
+      planter.position.set(fx, h * 0.28, d / 2 + 0.22);
+      fallback.add(planter);
+
+      const bloom = new THREE.Mesh(
+        new THREE.BoxGeometry(0.84 * scaleMult, 0.18 * scaleMult, 0.24 * scaleMult),
+        idx % 2 === 0 ? mats.flowerRose : mats.flowerMarigold
+      );
+      bloom.position.set(fx, h * 0.28 + 0.14 * scaleMult, d / 2 + 0.22);
+      fallback.add(bloom);
+    });
   }
 
   if (isShop) {
     const awning = new THREE.Mesh(
       new THREE.BoxGeometry(w * 0.68, 0.16, 1.1),
-      roofMat
+      seed % 2 === 0 ? mats.busLaneTeal : roofMat
     );
     awning.position.set(0, 1.9 * scaleMult, d / 2 + 0.48);
     awning.rotation.x = 0.22;
     fallback.add(awning);
   }
 
-  if (isCottage) {
-    // A welcoming front porch and chimney make starter cottages distinct from the other homes.
-    const porchRoof = new THREE.Mesh(
-      new THREE.BoxGeometry(w * 0.52, 0.16, 1.45),
-      mats.woodTimber
-    );
-    porchRoof.position.set(0, 2.55 * scaleMult, d / 2 + 0.62);
-    fallback.add(porchRoof);
-
-    [-1.55, 1.55].forEach((x) => {
-      const porchPost = new THREE.Mesh(
-        new THREE.BoxGeometry(0.14, 2.25 * scaleMult, 0.14),
-        mats.stuccoCream
-      );
-      porchPost.position.set(x * scaleMult, 1.22 * scaleMult, d / 2 + 1.15 * scaleMult);
-      fallback.add(porchPost);
-    });
-
-    const chimney = new THREE.Mesh(
-      new THREE.BoxGeometry(0.72 * scaleMult, 1.45 * scaleMult, 0.72 * scaleMult),
-      mats.brickWarm
-    );
-    chimney.position.set(w * 0.3, h + 0.48 * scaleMult, -d * 0.16);
-    fallback.add(chimney);
-
-    [-1.9, 1.9].forEach((x) => {
-      const flowerBox = new THREE.Mesh(
-        new THREE.BoxGeometry(1.05 * scaleMult, 0.22 * scaleMult, 0.34 * scaleMult),
-        mats.woodTimber
-      );
-      flowerBox.position.set(x * scaleMult, 1.35 * scaleMult, d / 2 + 0.2 * scaleMult);
-      fallback.add(flowerBox);
-      const flowers = buildShrubCluster(mats, seed + Math.round((x + 3) * 10));
-      flowers.scale.set(0.34 * scaleMult, 0.3 * scaleMult, 0.3 * scaleMult);
-      flowers.position.set(x * scaleMult, 1.48 * scaleMult, d / 2 + 0.2 * scaleMult);
-      fallback.add(flowers);
-    });
-  }
-
-  if (isModern) {
-    // A clean flat-roof silhouette with a timber feature wall adds a second modern home style.
-    const featureWall = new THREE.Mesh(
-      new THREE.BoxGeometry(w * 0.22, h * 0.74, 0.16),
-      mats.woodTimber
-    );
-    featureWall.position.set(w * 0.34, h * 0.49, d / 2 + 0.12);
-    fallback.add(featureWall);
-
-    const balconyCanopy = new THREE.Mesh(
-      new THREE.BoxGeometry(w * 0.42, 0.16, 1.05),
-      mats.slateRoof
-    );
-    balconyCanopy.position.set(-w * 0.2, h * 0.72, d / 2 + 0.5);
-    fallback.add(balconyCanopy);
-
-    const planter = new THREE.Mesh(
-      new THREE.BoxGeometry(1.8, 0.34, 0.62),
-      mats.plazaStone
-    );
-    planter.position.set(-w * 0.2, h * 0.28, d / 2 + 0.58);
-    fallback.add(planter);
-    const planterGreenery = buildShrubCluster(mats, seed + 127);
-    planterGreenery.scale.set(0.65, 0.45, 0.55);
-    planterGreenery.position.set(-w * 0.2, h * 0.48, d / 2 + 0.58);
-    fallback.add(planterGreenery);
-  }
-
   group.add(fallback);
 
-  // Keep the upgraded procedural architecture visible. Legacy blockout GLBs
-  // would otherwise hide these improved facade and roof details on successful load.
-
   return shadowMesh(group);
+}
+
+export function buildFlowerBed(mats: StylizedMaterialSet, seed = 1): THREE.Group {
+  const g = new THREE.Group();
+  const box = new THREE.Mesh(new THREE.BoxGeometry(2.5, 0.26, 0.9), mats.woodTimber);
+  box.position.y = 0.13;
+  g.add(box);
+
+  const soil = new THREE.Mesh(new THREE.BoxGeometry(2.26, 0.12, 0.68), mats.hedgeGreen);
+  soil.position.y = 0.24;
+  g.add(soil);
+
+  for (let i = -2; i <= 2; i++) {
+    const mat = (i + seed) % 2 === 0 ? mats.flowerRose : mats.flowerMarigold;
+    const bloom = new THREE.Mesh(new THREE.DodecahedronGeometry(0.18, 0), mat);
+    bloom.position.set(i * 0.44, 0.38, (i % 2) * 0.08);
+    g.add(bloom);
+  }
+  return shadowMesh(g);
+}
+
+export function buildGardenHedge(mats: StylizedMaterialSet, length = 3.2): THREE.Group {
+  const g = new THREE.Group();
+  const hedge = new THREE.Mesh(new THREE.BoxGeometry(length, 0.68, 0.56), mats.hedgeGreen);
+  hedge.position.y = 0.34;
+  g.add(hedge);
+  return shadowMesh(g);
+}
+
+export function buildPlaygroundSet(mats: StylizedMaterialSet): THREE.Group {
+  const g = new THREE.Group();
+  const frameA = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.09, 2.1, 8), mats.metalSteel);
+  frameA.position.set(-1.1, 1.0, 0);
+  frameA.rotation.z = -0.18;
+  g.add(frameA);
+
+  const frameB = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.09, 2.1, 8), mats.metalSteel);
+  frameB.position.set(1.1, 1.0, 0);
+  frameB.rotation.z = 0.18;
+  g.add(frameB);
+
+  const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 2.4, 8), mats.flowerMarigold);
+  bar.rotation.z = Math.PI / 2;
+  bar.position.set(0, 1.92, 0);
+  g.add(bar);
+
+  [-0.45, 0.45].forEach((sx) => {
+    const seat = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.08, 0.32), mats.brickTerracotta);
+    seat.position.set(sx, 0.65, 0);
+    g.add(seat);
+  });
+
+  // Mini slide beside the swings
+  const slideRamp = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.1, 2.0), mats.roofSlateBlue);
+  slideRamp.position.set(2.3, 0.85, 0.4);
+  slideRamp.rotation.x = 0.55;
+  g.add(slideRamp);
+
+  const slideTower = new THREE.Mesh(new THREE.BoxGeometry(0.8, 1.4, 0.8), mats.woodTimber);
+  slideTower.position.set(2.3, 0.7, -0.45);
+  g.add(slideTower);
+
+  return shadowMesh(g);
+}
+
+export function buildTownPond(mats: StylizedMaterialSet, radius = 2.6): THREE.Group {
+  const g = new THREE.Group();
+  const rim = new THREE.Mesh(new THREE.CylinderGeometry(radius + 0.35, radius + 0.45, 0.24, 20), mats.plazaStone);
+  rim.position.y = 0.12;
+  g.add(rim);
+
+  const water = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, 0.28, 20), mats.waterFountain);
+  water.position.y = 0.15;
+  g.add(water);
+  return shadowMesh(g);
 }
 
 export function buildParkBench(mats: StylizedMaterialSet): THREE.Group {
@@ -2370,9 +2415,82 @@ export function buildFacilityBuilding(
   g.add(parcelApron);
 
   switch (facility) {
+    case "road": {
+      const roadBed = new THREE.Mesh(
+        new THREE.BoxGeometry(19.2, 0.1, 19.2),
+        mats.asphaltRoad
+      );
+      roadBed.position.y = 0.08;
+      g.add(roadBed);
+
+      const stripeX = new THREE.Mesh(
+        new THREE.BoxGeometry(16.0, 0.12, 0.6),
+        mats.crosswalkStripe
+      );
+      stripeX.position.y = 0.09;
+      g.add(stripeX);
+
+      const stripeZ = new THREE.Mesh(
+        new THREE.BoxGeometry(0.6, 0.12, 16.0),
+        mats.crosswalkStripe
+      );
+      stripeZ.position.y = 0.09;
+      g.add(stripeZ);
+
+      const lamp = buildStreetLamp(mats);
+      lamp.position.set(6.2, 0.1, 6.2);
+      g.add(lamp);
+      break;
+    }
     case "housing": {
       if (facilityLevel >= 3) {
-        // The existing Level 3 residential upgrade becomes a luxury-villa enclave.
+        // Upscale European-inspired manor and grand courtyard estate (no high-rises).
+        const estateLawn = new THREE.Mesh(
+          new THREE.BoxGeometry(18.6, 0.12, 18.6),
+          mats.foliageOlive
+        );
+        estateLawn.position.y = 0.08;
+        g.add(estateLawn);
+
+        const villaA = buildTownBuilding("luxury_villa", mats, seed + 301, 0.72);
+        villaA.position.set(-4.8, 0.1, -4.6);
+        g.add(villaA);
+
+        const villaB = buildTownBuilding("luxury_villa", mats, seed + 337, 0.65);
+        villaB.position.set(4.8, 0.1, 4.6);
+        villaB.rotation.y = Math.PI;
+        g.add(villaB);
+
+        const courtyardFountain = buildStoneFountain(mats, tier);
+        courtyardFountain.scale.setScalar(0.65);
+        courtyardFountain.position.set(0, 0.1, 0);
+        g.add(courtyardFountain);
+
+        const pathA = new THREE.Mesh(
+          new THREE.BoxGeometry(1.6, 0.09, 4.2),
+          mats.plazaStone
+        );
+        pathA.position.set(-3.5, 0.13, -3.5);
+        pathA.rotation.y = -Math.PI / 4;
+        g.add(pathA);
+
+        const pathB = new THREE.Mesh(
+          new THREE.BoxGeometry(1.6, 0.09, 4.2),
+          mats.plazaStone
+        );
+        pathB.position.set(3.5, 0.13, 3.5);
+        pathB.rotation.y = -Math.PI / 4;
+        g.add(pathB);
+
+        const gardenTreeA = buildStylizedTree(mats, "metro", 0.82, seed + 353);
+        gardenTreeA.position.set(0, 0.1, -7.5);
+        g.add(gardenTreeA);
+
+        const gardenTreeB = buildStylizedTree(mats, "gold", 0.75, seed + 359);
+        gardenTreeB.position.set(7.5, 0.1, 0);
+        g.add(gardenTreeB);
+      } else if (facilityLevel >= 2) {
+        // Level 3 luxury-villa enclave.
         const estateLawn = new THREE.Mesh(
           new THREE.BoxGeometry(18.6, 0.12, 18.6),
           mats.foliageOlive
@@ -2389,7 +2507,6 @@ export function buildFacilityBuilding(
         villaB.rotation.y = Math.PI;
         g.add(villaB);
 
-        // Shared pool, paved deck and connecting paths make the upgrade visibly premium.
         const poolDeck = new THREE.Mesh(
           new THREE.BoxGeometry(5.35, 0.18, 4.2),
           mats.plazaStone
@@ -2440,7 +2557,7 @@ export function buildFacilityBuilding(
           g.add(hedge);
         });
       } else if (tier >= 3) {
-        // Mature districts use courtyard apartments until a housing block reaches Level 3.
+        // Mature districts use courtyard apartments until reaching Metropolis high-rises.
         const yard = new THREE.Mesh(new THREE.BoxGeometry(17.8, 0.12, 17.8), mats.foliageOlive);
         yard.position.y = 0.08;
         g.add(yard);
@@ -2476,12 +2593,12 @@ export function buildFacilityBuilding(
         h1.rotation.y = Math.PI / 2;
         g.add(h1);
 
-        const h2 = buildTownBuilding("house_modern", mats, seed + 11, 0.8);
+        const h2 = buildTownBuilding(seed % 2 === 0 ? "house_brick" : "house_stucco", mats, seed + 11, 0.8);
         h2.position.set(5.2, 0.1, -3.8);
         h2.rotation.y = -Math.PI / 2;
         g.add(h2);
 
-        const h3 = buildTownBuilding("house_cottage", mats, seed + 29, 0.84);
+        const h3 = buildTownBuilding("house_stucco", mats, seed + 29, 0.84);
         h3.position.set(-4.8, 0.1, 4.8);
         h3.rotation.y = Math.PI / 2;
         g.add(h3);
@@ -2493,6 +2610,14 @@ export function buildFacilityBuilding(
         const t2 = buildStylizedTree(mats, "gold", 0.85, seed + 53);
         t2.position.set(2.4, 0.1, 6.2);
         g.add(t2);
+
+        const yardFlowers = buildFlowerBed(mats, seed + 67);
+        yardFlowers.position.set(4.5, 0.12, 1.6);
+        g.add(yardFlowers);
+
+        const frontHedge = buildGardenHedge(mats, 3.6);
+        frontHedge.position.set(-5.0, 0.12, 8.6);
+        g.add(frontHedge);
       }
 
       if (facilityLevel === 2) {
@@ -2507,54 +2632,116 @@ export function buildFacilityBuilding(
       break;
     }
     case "market": {
-      // Corner neighborhood market terrace with 2 shopfronts, stalls & trees
-      const plaza = new THREE.Mesh(new THREE.BoxGeometry(18.8, 0.12, 18.8), mats.plazaStone);
-      plaza.position.y = 0.08;
-      g.add(plaza);
+      if (facilityLevel >= 3 && tier >= 3) {
+        // Bustling City & Metropolis commercial glass tower above lively street-level market arcade
+        const plaza = new THREE.Mesh(new THREE.BoxGeometry(18.8, 0.12, 18.8), mats.plazaStone);
+        plaza.position.y = 0.08;
+        g.add(plaza);
 
-      const shopA = buildTownBuilding("shop_awning", mats, seed + 7, 0.92);
-      shopA.position.set(-4.5, 0.1, -4.0);
-      g.add(shopA);
+        const podium = new THREE.Mesh(new THREE.BoxGeometry(15.2, 3.2, 14.4), mats.stuccoCream);
+        podium.position.set(0, 1.7, 0);
+        g.add(podium);
 
-      const shopB = buildTownBuilding("shop_awning", mats, seed + 23, 0.82);
-      shopB.position.set(4.8, 0.1, -3.2);
-      shopB.rotation.y = -Math.PI / 2;
-      g.add(shopB);
+        const retailAwning = new THREE.Mesh(
+          new THREE.BoxGeometry(15.6, 0.25, 1.6),
+          mats.busLaneTeal
+        );
+        retailAwning.position.set(0, 2.5, 7.6);
+        retailAwning.rotation.x = 0.18;
+        g.add(retailAwning);
 
-      // Market stalls & umbrellas in front terrace
-      [
-        [-4.2, 4.5, mats.brickTerracotta],
-        [0.4, 5.2, mats.busLaneTeal],
-        [4.5, 4.4, mats.monumentBrass],
-      ].forEach(([sx, sz, canopyMat]) => {
-        const counter = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.85, 1.3), mats.woodTimber);
-        counter.position.set(sx as number, 0.52, sz as number);
-        g.add(counter);
+        const towerH = tier >= 4 ? 17.5 + rand() * 5.5 : 11.2 + rand() * 2.8;
+        const officeCore = new THREE.Mesh(
+          new THREE.BoxGeometry(9.6, towerH, 8.8),
+          mats.skylineGlass
+        );
+        officeCore.position.set(0, 3.3 + towerH / 2, -0.8);
+        g.add(officeCore);
 
-        const canopy = new THREE.Mesh(new THREE.ConeGeometry(1.7, 0.75, 6), canopyMat as THREE.Material);
-        canopy.position.set(sx as number, 1.85, sz as number);
-        g.add(canopy);
-      });
+        // Limestone corner ribs + brass horizontal mullions for crisp urban scale
+        [-4.7, 4.7].forEach((rx) => {
+          [-5.1, 3.5].forEach((rz) => {
+            const rib = new THREE.Mesh(
+              new THREE.BoxGeometry(0.55, towerH + 0.4, 0.55),
+              mats.stuccoCream
+            );
+            rib.position.set(rx, 3.3 + towerH / 2, rz);
+            g.add(rib);
+          });
+        });
+        const floorBands = Math.floor(towerH / 2.8);
+        for (let f = 0; f < floorBands; f++) {
+          const trim = new THREE.Mesh(
+            new THREE.BoxGeometry(9.86, 0.2, 9.06),
+            f % 2 === 0 ? mats.monumentBrass : mats.stuccoCream
+          );
+          trim.position.set(0, 4.8 + f * 2.7, -0.8);
+          g.add(trim);
+        }
 
-      const tree = buildStylizedTree(mats, "metro", 0.95, seed + 61);
-      tree.position.set(-7.2, 0.1, 6.8);
-      g.add(tree);
+        const crownSpire = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.18, 0.45, 3.2, 8),
+          mats.monumentBrass
+        );
+        crownSpire.position.set(0, 3.3 + towerH + 1.6, -0.8);
+        g.add(crownSpire);
 
-      if (facilityLevel >= 2) {
-        const arcade = new THREE.Mesh(new THREE.BoxGeometry(8.6, 2.8, 3.6), mats.glassTower);
-        arcade.position.set(0.5, 1.5, 0.4);
-        g.add(arcade);
-        const arcadeRoof = new THREE.Mesh(new THREE.BoxGeometry(9.2, 0.24, 4.2), mats.monumentBrass);
-        arcadeRoof.position.set(0.5, 3.0, 0.4);
-        g.add(arcadeRoof);
-      }
-      if (facilityLevel >= 3) {
-        const grandHall = buildTownBuilding("civic_hall", mats, seed + 97, 0.72);
-        grandHall.position.set(-4.4, 0.1, 4.8);
-        g.add(grandHall);
-        const signPost = new THREE.Mesh(new THREE.BoxGeometry(1.4, 3.8, 0.4), mats.monumentBrass);
-        signPost.position.set(6.8, 2.0, 5.4);
-        g.add(signPost);
+        const treeA = buildStylizedTree(mats, "metro", 0.9, seed + 88);
+        treeA.position.set(-7.6, 0.12, 7.6);
+        g.add(treeA);
+        const treeB = buildStylizedTree(mats, "gold", 0.85, seed + 89);
+        treeB.position.set(7.6, 0.12, 7.6);
+        g.add(treeB);
+      } else {
+        // Corner neighborhood market terrace with 2 shopfronts, stalls & trees
+        const plaza = new THREE.Mesh(new THREE.BoxGeometry(18.8, 0.12, 18.8), mats.plazaStone);
+        plaza.position.y = 0.08;
+        g.add(plaza);
+
+        const shopA = buildTownBuilding("shop_awning", mats, seed + 7, 0.92);
+        shopA.position.set(-4.5, 0.1, -4.0);
+        g.add(shopA);
+
+        const shopB = buildTownBuilding("shop_awning", mats, seed + 23, 0.82);
+        shopB.position.set(4.8, 0.1, -3.2);
+        shopB.rotation.y = -Math.PI / 2;
+        g.add(shopB);
+
+        // Market stalls & umbrellas in front terrace
+        [
+          [-4.2, 4.5, mats.brickTerracotta],
+          [0.4, 5.2, mats.busLaneTeal],
+          [4.5, 4.4, mats.monumentBrass],
+        ].forEach(([sx, sz, canopyMat]) => {
+          const counter = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.85, 1.3), mats.woodTimber);
+          counter.position.set(sx as number, 0.52, sz as number);
+          g.add(counter);
+
+          const canopy = new THREE.Mesh(new THREE.ConeGeometry(1.7, 0.75, 6), canopyMat as THREE.Material);
+          canopy.position.set(sx as number, 1.85, sz as number);
+          g.add(canopy);
+        });
+
+        const tree = buildStylizedTree(mats, "metro", 0.95, seed + 61);
+        tree.position.set(-7.2, 0.1, 6.8);
+        g.add(tree);
+
+        if (facilityLevel >= 2) {
+          const arcade = new THREE.Mesh(new THREE.BoxGeometry(8.6, 2.8, 3.6), mats.glassTower);
+          arcade.position.set(0.5, 1.5, 0.4);
+          g.add(arcade);
+          const arcadeRoof = new THREE.Mesh(new THREE.BoxGeometry(9.2, 0.24, 4.2), mats.monumentBrass);
+          arcadeRoof.position.set(0.5, 3.0, 0.4);
+          g.add(arcadeRoof);
+        }
+        if (facilityLevel >= 3) {
+          const grandHall = buildTownBuilding("civic_hall", mats, seed + 97, 0.72);
+          grandHall.position.set(-4.4, 0.1, 4.8);
+          g.add(grandHall);
+          const signPost = new THREE.Mesh(new THREE.BoxGeometry(1.4, 3.8, 0.4), mats.monumentBrass);
+          signPost.position.set(6.8, 2.0, 5.4);
+          g.add(signPost);
+        }
       }
       break;
     }
@@ -2661,24 +2848,28 @@ export function buildFacilityBuilding(
       helipad.position.set(-0.6, 9.6, -2.4);
       g.add(helipad);
 
-      const crossH = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.32, 0.72), mats.protestCrimson);
+      const crossH = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.32, 0.72), mats.clinicCrimson);
       crossH.position.set(-0.6, 9.75, -2.4);
       g.add(crossH);
-      const crossV = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.32, 2.4), mats.protestCrimson);
+      const crossV = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.32, 2.4), mats.clinicCrimson);
       crossV.position.set(-0.6, 9.75, -2.4);
       g.add(crossV);
 
       // Facade cross sign
-      const fCrossH = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.45, 0.22), mats.protestCrimson);
+      const fCrossH = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.45, 0.22), mats.clinicCrimson);
       fCrossH.position.set(-0.6, 6.2, 3.9);
       g.add(fCrossH);
-      const fCrossV = new THREE.Mesh(new THREE.BoxGeometry(0.45, 1.5, 0.22), mats.protestCrimson);
+      const fCrossV = new THREE.Mesh(new THREE.BoxGeometry(0.45, 1.5, 0.22), mats.clinicCrimson);
       fCrossV.position.set(-0.6, 6.2, 3.9);
       g.add(fCrossV);
 
       const tree = buildStylizedTree(mats, "metro", 1.0, seed + 13);
       tree.position.set(-7.5, 0.12, 6.4);
       g.add(tree);
+
+      const clinicFlowers = buildFlowerBed(mats, seed + 19);
+      clinicFlowers.position.set(-5.2, 0.12, 8.2);
+      g.add(clinicFlowers);
 
       if (facilityLevel >= 2) {
         const eastWing = new THREE.Mesh(new THREE.BoxGeometry(4.4, 5.4, 8.6), mats.clinicWhite);
@@ -2695,7 +2886,7 @@ export function buildFacilityBuilding(
         const topPad = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 2.6, 0.22, 24), mats.slateRoof);
         topPad.position.set(-0.6, 12.7, -2.4);
         g.add(topPad);
-        const beacon = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.4, 0.5, 12), mats.protestCrimson);
+        const beacon = new THREE.Mesh(new THREE.CylinderGeometry(0.4, 0.4, 0.5, 12), mats.clinicCrimson);
         beacon.position.set(-0.6, 13.0, -2.4);
         g.add(beacon);
       }
@@ -2919,12 +3110,25 @@ export function buildFacilityBuilding(
         g.add(tree);
       });
 
+      const playground = buildPlaygroundSet(mats);
+      playground.position.set(5.4, 0.14, -1.4);
+      playground.rotation.y = -Math.PI / 2;
+      g.add(playground);
+
+      const parkFlowersA = buildFlowerBed(mats, seed + 41);
+      parkFlowersA.position.set(-3.4, 0.14, 7.6);
+      g.add(parkFlowersA);
+
+      const parkFlowersB = buildFlowerBed(mats, seed + 43);
+      parkFlowersB.position.set(3.4, 0.14, -7.6);
+      g.add(parkFlowersB);
+
       if (facilityLevel >= 2) {
-        const pond = new THREE.Mesh(new THREE.CylinderGeometry(2.7, 2.8, 0.18, 20), mats.waterFountain);
-        pond.position.set(-4.2, 0.16, 0.2);
+        const pond = buildTownPond(mats, 2.7);
+        pond.position.set(-4.2, 0.12, 0.2);
         g.add(pond);
         const bench2 = buildParkBench(mats);
-        bench2.position.set(-3.4, 0.14, 3.4);
+        bench2.position.set(-3.4, 0.14, 3.6);
         bench2.rotation.y = Math.PI / 4;
         g.add(bench2);
       }
@@ -3123,4 +3327,21 @@ export function buildBuildingForBlock(
   const b = buildTownBuilding(arch, mats, cellSeed, 1);
   b.rotation.y = ((block.row + block.col) % 4) * (Math.PI / 2);
   return b;
+}
+
+export function buildPlacementGhost(
+  facility: Exclude<FacilityType, "none">,
+  mats: StylizedMaterialSet,
+  valid: boolean
+): THREE.Group {
+  const ghost = buildFacilityBuilding(facility, mats, 101, 1, false, 1);
+  const ghostMat = valid ? mats.previewValidMat : mats.previewInvalidMat;
+  ghost.traverse((child) => {
+    if (child instanceof THREE.Mesh) {
+      child.material = ghostMat;
+      child.castShadow = false;
+      child.receiveShadow = false;
+    }
+  });
+  return ghost;
 }

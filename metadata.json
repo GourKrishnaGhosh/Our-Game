@@ -1,6 +1,6 @@
 {
-  "name": "The War Room — Living City Simulator",
-  "description": "Build a living 3D town, diagnose real simulation problems, and make AI-assisted decisions with measurable consequences.",
+  "name": "Newleaf — A Little Town, A Big Future",
+  "description": "Build a charming 3D town, welcome new residents, grow daily income, and fulfill community requests.",
   "requestFramePermissions": [],
   "majorCapabilities": [
     "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"

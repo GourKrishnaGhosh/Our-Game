@@ -19,13 +19,13 @@ interface HudNotificationsProps {
 function toneClasses(tone: HudNotificationItem["tone"]): string {
   switch (tone) {
     case "positive":
-      return "border-emerald-400/45 bg-slate-950/95 text-emerald-100";
+      return "border-emerald-400/45 bg-[#0F1E24]/95 text-emerald-100";
     case "negative":
-      return "border-rose-400/50 bg-slate-950/95 text-rose-100";
+      return "border-rose-400/50 bg-[#0F1E24]/95 text-rose-100";
     case "warning":
-      return "border-amber-400/45 bg-slate-950/95 text-amber-100";
+      return "border-amber-400/45 bg-[#0F1E24]/95 text-amber-100";
     default:
-      return "border-white/20 bg-slate-950/95 text-stone-100";
+      return "border-white/20 bg-[#0F1E24]/95 text-stone-100";
   }
 }
 
@@ -57,13 +57,13 @@ export function HudNotifications({
       onPointerDown={stopCanvasPropagation}
       onPointerUp={stopCanvasPropagation}
       onWheel={stopCanvasPropagation}
-      className="pointer-events-auto fixed bottom-44 sm:bottom-32 lg:bottom-14 right-3 z-20 flex flex-col gap-2 w-[min(320px,calc(100vw-24px))] tabular-nums"
+      className="pointer-events-auto fixed bottom-36 sm:bottom-32 lg:bottom-20 left-1/2 -translate-x-1/2 z-30 flex flex-col gap-2 w-[min(340px,calc(100vw-24px))] tabular-nums"
       aria-live="polite"
     >
       {items.slice(-3).map((item) => (
         <div
           key={item.id}
-          className={`flex items-start justify-between gap-2.5 rounded-xl border backdrop-blur-xl px-3 py-2 text-xs shadow-xl ${toneClasses(item.tone)}`}
+          className={`flex items-start justify-between gap-2.5 rounded-xl border px-3 py-2 text-xs shadow-xl ${toneClasses(item.tone)}`}
         >
           <div className="flex items-start gap-2 min-w-0">
             <ToneIcon tone={item.tone} />
@@ -72,7 +72,7 @@ export function HudNotifications({
                 <span className="font-semibold leading-snug truncate">{item.title}</span>
                 {item.deltaText && (
                   <span
-                    className={`text-[11px] font-semibold shrink-0 ${
+                    className={`font-mono text-[11px] font-semibold shrink-0 ${
                       item.tone === "positive"
                         ? "text-emerald-300"
                         : item.tone === "negative"

@@ -9,8 +9,7 @@ export interface CityAlertItem {
 }
 
 /**
- * Computes up to 2 highest-priority city alerts for the minimal top HUD
- * directly from live simulation state.
+ * Computes up to 2 highest-priority town alerts directly from live simulation state.
  */
 export function deriveCityAlerts(
   region: CityRegionState,
@@ -28,62 +27,36 @@ export function deriveCityAlerts(
   const powerSurplus = services.powerSupply - services.powerDemand;
   const damagedCount = region.grid.filter((b) => b.unlocked && b.damaged).length;
 
-  if (region.recoveryTurnRequired) {
-    alerts.push({
-      id: "recovery_required",
-      severity: "critical",
-      label: "Recovery Turn",
-      detail: "Multiple core meters dropped below 25. Stabilize meters via Council before Synergy returns.",
-    });
-  }
   if (damagedCount > 0) {
     alerts.push({
       id: "damaged_facilities",
       severity: "critical",
-      label: `${damagedCount} Damaged`,
-      detail: `${damagedCount} ${damagedCount === 1 ? "facility is" : "facilities are"} running at 50% output until repaired.`,
+      label: `${damagedCount} Needs Repair`,
+      detail: `${damagedCount} ${damagedCount === 1 ? "building is" : "buildings are"} running at half output until repaired.`,
     });
   }
   if (powerSurplus < 0) {
     alerts.push({
       id: "power_deficit",
       severity: "critical",
-      label: "Power Shortage",
-      detail: `Grid is ${Math.abs(powerSurplus)} power short, reducing city income.`,
+      label: "Power Low",
+      detail: `Town is ${Math.abs(powerSurplus)} power short, reducing shop and workshop earnings.`,
     });
   }
   if (waterSurplus < 0) {
     alerts.push({
       id: "water_deficit",
       severity: "critical",
-      label: "Water Shortage",
-      detail: `Supply is ${Math.abs(waterSurplus)} water short, hurting health and growth.`,
+      label: "Water Low",
+      detail: `Town is ${Math.abs(waterSurplus)} water short, slowing resident move-ins.`,
     });
   }
   if (region.metrics.cash < 0) {
     alerts.push({
       id: "treasury_debt",
       severity: "critical",
-      label: "In Debt",
-      detail: `Treasury is -$${Math.abs(region.metrics.cash)} and accruing daily interest.`,
-    });
-  }
-
-  const activeResistances = (["guild", "commons", "directorate"] as const)
-    .map((id) => region.factions[id])
-    .filter((f) => f.resistance !== "none");
-  if (activeResistances.length > 0) {
-    const first = activeResistances[0];
-    alerts.push({
-      id: `resistance_${first.id}`,
-      severity: "warning",
-      label:
-        first.resistance === "construction_strike"
-          ? "Builder Strike"
-          : first.resistance === "plaza_protest"
-            ? "Civic Protest"
-            : "Upkeep Decay",
-      detail: `${first.name} loyalty dropped to ${first.loyalty}%.`,
+      label: "Low Funds",
+      detail: `Town funds are -$${Math.abs(region.metrics.cash)}.`,
     });
   }
 
@@ -91,7 +64,7 @@ export function deriveCityAlerts(
     alerts.push({
       id: "understaffed",
       severity: "warning",
-      label: `Understaffed (${region.workforce.workerEfficiency}%)`,
+      label: `Needs Staff (${region.workforce.workerEfficiency}%)`,
       detail: `Need ${region.workforce.requiredSkilledWorkers} skilled workers (have ${region.workforce.skilledWorkers}).`,
     });
   }
@@ -100,8 +73,8 @@ export function deriveCityAlerts(
     alerts.push({
       id: "high_smog",
       severity: "warning",
-      label: `High Smog (${region.environment.pollution}%)`,
-      detail: "Build parks or recycling to clear urban air.",
+      label: `Smoggy Air (${region.environment.pollution}%)`,
+      detail: "Plant parks or add recycling to clear town air.",
     });
   }
 
