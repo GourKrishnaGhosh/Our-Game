@@ -1534,3 +1534,76 @@ test("Newleaf Community Requests API reports missing Gemini configuration and re
     );
   }
 });
+
+
+test("Newleaf Community Requests API validates and returns deterministic Gemini goals", async () => {
+  const fakeAi = {
+    models: {
+      generateContent: async (input: { model: string; config?: { responseMimeType?: string } }) => {
+        assert.equal(input.model, "test-community-model");
+        assert.equal(input.config?.responseMimeType, "application/json");
+        return {
+          text: JSON.stringify({
+            requests: [
+              {
+                title: "A Shop for Neighbours",
+                description: "Build one local market for the growing town.",
+                reason: "A local market creates jobs and useful services.",
+                facility: "market",
+                additionalBuildings: 1,
+              },
+            ],
+          }),
+        };
+      },
+    },
+  } as unknown as GoogleGenAI;
+
+  const app = createApp({
+    council: { geminiClientFactory: () => null },
+    communityRequests: {
+      geminiClientFactory: () => fakeAi,
+      geminiModel: "test-community-model",
+    },
+  });
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise<void>((resolve) => server.once("listening", () => resolve()));
+
+  try {
+    const port = (server.address() as AddressInfo).port;
+    const baseUrl = `http://127.0.0.1:${port}`;
+    const response = await fetch(`${baseUrl}/api/community-requests/generate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        regionName: "Sunlit Valley",
+        dayCount: 1,
+        tier: 1,
+        money: 500,
+        residents: 20,
+        housingCapacity: 30,
+        vacantPlots: 4,
+        facilityCounts: { market: 0 },
+        availableFacilities: ["housing", "market", "park"],
+      }),
+    });
+
+    assert.equal(response.status, 200);
+    const payload = (await response.json()) as {
+      ok: boolean;
+      source: string;
+      requests: Array<{ facility: string; baselineCount: number; targetCount: number; reward: number }>;
+    };
+    assert.equal(payload.ok, true);
+    assert.equal(payload.source, "gemini");
+    assert.equal(payload.requests.length, 1);
+    assert.equal(payload.requests[0].facility, "market");
+    assert.equal(payload.requests[0].baselineCount, 0);
+    assert.equal(payload.requests[0].targetCount, 1);
+    assert.equal(payload.requests[0].reward, 38);
+  } finally {
+    await new Promise<void>((resolve, reject) =>
+      server.close((err) => (err ? reject(err) : resolve()))
+    );
+  }
+});
