@@ -479,8 +479,8 @@ const FACILITY_UPGRADE_PROFILES: Record<
     l3: { costMult: 1.15, requiredInfra: 2, upkeepMult: 1.85, revMult: 2.5, housingMult: 1, jobsMult: 2.0, careMult: 1, eduMult: 1, waterSupMult: 1, powerSupMult: 1, waterDemMult: 1.4, powerDemMult: 1.4, workerMult: 1.5, skilledMin: 0, note: "Grand cobblestone avenue with streetlamps" },
   },
   housing: {
-    l2: { costMult: 0.75, requiredInfra: 1, upkeepMult: 1.4, revMult: 1.72, housingMult: 1.7, jobsMult: 1.5, careMult: 1, eduMult: 1, waterSupMult: 1, powerSupMult: 1, waterDemMult: 1.4, powerDemMult: 1.4, workerMult: 1.5, skilledMin: 1, note: "Mid-rise residential apartments (+44 housing)" },
-    l3: { costMult: 1.15, requiredInfra: 2, upkeepMult: 1.9, revMult: 2.55, housingMult: 2.6, jobsMult: 2.0, careMult: 1, eduMult: 1, waterSupMult: 1, powerSupMult: 1, waterDemMult: 1.85, powerDemMult: 1.85, workerMult: 2.0, skilledMin: 2, note: "High-density civic tower (+68 housing)" },
+    l2: { costMult: 0.75, requiredInfra: 1, upkeepMult: 1.4, revMult: 1.72, housingMult: 1.7, jobsMult: 1.5, careMult: 1, eduMult: 1, waterSupMult: 1, powerSupMult: 1, waterDemMult: 1.4, powerDemMult: 1.4, workerMult: 1.5, skilledMin: 1, note: "Low-rise residential homes (+44 housing)" },
+    l3: { costMult: 1.15, requiredInfra: 2, upkeepMult: 1.9, revMult: 2.55, housingMult: 2.6, jobsMult: 2.0, careMult: 1, eduMult: 1, waterSupMult: 1, powerSupMult: 1, waterDemMult: 1.85, powerDemMult: 1.85, workerMult: 2.0, skilledMin: 2, note: "Compact low-rise neighborhood (+68 housing)" },
   },
   market: {
     l2: { costMult: 0.75, requiredInfra: 1, upkeepMult: 1.45, revMult: 1.75, housingMult: 1, jobsMult: 1.6, careMult: 1, eduMult: 1, waterSupMult: 1, powerSupMult: 1, waterDemMult: 1.35, powerDemMult: 1.4, workerMult: 1.45, skilledMin: 3, note: "Covered arcade & trade exchange (+$3.9/sec)" },
@@ -3741,7 +3741,7 @@ export function buildTownPresetSave(tier: TownPresetTierId): LivingRealmSave {
       },
     });
   } else {
-    // Level 4 — Metropolis (12x12 dense urban skyline: 136 built blocks, minimal open space)
+    // Level 4 — Metropolis (12x12 compact town: 136 built blocks, minimal open space)
     const metropolisLayout: Array<{
       row: number;
       col: number;
@@ -3762,7 +3762,7 @@ export function buildTownPresetSave(tier: TownPresetTierId): LivingRealmSave {
         let facility: Exclude<FacilityType, "none"> = "housing";
 
         if (r <= 5 && c <= 5) {
-          // Dense Financial & Commercial Skyline (NW)
+          // Dense commercial and civic district (NW)
           if ((r === 5 && c === 4) || (r === 4 && c === 5)) facility = "market";
           else if (r === 3 && c === 3) facility = "clinic";
           else if (r === 2 && c === 4) facility = "school";
@@ -3777,7 +3777,7 @@ export function buildTownPresetSave(tier: TownPresetTierId): LivingRealmSave {
           else if (r === 0 || c === 0) facility = c % 2 === 0 ? "workshop" : "housing";
           else facility = "market";
         } else if (r <= 5 && c >= 6) {
-          // Skyline Residential Towers & Civic Campus (NE)
+          // Low-rise residential neighborhood and civic campus (NE)
           if (r === 5 && c === 7) facility = "market";
           else if (r === 3 && c === 8) facility = "clinic";
           else if (r === 2 && c === 7) facility = "school";

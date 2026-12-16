@@ -31,13 +31,13 @@ const SHOWCASE_TIERS: Array<{
   {
     tier: 3,
     title: "Level 3 · Bustling City",
-    subtitle: "Day 16 · Dense mid-rise avenues, trams gliding along the boulevard, solar & parks",
+    subtitle: "Day 16 · Compact low-rise neighborhoods, trams, solar power & pocket parks",
     highlights: "$2,400 Money · Town Utilities Level 2 · Schools Level 2",
   },
   {
     tier: 4,
     title: "Level 4 · Metropolis",
-    subtitle: "Day 30 · Full 12×12 skyline with 136 built blocks, towers, transit hubs & clean power",
+    subtitle: "Day 30 · A full 12×12 town of low-rise homes, transit hubs & clean power",
     highlights: "$6,400 Money · Full Utilities & Schools Level 4",
   },
 ];

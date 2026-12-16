@@ -241,6 +241,39 @@ test("Test 5: damaged facilities run at <=50% efficiency and repair deducts exac
   assert.equal(afterBlock.damaged, false);
 });
 
+test("Damaged parks reduce pollution and greenery less efficiently", () => {
+  const base = createDefaultRealmSave();
+  const parcel = findOpenParcel(base);
+  const built = attemptConstructFacility(base, parcel.row, parcel.col, "park").save;
+  const intactSave = structuredClone(built);
+  const damagedSave = structuredClone(built);
+
+  for (const [save, damaged] of [
+    [intactSave, false],
+    [damagedSave, true],
+  ] as const) {
+    const region = save.regions.sunlit_valley;
+    region.environment.greenery = 49.5;
+    region.environment.pollution = 50;
+    const block = region.grid.find(
+      (item) => item.row === parcel.row && item.col === parcel.col
+    )!;
+    block.damaged = damaged;
+  }
+
+  const intactAfter = advanceDay(intactSave).regions.sunlit_valley.environment;
+  const damagedAfter = advanceDay(damagedSave).regions.sunlit_valley.environment;
+
+  assert.equal(
+    Math.round((intactAfter.greenery - damagedAfter.greenery) * 10) / 10,
+    1
+  );
+  assert.equal(
+    Math.round((damagedAfter.pollution - intactAfter.pollution) * 10) / 10,
+    1
+  );
+});
+
 test("Test 6: soft-lock protection grants +$250 Newleaf Town Assistance Grant when low funds & negative income", () => {
   const save = createDefaultRealmSave();
   save.regions.sunlit_valley.metrics.cash = 10;
@@ -332,6 +365,18 @@ test("Test 8: export/import and legacy v3 save migration to Newleaf v4", () => {
   badRegion.activeRegionId = "not_a_region";
   const safeMigrated = hydrateRealmSave(badRegion);
   assert.equal(safeMigrated?.activeRegionId, "sunlit_valley");
+
+  const lockedRegion = structuredClone(legacyRaw);
+  lockedRegion.activeRegionId = "coastal_harbor";
+  (lockedRegion.regions as Record<string, Record<string, unknown>>)
+    .coastal_harbor.unlocked = false;
+  assert.equal(hydrateRealmSave(lockedRegion)?.activeRegionId, "sunlit_valley");
+
+  const validRegion = structuredClone(legacyRaw);
+  validRegion.activeRegionId = "coastal_harbor";
+  (validRegion.regions as Record<string, Record<string, unknown>>)
+    .coastal_harbor.unlocked = true;
+  assert.equal(hydrateRealmSave(validRegion)?.activeRegionId, "coastal_harbor");
 });
 
 test("Test 9: 144 grid coordinates, road tiers, and pedestrian walkway paths stay within valid corridors", () => {
