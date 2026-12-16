@@ -934,7 +934,7 @@ export function App() {
     setJudgePreviewTier(null);
     setJudgePreviewSave(crisisSave);
     worldCtrlRef.current?.focusBlock(4, 5);
-    soundEngine.playWarning();
+    soundEngine.playAlert();
     pushNotification("Power Brownout Crisis Active", {
       detail: "Workshop at (5, 6) is throttled to 72% output due to a 6-unit grid power deficit. Click 'Triage Issue in War Room' to resolve.",
       tone: "warning",
