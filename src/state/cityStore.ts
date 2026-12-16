@@ -886,7 +886,7 @@ export interface VehicleTierSpec {
 export const VEHICLE_TIER_CATALOG: readonly VehicleTierSpec[] = [
   {
     level: 0,
-    label: "Local Scooters & Pickups",
+    label: "Local Scooters, Pickups & Buses",
     primaryVehicle: "pickup",
     requiredInfraLevel: 0,
     baseFleetCount: 4,
@@ -972,7 +972,7 @@ export function computeTransitFromState(
   const passengerCapacity =
     tierSpec.baseFleetCount * tierSpec.capacityPerUnit +
     hubCount * 35 +
-    safeExtra * Math.max(10, tierSpec.capacityPerUnit);
+    safeExtra * 28;
   const weatherReliabilityPenalty =
     weather === "storm" || weather === "flooding"
       ? 14

@@ -26,8 +26,10 @@ import { WEATHER_CATALOG } from "../state/cityStore";
 import { gridCellCenter } from "./StreetNetwork";
 import { buildParcelGrassMesh } from "./GrassSystem";
 import {
+  buildTransitStops,
   createTrafficSimulationState,
   stepTrafficSystem,
+  type TransitStop,
   type TrafficVehicleState,
 } from "./trafficSystem";
 import {
@@ -393,6 +395,7 @@ export function createCityWorld(
 
   let currentSimSpeed: 0 | 1 | 2 = 1;
   let trafficStates: TrafficVehicleState[] = [];
+  let transitStops: TransitStop[] = [];
   const trafficMeshMap = new Map<string, TrafficMeshEntry>();
   const pedestrianMeshes: PedestrianMeshEntry[] = [];
   let pedGraph = buildPedestrianGraph(initialRegion);
@@ -420,6 +423,15 @@ export function createCityWorld(
   const computeVehicleSetSig = (snap: GraphicsWorldContractSnapshot): string =>
     snap.vehicles
       .map((v) => `${v.instanceId}:${v.vehicleType}:${v.route.roadExtent}:${v.operationalState}`)
+      .join("|");
+
+  const computeTransitStopSig = (snap: GraphicsWorldContractSnapshot): string =>
+    snap.buildings
+      .filter(
+        (b) =>
+          b.constructionStatus === "built" && b.facilityType === "transit_hub"
+      )
+      .map((b) => `${b.instanceId}:${b.position.x}:${b.position.z}`)
       .join("|");
 
   const syncActiveHitMeshes = () => {
@@ -1001,6 +1013,10 @@ export function createCityWorld(
     contractVehicleMap = new Map(
       graphicsSnapshot.vehicles.map((v) => [v.instanceId, v])
     );
+    transitStops = buildTransitStops(
+      graphicsSnapshot.buildings,
+      graphicsSnapshot.vehicles
+    );
     trafficStates = createTrafficSimulationState(graphicsSnapshot.vehicles, trafficStates);
     const desiredIds = new Set(trafficStates.map((st) => st.instanceId));
 
@@ -1052,6 +1068,7 @@ export function createCityWorld(
   rebuildTown(initialRegion);
   lastWorldStructureSig = computeWorldStructureSig(initialRegion, graphicsSnapshot);
   lastVehicleSetSig = computeVehicleSetSig(graphicsSnapshot);
+  let lastTransitStopSig = computeTransitStopSig(graphicsSnapshot);
 
   const setPreviewTierInternal = (opt: PreviewTierOption) => {
     if (!import.meta.env.DEV) {
@@ -1355,6 +1372,7 @@ export function createCityWorld(
       transitReliability: currentRegionState.transit?.reliability ?? 50,
       simSpeedMultiplier: currentSimSpeed,
       pedestrians: activePedObstacles,
+      transitStops,
     });
 
     for (const st of trafficStates) {
@@ -1461,8 +1479,13 @@ export function createCityWorld(
       graphicsSnapshot = buildGraphicsWorldSnapshot(nextRegion);
 
       const nextVehicleSig = computeVehicleSetSig(graphicsSnapshot);
-      if (nextVehicleSig !== lastVehicleSetSig) {
+      const nextTransitStopSig = computeTransitStopSig(graphicsSnapshot);
+      if (
+        nextVehicleSig !== lastVehicleSetSig ||
+        nextTransitStopSig !== lastTransitStopSig
+      ) {
         lastVehicleSetSig = nextVehicleSig;
+        lastTransitStopSig = nextTransitStopSig;
         syncTrafficActors();
       } else {
         contractVehicleMap = new Map(

@@ -1,6 +1,50 @@
-import type { GraphicsVehicleEntity } from "../types/graphics";
+import type {
+  GraphicsBuildingEntity,
+  GraphicsVehicleEntity,
+} from "../types/graphics";
 
 export type VehicleKind = GraphicsVehicleEntity["vehicleType"];
+
+export interface TransitStop {
+  id: string;
+  axis: "x" | "z";
+  laneCoord: number;
+  position: number;
+}
+
+export function buildTransitStops(
+  buildings: readonly GraphicsBuildingEntity[],
+  vehicles: readonly GraphicsVehicleEntity[]
+): TransitStop[] {
+  const stops = new Map<string, TransitStop>();
+  const busRoutes = vehicles.filter(
+    (vehicle) =>
+      vehicle.vehicleType === "bus" || vehicle.vehicleType === "tram"
+  );
+
+  for (const building of buildings) {
+    if (
+      building.constructionStatus !== "built" ||
+      building.facilityType !== "transit_hub"
+    ) {
+      continue;
+    }
+
+    for (const vehicle of busRoutes) {
+      const { axis, laneCoord, roadExtent } = vehicle.route;
+      const perpendicular = axis === "x" ? building.position.z : building.position.x;
+      if (Math.abs(perpendicular - laneCoord) > 18) continue;
+
+      const position = axis === "x" ? building.position.x : building.position.z;
+      if (Math.abs(position) > roadExtent - 4) continue;
+
+      const id = `${building.instanceId}:${axis}:${laneCoord}`;
+      stops.set(id, { id, axis, laneCoord, position });
+    }
+  }
+
+  return Array.from(stops.values());
+}
 
 export interface VehicleDimensions {
   halfLength: number;
@@ -48,6 +92,8 @@ export interface TrafficVehicleState {
   turnArc: TrafficTurnArc | null;
   lastTurnCornerKey: string | null;
   stuckDuration?: number;
+  dwellRemaining: number;
+  lastStopId: string | null;
 }
 
 const BLOCK_SPACING = 28;
@@ -140,6 +186,8 @@ export function createTrafficSimulationState(
         baseSpeed: cv.route.speed,
         operationalState: cv.operationalState,
         corridor: cv.route.corridor,
+        dwellRemaining: existing.dwellRemaining ?? 0,
+        lastStopId: existing.lastStopId ?? null,
       };
     }
 
@@ -165,6 +213,8 @@ export function createTrafficSimulationState(
       phaseOffset: idx * 0.9,
       turnArc: null,
       lastTurnCornerKey: null,
+      dwellRemaining: 0,
+      lastStopId: null,
     };
   });
 
@@ -208,6 +258,7 @@ export interface TrafficStepOptions {
   transitReliability: number;
   simSpeedMultiplier?: number;
   pedestrians?: CrosswalkPedestrianObstacle[];
+  transitStops?: readonly TransitStop[];
 }
 
 function getIntersectionLines(roadExtent: number): number[] {
@@ -233,6 +284,7 @@ export function stepTrafficSystem(
     transitReliability,
     simSpeedMultiplier = 1,
     pedestrians = [],
+    transitStops = [],
   } = options;
 
   if (simSpeedMultiplier <= 0 || dt <= 0 || vehicles.length === 0) return;
@@ -246,6 +298,22 @@ export function stepTrafficSystem(
   for (let i = 0; i < vehicles.length; i++) {
     const v = vehicles[i];
     const dimV = VEHICLE_DIMENSIONS[v.kind];
+    if (v.dwellRemaining > 0) {
+      v.dwellRemaining = Math.max(0, v.dwellRemaining - effectiveDt);
+      v.currentSpeed = 0;
+      continue;
+    }
+
+    if (v.lastStopId) {
+      const lastStop = transitStops.find((stop) => stop.id === v.lastStopId);
+      const distanceFromLastStop =
+        lastStop && lastStop.axis === v.axis &&
+        Math.abs(lastStop.laneCoord - v.laneCoord) < 0.5
+          ? Math.abs((v.axis === "x" ? v.x : v.z) - lastStop.position)
+          : Infinity;
+      if (distanceFromLastStop > 10) v.lastStopId = null;
+    }
+
     const brownoutMult = v.operationalState === "paused_brownout" ? 0.25 : 1.0;
     const cruiseSpeed = Math.max(
       1.8,
@@ -321,6 +389,27 @@ export function stepTrafficSystem(
 
     // 1. Check same-lane leader ahead
     const curPos = v.axis === "x" ? v.x : v.z;
+    let upcomingStop: TransitStop | null = null;
+    let upcomingStopDistance = Infinity;
+    if (v.kind === "bus" || v.kind === "tram") {
+      for (const stop of transitStops) {
+        if (
+          stop.id === v.lastStopId ||
+          stop.axis !== v.axis ||
+          Math.abs(stop.laneCoord - v.laneCoord) > 0.5
+        ) {
+          continue;
+        }
+
+        let distance = (stop.position - curPos) * v.dir;
+        if (distance < -0.5) distance += loopLen;
+        if (distance >= -0.5 && distance < upcomingStopDistance) {
+          upcomingStop = stop;
+          upcomingStopDistance = Math.max(0, distance);
+        }
+      }
+    }
+
     let minLaneGap = Infinity;
     for (let j = 0; j < vehicles.length; j++) {
       if (i === j) continue;
@@ -353,6 +442,13 @@ export function stepTrafficSystem(
       targetSpeed = 0;
     } else if (minLaneGap < 9.5) {
       targetSpeed = Math.min(targetSpeed, cruiseSpeed * ((minLaneGap - 2.4) / 7.1));
+    }
+
+    if (upcomingStop && upcomingStopDistance < 18) {
+      targetSpeed = Math.min(
+        targetSpeed,
+        cruiseSpeed * Math.max(0, (upcomingStopDistance - 0.1) / 18)
+      );
     }
 
     // 2. Check upcoming intersections for cross-traffic AND boulevard right turns
@@ -479,8 +575,14 @@ export function stepTrafficSystem(
     let nextX = v.x + (v.axis === "x" ? v.dir * step : 0);
     let nextZ = v.z + (v.axis === "z" ? v.dir * step : 0);
     let wrapped = false;
+    const arrivingAtStop =
+      upcomingStop !== null && upcomingStopDistance <= step + 0.15;
+    if (arrivingAtStop && upcomingStop) {
+      if (v.axis === "x") nextX = upcomingStop.position;
+      else nextZ = upcomingStop.position;
+    }
 
-    if (v.axis === "x") {
+    if (!arrivingAtStop && v.axis === "x") {
       if (nextX > loopExtent) {
         nextX = -loopExtent;
         wrapped = true;
@@ -488,7 +590,7 @@ export function stepTrafficSystem(
         nextX = loopExtent;
         wrapped = true;
       }
-    } else {
+    } else if (!arrivingAtStop) {
       if (nextZ > loopExtent) {
         nextZ = -loopExtent;
         wrapped = true;
@@ -512,6 +614,11 @@ export function stepTrafficSystem(
       v.x = nextX;
       v.z = nextZ;
       v.stuckDuration = 0;
+      if (arrivingAtStop && upcomingStop) {
+        v.dwellRemaining = 2.2;
+        v.lastStopId = upcomingStop.id;
+        v.currentSpeed = 0;
+      }
       if (wrapped) {
         v.lastTurnCornerKey = null;
       }

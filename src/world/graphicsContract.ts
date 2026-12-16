@@ -129,7 +129,7 @@ function buildVehicleContracts(region: CityRegionState): GraphicsVehicleEntity[]
 
   const targetFleetCount = Math.min(24, Math.max(unlockedBase.length, region.transit?.fleetVehicles ?? unlockedBase.length));
   const extraCorridors: Array<{
-    kind: "pickup" | "scooter" | "bus";
+    kind: "bus";
     axis: "x" | "z";
     laneCoord: number;
     direction: 1 | -1;
@@ -137,14 +137,14 @@ function buildVehicleContracts(region: CityRegionState): GraphicsVehicleEntity[]
     corridor: "boulevard" | "collector";
     capacity: number;
   }> = [
-    { kind: "scooter", axis: "z", laneCoord: -laneOffset - 1.35, direction: -1, speed: 14.5, corridor: "boulevard", capacity: 2 },
-    { kind: "pickup", axis: "x", laneCoord: -laneOffset + 1.45, direction: 1, speed: 12.2, corridor: "boulevard", capacity: 4 },
-    { kind: region.upgrades.transit >= 1 ? "bus" : "pickup", axis: "x", laneCoord: laneOffset + 1.45, direction: 1, speed: 12.8, corridor: "boulevard", capacity: region.upgrades.transit >= 1 ? 28 : 4 },
-    { kind: "scooter", axis: "z", laneCoord: laneOffset - 1.45, direction: -1, speed: 15.2, corridor: "boulevard", capacity: 2 },
+    { kind: "bus", axis: "z", laneCoord: -laneOffset - 1.35, direction: -1, speed: 12.5, corridor: "boulevard", capacity: 28 },
+    { kind: "bus", axis: "x", laneCoord: -laneOffset + 1.45, direction: 1, speed: 12.2, corridor: "boulevard", capacity: 28 },
+    { kind: "bus", axis: "x", laneCoord: laneOffset + 1.45, direction: 1, speed: 12.8, corridor: "boulevard", capacity: 28 },
+    { kind: "bus", axis: "z", laneCoord: laneOffset - 1.45, direction: -1, speed: 12.5, corridor: "boulevard", capacity: 28 },
     ...(region.tier >= 2
       ? [
-          { kind: "pickup" as const, axis: "z" as const, laneCoord: collectorOffset - 1.15, direction: -1 as const, speed: 12.4, corridor: "collector" as const, capacity: 4 },
-          { kind: "scooter" as const, axis: "x" as const, laneCoord: collectorOffset + 1.15, direction: 1 as const, speed: 14.2, corridor: "collector" as const, capacity: 2 },
+          { kind: "bus" as const, axis: "z" as const, laneCoord: collectorOffset - 1.15, direction: -1 as const, speed: 12.4, corridor: "collector" as const, capacity: 28 },
+          { kind: "bus" as const, axis: "x" as const, laneCoord: collectorOffset + 1.15, direction: 1 as const, speed: 12.4, corridor: "collector" as const, capacity: 28 },
         ]
       : []),
   ];

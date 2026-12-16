@@ -43,6 +43,7 @@ import {
 import { BLOCK_SIZE } from "../src/world/AssetFactory.ts";
 import { gridCellCenter } from "../src/world/StreetNetwork.ts";
 import {
+  buildTransitStops,
   checkVehiclesOverlap,
   createTrafficSimulationState,
   stepTrafficSystem,
@@ -670,6 +671,8 @@ test("Test 14: Traffic deadlock recovery automatically nudges vehicles stuck in 
     turnArc: null,
     lastTurnCornerKey: null,
     stuckDuration: 1.5,
+    dwellRemaining: 0,
+    lastStopId: null,
   };
   const blocker: TrafficVehicleState = {
     ...vState,
@@ -684,4 +687,84 @@ test("Test 14: Traffic deadlock recovery automatically nudges vehicles stuck in 
     simSpeedMultiplier: 1,
   });
   assert.ok(vState.x > 10, "Stuck vehicle must be automatically nudged forward by anti-deadlock recovery");
+});
+
+test("Added buses serve built transit stops with a timed dwell", () => {
+  const base = createDefaultRealmSave();
+  const region = base.regions[base.activeRegionId];
+  const startingBusCount = buildGraphicsWorldSnapshot(region).vehicles.filter(
+    (vehicle) => vehicle.vehicleType === "bus"
+  ).length;
+  const fundedSave = {
+    ...base,
+    regions: {
+      ...base.regions,
+      [base.activeRegionId]: {
+        ...region,
+        metrics: { ...region.metrics, cash: 5000 },
+      },
+    },
+  };
+  const added = attemptAddVehicles(fundedSave);
+  assert.equal(added.ok, true);
+
+  const updatedRegion = added.save.regions[added.save.activeRegionId];
+  assert.equal(
+    updatedRegion.transit.passengerCapacity - region.transit.passengerCapacity,
+    56,
+    "The two added buses should contribute their full seat capacity"
+  );
+  const snapshot = buildGraphicsWorldSnapshot(updatedRegion);
+  const buses = snapshot.vehicles.filter((vehicle) => vehicle.vehicleType === "bus");
+  assert.equal(
+    buses.length - startingBusCount,
+    2,
+    "Adding Town Buses must add two bus entities at the starting transit level"
+  );
+
+  const stops = buildTransitStops(snapshot.buildings, snapshot.vehicles);
+  const bus = buses.find((vehicle) =>
+    stops.some(
+      (stop) =>
+        stop.axis === vehicle.route.axis &&
+        Math.abs(stop.laneCoord - vehicle.route.laneCoord) < 0.5
+    )
+  );
+  assert.ok(bus, "A bus route should serve at least one built Transit Stop");
+
+  const stop = stops.find(
+    (candidate) =>
+      candidate.axis === bus.route.axis &&
+      Math.abs(candidate.laneCoord - bus.route.laneCoord) < 0.5
+  );
+  assert.ok(stop);
+
+  const [state] = createTrafficSimulationState([bus]);
+  if (state.axis === "x") {
+    state.x = stop.position - state.dir * 2;
+    state.z = state.laneCoord;
+  } else {
+    state.z = stop.position - state.dir * 2;
+    state.x = state.laneCoord;
+  }
+  state.currentSpeed = 8;
+
+  const options = { dt: 0.05, weatherSpeedMult: 1, transitReliability: 100, transitStops: [stop] };
+  for (let frame = 0; frame < 100 && state.dwellRemaining === 0; frame++) {
+    stepTrafficSystem([state], options);
+  }
+
+  const stopPosition = state.axis === "x" ? state.x : state.z;
+  assert.equal(stopPosition, stop.position);
+  assert.ok(state.dwellRemaining > 0, "The bus should wait at the station");
+
+  for (let frame = 0; frame < 10; frame++) {
+    stepTrafficSystem([state], options);
+  }
+  assert.equal(state.axis === "x" ? state.x : state.z, stop.position);
+
+  for (let frame = 0; frame < 60; frame++) {
+    stepTrafficSystem([state], options);
+  }
+  assert.notEqual(state.axis === "x" ? state.x : state.z, stop.position);
 });
