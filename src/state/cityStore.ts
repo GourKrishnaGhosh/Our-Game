@@ -1,90 +1,47 @@
 import type {
-  AppliedSimulationChange,
   BuildingLevel,
   ChronicleEntry,
-  ChronicleTransactionRecord,
   CityBlock,
   CityEconomySummary,
   CityRegionState,
   CityServicesState,
   CityTier,
   CivicContract,
-  CoreFourMeters,
-  CoreMeterKey,
   CoreMetrics,
-  CouncilAdvisorId,
-  CouncilDeliberationPackage,
-  CouncilOption,
-  CouncilSelectionInput,
-  CouncilTurnRecord,
-  DailyQuotaState,
-  DeliberationResolutionResult,
-  DisasterEvaluationResult,
-  DisasterRiskRoll,
   EnvironmentState,
   FacilityCategory,
   FacilityType,
-  FactionId,
-  FactionStanding,
-  GovernorProfile,
-  JudgeShowcaseTierId,
   LivingRealmSave,
-  MeterResolutionResult,
+  MayorProfile,
   MissionState,
-  PlayerRewardBreakdown,
-  PlayerWalletState,
   PopulationState,
   QuarterId,
   RegionId,
-  ResistanceKind,
-  RewardLedgerEntry,
-  SynergyEvaluationResult,
+  TownPresetTierId,
   TransitState,
   UpgradeCategory,
   WeatherCatalogEntry,
   WeatherType,
   WorkforceState,
-  WorldCommand,
 } from "../types/city.ts";
-import {
-  calculatePlayerReward,
-  deriveDeterministicSeed,
-  fnv1a32,
-  mulberry32,
-} from "./rewardRules.ts";
+import { createStarterRequestsForRegion } from "./communityRequests.ts";
 
-export const REALM_SAVE_KEY = "the_war_room_realm_save_v3";
-export const CORE_METER_DEFAULT = 50;
-export const CORE_METER_KEYS: readonly CoreMeterKey[] = [
-  "environment",
-  "publicHealth",
-  "prosperity",
-  "order",
-] as const;
+export const REALM_SAVE_KEY = "newleaf_town_save_v4";
+export const LEGACY_REALM_SAVE_KEY = "the_war_room_realm_save_v3";
 
-export function createDefaultCoreMeters(): CoreFourMeters {
-  return {
-    environment: CORE_METER_DEFAULT,
-    publicHealth: CORE_METER_DEFAULT,
-    prosperity: CORE_METER_DEFAULT,
-    order: CORE_METER_DEFAULT,
-  };
-}
-
-export function createDefaultPlayerWallet(): PlayerWalletState {
-  return {
-    balance: 0,
-    totalEarned: 0,
-    completedDeliberationIds: [],
-    ledger: [],
-  };
+export function fnv1a32(input: string): number {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return hash >>> 0;
 }
 
 export function deriveDefaultSimSeed(regionId: RegionId, createdAt: number): number {
   return fnv1a32(`${regionId}:${Math.trunc(createdAt)}`);
 }
 
-export const MAX_DAILY_AI_QUESTIONS = 3;
 export const MAX_BUILDING_LEVEL: BuildingLevel = 3;
 export const MAX_UPGRADE_LEVEL = 4;
 export const MIN_TREASURY_FLOOR = -1000;
@@ -182,6 +139,31 @@ export interface FacilitySpec {
 }
 
 export const FACILITY_CATALOG: Record<Exclude<FacilityType, "none">, FacilitySpec> = {
+  road: {
+    id: "road",
+    label: "Road Connector",
+    category: "utilities",
+    cost: 75,
+    dailyUpkeep: 2,
+    dailyRevenue: 5,
+    housingBonus: 0,
+    jobsBonus: 2,
+    healthcareCapacity: 0,
+    educationCapacity: 0,
+    waterSupply: 0,
+    waterDemand: 1,
+    powerSupply: 0,
+    powerDemand: 1,
+    requiredWorkers: 2,
+    requiredSkilledWorkers: 0,
+    minTier: 1,
+    envDelta: { pollution: 1, greenery: -1 },
+    metricBonus: { momentum: 2 },
+    purpose: "Extends paved road networks and pedestrian walkways to connect new development blocks.",
+    benefits: ["+2 Transit Flow", "+$5/day ticket fees", "+2 Momentum"],
+    requirementsLabel: "Unlocked parcel · Connects adjacent roads",
+    summary: "Extends road network and improves transport flow",
+  },
   housing: {
     id: "housing",
     label: "Housing Block",
@@ -492,17 +474,21 @@ const FACILITY_UPGRADE_PROFILES: Record<
     };
   }
 > = {
+  road: {
+    l2: { costMult: 0.75, requiredInfra: 1, upkeepMult: 1.4, revMult: 1.75, housingMult: 1, jobsMult: 1.5, careMult: 1, eduMult: 1, waterSupMult: 1, powerSupMult: 1, waterDemMult: 1.2, powerDemMult: 1.2, workerMult: 1.2, skilledMin: 0, note: "Paved boulevard expansion with shade trees" },
+    l3: { costMult: 1.15, requiredInfra: 2, upkeepMult: 1.85, revMult: 2.5, housingMult: 1, jobsMult: 2.0, careMult: 1, eduMult: 1, waterSupMult: 1, powerSupMult: 1, waterDemMult: 1.4, powerDemMult: 1.4, workerMult: 1.5, skilledMin: 0, note: "Grand cobblestone avenue with streetlamps" },
+  },
   housing: {
     l2: { costMult: 0.75, requiredInfra: 1, upkeepMult: 1.4, revMult: 1.72, housingMult: 1.7, jobsMult: 1.5, careMult: 1, eduMult: 1, waterSupMult: 1, powerSupMult: 1, waterDemMult: 1.4, powerDemMult: 1.4, workerMult: 1.5, skilledMin: 1, note: "Mid-rise residential apartments (+44 housing)" },
     l3: { costMult: 1.15, requiredInfra: 2, upkeepMult: 1.9, revMult: 2.55, housingMult: 2.6, jobsMult: 2.0, careMult: 1, eduMult: 1, waterSupMult: 1, powerSupMult: 1, waterDemMult: 1.85, powerDemMult: 1.85, workerMult: 2.0, skilledMin: 2, note: "High-density civic tower (+68 housing)" },
   },
   market: {
-    l2: { costMult: 0.75, requiredInfra: 1, upkeepMult: 1.45, revMult: 1.75, housingMult: 1, jobsMult: 1.6, careMult: 1, eduMult: 1, waterSupMult: 1, powerSupMult: 1, waterDemMult: 1.35, powerDemMult: 1.4, workerMult: 1.45, skilledMin: 3, note: "Covered arcade & trade exchange (+$77/d)" },
-    l3: { costMult: 1.15, requiredInfra: 2, upkeepMult: 1.95, revMult: 2.55, housingMult: 1, jobsMult: 2.3, careMult: 1, eduMult: 1, waterSupMult: 1, powerSupMult: 1, waterDemMult: 1.75, powerDemMult: 1.8, workerMult: 1.9, skilledMin: 6, note: "Grand regional marketplace (+$112/d)" },
+    l2: { costMult: 0.75, requiredInfra: 1, upkeepMult: 1.45, revMult: 1.75, housingMult: 1, jobsMult: 1.6, careMult: 1, eduMult: 1, waterSupMult: 1, powerSupMult: 1, waterDemMult: 1.35, powerDemMult: 1.4, workerMult: 1.45, skilledMin: 3, note: "Covered arcade & trade exchange (+$3.9/sec)" },
+    l3: { costMult: 1.15, requiredInfra: 2, upkeepMult: 1.95, revMult: 2.55, housingMult: 1, jobsMult: 2.3, careMult: 1, eduMult: 1, waterSupMult: 1, powerSupMult: 1, waterDemMult: 1.75, powerDemMult: 1.8, workerMult: 1.9, skilledMin: 6, note: "Grand regional marketplace (+$5.6/sec)" },
   },
   workshop: {
-    l2: { costMult: 0.8, requiredInfra: 1, upkeepMult: 1.5, revMult: 1.78, housingMult: 1, jobsMult: 1.7, careMult: 1, eduMult: 1, waterSupMult: 1, powerSupMult: 1, waterDemMult: 1.45, powerDemMult: 1.55, workerMult: 1.5, skilledMin: 6, note: "Mechanized tooling bay (+34 jobs, +$103/d)" },
-    l3: { costMult: 1.2, requiredInfra: 3, upkeepMult: 2.05, revMult: 2.68, housingMult: 1, jobsMult: 2.4, careMult: 1, eduMult: 1, waterSupMult: 1, powerSupMult: 1, waterDemMult: 1.95, powerDemMult: 2.1, workerMult: 2.0, skilledMin: 10, note: "Precision engineering works (+48 jobs, +$155/d)" },
+    l2: { costMult: 0.8, requiredInfra: 1, upkeepMult: 1.5, revMult: 1.78, housingMult: 1, jobsMult: 1.7, careMult: 1, eduMult: 1, waterSupMult: 1, powerSupMult: 1, waterDemMult: 1.45, powerDemMult: 1.55, workerMult: 1.5, skilledMin: 6, note: "Mechanized tooling bay (+34 jobs, +$5.2/sec)" },
+    l3: { costMult: 1.2, requiredInfra: 3, upkeepMult: 2.05, revMult: 2.68, housingMult: 1, jobsMult: 2.4, careMult: 1, eduMult: 1, waterSupMult: 1, powerSupMult: 1, waterDemMult: 1.95, powerDemMult: 2.1, workerMult: 2.0, skilledMin: 10, note: "Precision engineering works (+48 jobs, +$7.8/sec)" },
   },
   clinic: {
     l2: { costMult: 0.8, requiredInfra: 1, upkeepMult: 1.45, revMult: 1, housingMult: 1, jobsMult: 1.75, careMult: 1.78, eduMult: 1, waterSupMult: 1, powerSupMult: 1, waterDemMult: 1.4, powerDemMult: 1.45, workerMult: 1.5, skilledMin: 7, note: "Expanded urgent care wing (+116 care)" },
@@ -529,21 +515,20 @@ const FACILITY_UPGRADE_PROFILES: Record<
     l3: { costMult: 1.12, requiredInfra: 2, upkeepMult: 1.85, revMult: 2.6, housingMult: 1, jobsMult: 2.3, careMult: 1, eduMult: 1, waterSupMult: 1, powerSupMult: 1, waterDemMult: 1.7, powerDemMult: 1.75, workerMult: 1.9, skilledMin: 6, note: "Zero-waste circular plant (+$26/d, deep scrub)" },
   },
   transit_hub: {
-    l2: { costMult: 0.78, requiredInfra: 1, upkeepMult: 1.45, revMult: 1.8, housingMult: 1, jobsMult: 1.6, careMult: 1, eduMult: 1, waterSupMult: 1, powerSupMult: 1, waterDemMult: 1.35, powerDemMult: 1.45, workerMult: 1.45, skilledMin: 4, note: "Multi-bay commuter interchange (+$36/d)" },
-    l3: { costMult: 1.2, requiredInfra: 3, upkeepMult: 1.95, revMult: 2.75, housingMult: 1, jobsMult: 2.4, careMult: 1, eduMult: 1, waterSupMult: 1, powerSupMult: 1, waterDemMult: 1.75, powerDemMult: 1.9, workerMult: 1.95, skilledMin: 7, note: "Central rail & bus concourse (+$55/d)" },
+    l2: { costMult: 0.78, requiredInfra: 1, upkeepMult: 1.45, revMult: 1.8, housingMult: 1, jobsMult: 1.6, careMult: 1, eduMult: 1, waterSupMult: 1, powerSupMult: 1, waterDemMult: 1.35, powerDemMult: 1.45, workerMult: 1.45, skilledMin: 4, note: "Multi-bay commuter interchange (+$1.8/sec)" },
+    l3: { costMult: 1.2, requiredInfra: 3, upkeepMult: 1.95, revMult: 2.75, housingMult: 1, jobsMult: 2.4, careMult: 1, eduMult: 1, waterSupMult: 1, powerSupMult: 1, waterDemMult: 1.75, powerDemMult: 1.9, workerMult: 1.95, skilledMin: 7, note: "Central rail & bus concourse (+$2.8/sec)" },
   },
 };
 
 export function getFacilityLevelStats(
   facility: Exclude<FacilityType, "none">,
-  level: BuildingLevel = 1,
-  strikeMultiplier = 1.0
+  level: BuildingLevel = 1
 ): FacilityLevelStats {
   const base = FACILITY_CATALOG[facility];
   if (level <= 1) {
     return {
       level: 1,
-      upgradeCost: Math.round(base.cost * strikeMultiplier),
+      upgradeCost: base.cost,
       requiredInfraLevel: 0,
       dailyUpkeep: base.dailyUpkeep,
       dailyRevenue: base.dailyRevenue,
@@ -568,7 +553,7 @@ export function getFacilityLevelStats(
 
   return {
     level,
-    upgradeCost: Math.round(base.cost * profile.costMult * strikeMultiplier),
+    upgradeCost: Math.round(base.cost * profile.costMult),
     requiredInfraLevel: profile.requiredInfra,
     dailyUpkeep: Math.round(base.dailyUpkeep * profile.upkeepMult),
     dailyRevenue: Math.round(base.dailyRevenue * profile.revMult),
@@ -656,7 +641,6 @@ export function generate12x12Grid(): CityBlock[] {
         hasSolarRoof: false,
         hasBusLane: false,
         hasTramTrack: false,
-        hasProtest: false,
       });
     }
   }
@@ -971,7 +955,6 @@ export function computeTransitFromState(
   grid: CityBlock[],
   transitLevel: number,
   weather: WeatherType,
-  commonsResistance: ResistanceKind,
   workerEfficiency: number,
   extraVehicles = 0
 ): TransitState {
@@ -1001,7 +984,6 @@ export function computeTransitFromState(
       Math.min(18, hubCount * 6) +
       Math.min(8, Math.floor(safeExtra / 2) * 2) +
       Math.round((workerEfficiency - 70) * 0.25) -
-      (commonsResistance === "plaza_protest" ? 18 : 0) -
       weatherReliabilityPenalty,
     25,
     100
@@ -1037,7 +1019,6 @@ export interface FacilityOperationalReport {
     | "understaffed"
     | "brownout"
     | "water_shortage"
-    | "protest_disrupted"
     | "offline";
   efficiencyPct: number;
   shortfallNotes: string[];
@@ -1069,26 +1050,15 @@ export function getFacilityOperationalReport(
 
   if (block.damaged) {
     const repairCost = getFacilityRepairCost(block.facility);
-    shortfallNotes.push(`Damaged (50% output) — repair for $${repairCost}`);
+    shortfallNotes.push(`Needs repairs (running at 50%) — fix for $${repairCost}`);
     efficiency = Math.min(efficiency, 50);
     status = "damaged";
-  }
-
-  const hasProtest =
-    region.factions.commons.resistance === "plaza_protest" &&
-    (block.facility === "transit_hub" ||
-      block.facility === "market" ||
-      block.facility === "workshop");
-  if (hasProtest) {
-    shortfallNotes.push("Commons protest slows operations");
-    efficiency = Math.min(efficiency, 72);
-    if (status === "operational") status = "protest_disrupted";
   }
 
   const powerDeficit =
     powerSurplus < 0 && block.facility !== "solar_array" && stats.powerDemand > 0;
   if (powerDeficit) {
-    shortfallNotes.push(`Power brownout (${powerSurplus} P grid deficit)`);
+    shortfallNotes.push(`Low town power (${Math.abs(powerSurplus)} short)`);
     efficiency = Math.min(efficiency, 72);
     if (status === "operational") status = "brownout";
   }
@@ -1096,7 +1066,7 @@ export function getFacilityOperationalReport(
   const waterDeficit =
     waterSurplus < 0 && block.facility !== "water_plant" && stats.waterDemand > 0;
   if (waterDeficit) {
-    shortfallNotes.push(`Water shortage (${waterSurplus} W grid deficit)`);
+    shortfallNotes.push(`Low town water (${Math.abs(waterSurplus)} short)`);
     efficiency = Math.min(efficiency, 76);
     if (status === "operational") status = "water_shortage";
   }
@@ -1107,7 +1077,7 @@ export function getFacilityOperationalReport(
       (stats.requiredSkilledWorkers > 0 && wf.skilledWorkers < stats.requiredSkilledWorkers));
   if (skilledShortfall && wf) {
     shortfallNotes.push(
-      `Understaffed (${wf.skilledWorkers}/${wf.requiredSkilledWorkers} skilled, ${wf.workerEfficiency}% district staffing)`
+      `Needs more trained workers (${wf.skilledWorkers}/${wf.requiredSkilledWorkers} skilled)`
     );
     if (status === "operational") status = "understaffed";
   }
@@ -1126,7 +1096,6 @@ export function evaluateFacilityOperationalSummary(region: CityRegionState): {
   understaffed: number;
   brownout: number;
   waterShortage: number;
-  protestDisrupted: number;
 } {
   let totalBuilt = 0;
   let operational = 0;
@@ -1134,7 +1103,6 @@ export function evaluateFacilityOperationalSummary(region: CityRegionState): {
   let understaffed = 0;
   let brownout = 0;
   let waterShortage = 0;
-  let protestDisrupted = 0;
 
   for (const b of region.grid) {
     if (!b.unlocked || b.quarter === "civic_square" || b.facility === "none") continue;
@@ -1145,7 +1113,6 @@ export function evaluateFacilityOperationalSummary(region: CityRegionState): {
     else if (report.operationalStatus === "understaffed") understaffed++;
     else if (report.operationalStatus === "brownout") brownout++;
     else if (report.operationalStatus === "water_shortage") waterShortage++;
-    else if (report.operationalStatus === "protest_disrupted") protestDisrupted++;
   }
 
   return {
@@ -1155,7 +1122,6 @@ export function evaluateFacilityOperationalSummary(region: CityRegionState): {
     understaffed,
     brownout,
     waterShortage,
-    protestDisrupted,
   };
 }
 
@@ -1270,7 +1236,7 @@ export function validateFacilityConstruction(
   if (!block.unlocked) {
     return {
       permitted: false,
-      reason: `Locked outskirts — reach Tier ${getBlockUnlockTier(block.row, block.col)} to unlock`,
+      reason: `Outer meadow — reach Town Level ${getBlockUnlockTier(block.row, block.col)} to unlock`,
       cost,
     };
   }
@@ -1291,7 +1257,7 @@ export function validateFacilityConstruction(
   if (region.tier < spec.minTier) {
     return {
       permitted: false,
-      reason: `Requires City Tier ${spec.minTier}`,
+      reason: `Requires Town Level ${spec.minTier}`,
       cost,
     };
   }
@@ -1403,10 +1369,8 @@ export function validateFacilityUpgrade(
   }
 
   const nextLevel = (currentLevel + 1) as BuildingLevel;
-  const strikeMultiplier =
-    region.factions.guild.resistance === "construction_strike" ? 1.35 : 1.0;
-  const currStats = getFacilityLevelStats(block.facility, currentLevel, strikeMultiplier);
-  const nextStats = getFacilityLevelStats(block.facility, nextLevel, strikeMultiplier);
+  const currStats = getFacilityLevelStats(block.facility, currentLevel);
+  const nextStats = getFacilityLevelStats(block.facility, nextLevel);
   const cost = nextStats.upgradeCost;
 
   if (region.upgrades.infrastructure < nextStats.requiredInfraLevel) {
@@ -1549,110 +1513,47 @@ export function getParcelProgressionBadge(
   };
 }
 
-export function createInitialFactions(regionId: RegionId): Record<FactionId, FactionStanding> {
-  const regionalFlavor: Record<
-    RegionId,
-    { guild: string; commons: string; directorate: string }
-  > = {
-    sunlit_valley: {
-      guild: "Valley Builders Guild",
-      commons: "Civic Neighborhood Commons",
-      directorate: "Urban Planning Directorate",
-    },
-    coastal_harbor: {
-      guild: "Harbor Trade Syndicate",
-      commons: "Dockworkers & Fisher Commons",
-      directorate: "Maritime Port Authority",
-    },
-    alpine_hub: {
-      guild: "Alpine Grid Consortium",
-      commons: "Highland Residents Union",
-      directorate: "Energy & Elevation Board",
-    },
-    arid_oasis: {
-      guild: "Solar & Logistics Guild",
-      commons: "Oasis Water Stewards",
-      directorate: "Resource Rationing Directorate",
-    },
-  };
-
-  const names = regionalFlavor[regionId];
-
-  return {
-    guild: {
-      id: "guild",
-      name: names.guild,
-      role: "Merchants, Contractors & Builders",
-      loyalty: 54,
-      resistance: "none",
-      grievance: "Watching permit speed, employment, and commercial return on capital.",
-    },
-    commons: {
-      id: "commons",
-      name: names.commons,
-      role: "Workers, Families & Everyday Citizens",
-      loyalty: 56,
-      resistance: "none",
-      grievance: "Expecting clean air, healthcare access, housing, and kept promises.",
-    },
-    directorate: {
-      id: "directorate",
-      name: names.directorate,
-      role: "Regulators, Engineers & Civic Planners",
-      loyalty: 55,
-      resistance: "none",
-      grievance: "Demanding water/energy resilience, structural stability, and fiscal balance.",
-    },
-  };
-}
-
 export function createInitialMissions(regionId: RegionId): MissionState[] {
   return [
     {
       id: `${regionId}_m_clinic`,
-      title: "Establish Neighborhood Clinic",
+      title: "Open a Neighborhood Clinic",
       category: "healthcare",
-      summary: "Construct a Civic Clinic on any unlocked plot to raise Public Health.",
+      summary: "Build a Civic Clinic on any open plot so residents stay healthy.",
       context:
-        "Citizens in the expanding quarters lack nearby medical care, leaving public health vulnerable to rising workshop smoke.",
+        "New families moving into Newleaf need a nearby clinic for checkups and care.",
       objective: {
         type: "build_facility",
-        label: "Build 1 Civic Clinic on an unlocked plot",
+        label: "Build 1 Civic Clinic",
         facility: "clinic",
         targetValue: 1,
       },
       rewardMetrics: { cash: 180, reputation: 12, trust: 6 },
       rewardEnv: { publicHealth: 4 },
-      rewardFactions: { commons: 8, directorate: 4 },
-      penaltyMetrics: { trust: -7, stability: -5 },
-      penaltyFactions: { commons: -8 },
+      penaltyMetrics: { trust: -4, stability: -3 },
       startDay: 1,
       deadlineDay: 6,
       status: "active",
-      followUpTopic: "Now that our Clinic is open, how should we staff and fund preventative care?",
     },
     {
       id: `${regionId}_m_clean`,
       title: "Keep Air & Streets Clean",
       category: "environment",
-      summary: "Ensure town Pollution stays at or below 28% by building green or recycling works.",
+      summary: "Lower town pollution to 28% or less by adding parks or recycling.",
       context:
-        "Workshops keep jobs flowing, yet unchecked emissions risk triggering urban smog.",
+        "Workshops keep jobs flowing, and green parks keep the breeze fresh for everyone.",
       objective: {
         type: "env_at_most",
-        label: "Reduce Pollution to 28% or lower",
+        label: "Bring Pollution to 28% or lower",
         envKey: "pollution",
         targetValue: 28,
       },
       rewardMetrics: { cash: 150, reputation: 10, stability: 5 },
       rewardEnv: { publicHealth: 5, greenery: 3 },
-      rewardFactions: { commons: 6, directorate: 6 },
-      penaltyMetrics: { reputation: -6, trust: -5 },
-      penaltyFactions: { directorate: -6 },
+      penaltyMetrics: { reputation: -4, trust: -3 },
       startDay: 1,
       deadlineDay: 7,
       status: "active",
-      followUpTopic: "Should we attract more clean industry now that emissions are controlled?",
     },
   ];
 }
@@ -1662,9 +1563,9 @@ export function createDailyContracts(regionId: RegionId, day = 1): CivicContract
     return [
       {
         id: `${regionId}_c1`,
-        title: "Inspect Central Fountain & Stone Benches",
+        title: "Check Central Fountain & Plaza Benches",
         quarter: "civic_square",
-        description: "Verify masonry and water pressure in the central park square.",
+        description: "Inspect stonework and fountain water flow in the town square.",
         cashReward: 120,
         reputationReward: 6,
         row: 5,
@@ -1673,9 +1574,9 @@ export function createDailyContracts(regionId: RegionId, day = 1): CivicContract
       },
       {
         id: `${regionId}_c2`,
-        title: "Audit Water Station Filtration Gauge",
+        title: "Check Water Station Pressure",
         quarter: "waterfront_sw",
-        description: "Calibrate municipal intake valves on Parcel (8,4) before demand rises.",
+        description: "Test the water valves at Plot (8,4) before more homes are built.",
         cashReward: 110,
         reputationReward: 5,
         row: 7,
@@ -1686,27 +1587,27 @@ export function createDailyContracts(regionId: RegionId, day = 1): CivicContract
   }
   const templates = [
     {
-      title: "Commercial Signage & Fire Safety Check",
+      title: "Market Canopy & Safety Walk",
       quarter: "commercial_nw" as QuarterId,
-      description: "Inspect market stalls and awning clearances in NW Commercial.",
+      description: "Check market stalls and walkways in Northwest Shops.",
       cashReward: 115,
       reputationReward: 5,
       row: 4,
       col: 4,
     },
     {
-      title: "Commuter Shelter Lighting Check",
+      title: "Transit Stop Lighting Check",
       quarter: "transit_se" as QuarterId,
-      description: "Verify transit timetable boards and shelter solar lamps in SE Transit.",
+      description: "Make sure timetable signs and shelter lights shine bright.",
       cashReward: 125,
       reputationReward: 6,
       row: 7,
       col: 7,
     },
     {
-      title: "Residential Hydrant & Curb Audit",
+      title: "Neighborhood Hydrant Check",
       quarter: "residential_ne" as QuarterId,
-      description: "Confirm neighborhood hydrant pressure in NE Residential.",
+      description: "Test street water pressure in Northeast Homes.",
       cashReward: 120,
       reputationReward: 6,
       row: 4,
@@ -1735,9 +1636,9 @@ function createRegionState(
   const metrics: CoreMetrics = {
     cash: unlocked ? 480 : 400,
     reputation: unlocked ? 12 : 0,
-    momentum: 46,
-    stability: 48,
-    trust: 46,
+    momentum: 48,
+    stability: 50,
+    trust: 50,
   };
   const upgrades = {
     infrastructure: 0,
@@ -1747,7 +1648,6 @@ function createRegionState(
   };
   const hiredWorkers = 0;
   const extraVehicles = 0;
-  const factions = createInitialFactions(id);
   const population = computePopulationFromGrid(grid, environment, metrics, 54);
   const { services, workforce } = computeRegionServicesAndWorkforce(
     grid,
@@ -1759,7 +1659,6 @@ function createRegionState(
     grid,
     upgrades.transit,
     environment.weather,
-    factions.commons.resistance,
     workforce.workerEfficiency,
     extraVehicles
   );
@@ -1777,7 +1676,6 @@ function createRegionState(
     services,
     workforce,
     transit,
-    factions,
     upgrades,
     hiredWorkers,
     extraVehicles,
@@ -1785,89 +1683,114 @@ function createRegionState(
     missions: createInitialMissions(id),
     contracts: createDailyContracts(id, 1),
     chronicle: [],
-    councilHistory: [],
-    coreMeters: unlocked
-      ? { environment: 46, publicHealth: 46, prosperity: 45, order: 46 }
-      : createDefaultCoreMeters(),
-    recoveryTurnRequired: false,
     simSeed: deriveDefaultSimSeed(id, createdAt),
+    simDayProgress: 0,
+    cashAccumulator: 0,
   };
 }
 
 export function createDefaultRealmSave(
-  governor?: Partial<GovernorProfile>
+  governor?: Partial<MayorProfile>
 ): LivingRealmSave {
   const createdAt = Date.now();
+  const sunlitValley = createRegionState(
+    "sunlit_valley",
+    "Sunlit Valley",
+    "A Little Town, A Big Future",
+    true,
+    createdAt
+  );
   return {
-    version: 3,
+    version: 4,
     activeRegionId: "sunlit_valley",
     governor: {
-      name: governor?.name?.trim() || "Governor",
-      title: governor?.title?.trim() || "Steward of the Realm",
-      principle: governor?.principle ?? "pragmatic_strategist",
+      name: governor?.name?.trim() || "Mayor",
+      title: governor?.title?.trim() || "Town Mayor",
       createdAt,
     },
-    quota: {
-      dateKey: getTodayDateKey(),
-      questionsUsed: 0,
-      maxQuestionsPerDay: MAX_DAILY_AI_QUESTIONS,
-    },
-    judgeDemoMode: false,
+    showcaseMode: false,
     regions: {
-      sunlit_valley: createRegionState(
-        "sunlit_valley",
-        "Sunlit Valley",
-        "Heartland Starter Town -> Balanced Metropolis",
-        true,
-        createdAt
-      ),
+      sunlit_valley: sunlitValley,
       coastal_harbor: createRegionState(
         "coastal_harbor",
-        "Coastal Harbor Port",
-        "Maritime Trade & Storm-Resilient Docks",
+        "Coastal Harbor",
+        "Breezy Seaside Docks & Trade",
         false,
         createdAt
       ),
       alpine_hub: createRegionState(
         "alpine_hub",
-        "Highland Alpine Tech Hub",
-        "Terraced Innovation & Clean Hydro Grid",
+        "Highland Village",
+        "Mountain Views & Clean Energy",
         false,
         createdAt
       ),
       arid_oasis: createRegionState(
         "arid_oasis",
-        "Arid Oasis Outpost",
-        "Solar Engineering & Water Logistics",
+        "Sunstone Oasis",
+        "Solar Fields & Desert Gardens",
         false,
         createdAt
       ),
     },
-    playerWallet: createDefaultPlayerWallet(),
+    requests: createStarterRequestsForRegion(sunlitValley, false),
     lastSavedAt: createdAt,
   };
 }
 
-function hydrateCoreMeters(raw?: Partial<CoreFourMeters> | null): CoreFourMeters {
-  const defaults = createDefaultCoreMeters();
-  if (!raw || typeof raw !== "object") return defaults;
+function hydrateChronicleEntry(raw: Record<string, unknown>, fallbackRegionId: RegionId): ChronicleEntry {
+  const rawKind = typeof raw.kind === "string" ? raw.kind : "construction";
+  const validKinds = new Set<ChronicleEntry["kind"]>([
+    "construction",
+    "mission_completed",
+    "mission_failed",
+    "request_completed",
+    "level_up",
+    "grant",
+    "environment",
+    "day_summary",
+  ]);
+  const kind: ChronicleEntry["kind"] = validKinds.has(rawKind as ChronicleEntry["kind"])
+    ? (rawKind as ChronicleEntry["kind"])
+    : "construction";
+  const pillarCash =
+    raw.pillarDelta && typeof raw.pillarDelta === "object"
+      ? (raw.pillarDelta as Record<string, unknown>).cash
+      : undefined;
   return {
-    environment:
-      typeof raw.environment === "number" && Number.isFinite(raw.environment)
-        ? clamp(raw.environment)
-        : defaults.environment,
-    publicHealth:
-      typeof raw.publicHealth === "number" && Number.isFinite(raw.publicHealth)
-        ? clamp(raw.publicHealth)
-        : defaults.publicHealth,
-    prosperity:
-      typeof raw.prosperity === "number" && Number.isFinite(raw.prosperity)
-        ? clamp(raw.prosperity)
-        : defaults.prosperity,
-    order:
-      typeof raw.order === "number" && Number.isFinite(raw.order)
-        ? clamp(raw.order)
-        : defaults.order,
+    id: typeof raw.id === "string" ? raw.id : `chr_${Date.now()}`,
+    day: typeof raw.day === "number" ? raw.day : 1,
+    timestamp: typeof raw.timestamp === "number" ? raw.timestamp : Date.now(),
+    regionId: (typeof raw.regionId === "string" ? raw.regionId : fallbackRegionId) as RegionId,
+    kind,
+    title:
+      typeof raw.title === "string"
+        ? raw.title
+        : typeof raw.chosenStance === "string"
+          ? raw.chosenStance
+          : "Town Event",
+    summary:
+      typeof raw.summary === "string"
+        ? raw.summary
+        : typeof raw.consequenceSummary === "string"
+          ? raw.consequenceSummary
+          : "",
+    detail:
+      typeof raw.detail === "string"
+        ? raw.detail
+        : typeof raw.advisorPushback === "string"
+          ? raw.advisorPushback
+          : undefined,
+    cashDelta:
+      typeof raw.cashDelta === "number"
+        ? raw.cashDelta
+        : typeof pillarCash === "number"
+          ? pillarCash
+          : undefined,
+    erectedMonument:
+      raw.erectedMonument && typeof raw.erectedMonument === "object"
+        ? (raw.erectedMonument as ChronicleEntry["erectedMonument"])
+        : undefined,
   };
 }
 
@@ -1891,15 +1814,25 @@ function hydrateRegion(reg: CityRegionState): CityRegionState {
     typeof reg.extraVehicles === "number" && Number.isFinite(reg.extraVehicles)
       ? Math.max(0, Math.round(reg.extraVehicles))
       : 0;
-  const factions = evaluateFactionResistance(reg.factions ?? createInitialFactions(reg.id));
   const grid = (reg.grid && reg.grid.length === 144 ? reg.grid : generate12x12Grid()).map(
     (b) => {
       const facility = b.facility ?? (b.unlocked ? starterFacilityForBlock(b.row, b.col, b.kind) : "none");
       return {
-        ...b,
+        row: b.row,
+        col: b.col,
+        quarter: b.quarter,
+        unlocked: b.unlocked,
+        blockTier: b.blockTier,
+        kind: b.kind,
         facility,
         facilityLevel: facility !== "none" ? (b.facilityLevel ?? 1) : undefined,
+        appliedMetricBonus: b.appliedMetricBonus,
+        appliedEnvDelta: b.appliedEnvDelta,
+        hasSolarRoof: Boolean(b.hasSolarRoof),
+        hasBusLane: Boolean(b.hasBusLane),
+        hasTramTrack: Boolean(b.hasTramTrack),
         damaged: facility !== "none" ? Boolean(b.damaged) : false,
+        monumentId: b.monumentId,
       };
     }
   );
@@ -1919,7 +1852,6 @@ function hydrateRegion(reg: CityRegionState): CityRegionState {
     grid,
     upgrades.transit,
     environment.weather,
-    factions.commons.resistance,
     workforce.workerEfficiency,
     extraVehicles
   );
@@ -1929,82 +1861,47 @@ function hydrateRegion(reg: CityRegionState): CityRegionState {
     Array.isArray(reg.contracts) && reg.contracts.length > 0
       ? reg.contracts
       : createDailyContracts(reg.id, reg.dayCount ?? 1);
-  const chronicle = (reg.chronicle ?? []).map((entry) => ({
-    ...entry,
-    kind: entry.kind ?? "decree",
-  }));
-  const councilHistory: CouncilTurnRecord[] = Array.isArray(reg.councilHistory)
-    ? reg.councilHistory
-    : [];
+  const chronicle = (reg.chronicle ?? []).map((entry) =>
+    hydrateChronicleEntry(entry as unknown as Record<string, unknown>, reg.id)
+  );
 
-  const coreMeters = hydrateCoreMeters(reg.coreMeters);
-  const recoveryTurnRequired = Boolean(reg.recoveryTurnRequired);
   const simSeed =
     typeof reg.simSeed === "number" && Number.isFinite(reg.simSeed)
       ? (reg.simSeed >>> 0) || 1
       : deriveDefaultSimSeed(reg.id, 1);
 
+  const simDayProgress =
+    typeof reg.simDayProgress === "number" && Number.isFinite(reg.simDayProgress)
+      ? Math.max(0, Math.min(20, reg.simDayProgress))
+      : 0;
+  const cashAccumulator =
+    typeof reg.cashAccumulator === "number" && Number.isFinite(reg.cashAccumulator)
+      ? Math.max(-5, Math.min(5, reg.cashAccumulator))
+      : 0;
+
   return {
-    ...reg,
-    upgrades,
-    hiredWorkers,
-    extraVehicles,
-    factions,
+    id: reg.id,
+    name: reg.name,
+    subtitle: reg.subtitle,
+    unlocked: reg.unlocked,
+    tier: reg.tier,
+    dayCount: reg.dayCount,
+    metrics: reg.metrics,
     environment,
     population,
     services,
     workforce,
     transit,
+    upgrades,
+    hiredWorkers,
+    extraVehicles,
     grid,
     missions,
     contracts,
     chronicle,
-    councilHistory,
-    coreMeters,
-    recoveryTurnRequired,
     simSeed,
-  };
-}
-
-export function refreshDailyQuota(quota: DailyQuotaState): DailyQuotaState {
-  const today = getTodayDateKey();
-  if (quota.dateKey === today) return quota;
-  return {
-    dateKey: today,
-    questionsUsed: 0,
-    maxQuestionsPerDay: MAX_DAILY_AI_QUESTIONS,
-  };
-}
-
-export function canAskDilemmaToday(save: LivingRealmSave): boolean {
-  if (save.judgeDemoMode) return true;
-  const fresh = refreshDailyQuota(save.quota);
-  return fresh.questionsUsed < fresh.maxQuestionsPerDay;
-}
-
-export function evaluateFactionResistance(
-  factions: Record<FactionId, FactionStanding>
-): Record<FactionId, FactionStanding> {
-  const mapResistance = (id: FactionId, loyalty: number): ResistanceKind => {
-    if (loyalty >= 30) return "none";
-    if (id === "guild") return "construction_strike";
-    if (id === "commons") return "plaza_protest";
-    return "maintenance_decay";
-  };
-
-  return {
-    guild: {
-      ...factions.guild,
-      resistance: mapResistance("guild", factions.guild.loyalty),
-    },
-    commons: {
-      ...factions.commons,
-      resistance: mapResistance("commons", factions.commons.loyalty),
-    },
-    directorate: {
-      ...factions.directorate,
-      resistance: mapResistance("directorate", factions.directorate.loyalty),
-    },
+    simDayProgress,
+    cashAccumulator,
   };
 }
 
@@ -2013,21 +1910,14 @@ export function getUpgradeCost(
   category: UpgradeCategory
 ): number {
   const currentLevel = region.upgrades[category] ?? 0;
-  const baseCost =
-    category === "schools" ? 260 + currentLevel * 240 : 320 + currentLevel * 280;
-  const strikeMultiplier =
-    region.factions.guild.resistance === "construction_strike" ? 1.4 : 1.0;
-  return Math.round(baseCost * strikeMultiplier);
+  return category === "schools" ? 260 + currentLevel * 240 : 320 + currentLevel * 280;
 }
 
 export function getFacilityCost(
-  region: CityRegionState,
+  _region: CityRegionState,
   facility: Exclude<FacilityType, "none">
 ): number {
-  const base = FACILITY_CATALOG[facility].cost;
-  const strikeMultiplier =
-    region.factions.guild.resistance === "construction_strike" ? 1.35 : 1.0;
-  return Math.round(base * strikeMultiplier);
+  return FACILITY_CATALOG[facility].cost;
 }
 
 export function computeCityTier(region: CityRegionState): CityTier {
@@ -2069,11 +1959,10 @@ export function computeCityTier(region: CityRegionState): CityTier {
 }
 
 export function applyTierAndUpgradesToGrid(
-  region: CityRegionState
+  region: CityRegionState,
+  forcedTier?: CityTier
 ): CityBlock[] {
-  const tier = computeCityTier(region);
-  const hasProtests =
-    region.factions.commons.resistance === "plaza_protest";
+  const tier = forcedTier ?? computeCityTier(region);
 
   return region.grid.map((block) => {
     const ringDist = Math.max(
@@ -2132,8 +2021,6 @@ export function applyTierAndUpgradesToGrid(
         unlocked &&
         region.upgrades.transit >= 3 &&
         (block.row === 4 || block.row === 7),
-      hasProtest:
-        hasProtests && quarter === "civic_square" && block.row === 5 && block.col === 6,
     };
   });
 }
@@ -2238,26 +2125,6 @@ function mergePartialDiffs<T extends Record<string, number | undefined>>(
   return out as T;
 }
 
-function applyFactionDeltas(
-  factions: Record<FactionId, FactionStanding>,
-  delta: Partial<Record<FactionId, number>>
-): Record<FactionId, FactionStanding> {
-  return evaluateFactionResistance({
-    guild: {
-      ...factions.guild,
-      loyalty: clamp(factions.guild.loyalty + (delta.guild ?? 0)),
-    },
-    commons: {
-      ...factions.commons,
-      loyalty: clamp(factions.commons.loyalty + (delta.commons ?? 0)),
-    },
-    directorate: {
-      ...factions.directorate,
-      loyalty: clamp(factions.directorate.loyalty + (delta.directorate ?? 0)),
-    },
-  });
-}
-
 export function getMissionProgress(region: CityRegionState, mission: MissionState): {
   current: number;
   target: number;
@@ -2322,7 +2189,6 @@ export function getMissionProgress(region: CityRegionState, mission: MissionStat
 export function evaluateMissions(region: CityRegionState): CityRegionState {
   let nextMetrics = region.metrics;
   let nextEnv = region.environment;
-  let nextFactions = region.factions;
   const newEntries: ChronicleEntry[] = [];
 
   const updatedMissions = region.missions.map((m) => {
@@ -2331,37 +2197,30 @@ export function evaluateMissions(region: CityRegionState): CityRegionState {
     if (progress.met) {
       nextMetrics = applyMetricDeltas(nextMetrics, m.rewardMetrics);
       nextEnv = applyEnvDeltas(nextEnv, m.rewardEnv);
-      nextFactions = applyFactionDeltas(nextFactions, m.rewardFactions);
       newEntries.push({
         id: `chr_mc_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         day: region.dayCount,
         timestamp: Date.now(),
         regionId: region.id,
         kind: "mission_completed",
-        question: m.sourceQuestion || m.title,
-        chosenStance: `Mission Completed: ${m.title}`,
-        advisorPushback: m.context,
-        consequenceSummary: `${m.objective.label} achieved (+$${m.rewardMetrics.cash ?? 0}, +${m.rewardMetrics.reputation ?? 0} Rep).`,
-        pillarDelta: m.rewardMetrics,
-        factionDelta: m.rewardFactions,
+        title: `Goal Complete: ${m.title}`,
+        summary: `${m.objective.label} (+$${m.rewardMetrics.cash ?? 0} bonus).`,
+        detail: m.context,
+        cashDelta: m.rewardMetrics.cash,
       });
       return { ...m, status: "completed" as const };
     }
     if (region.dayCount > m.deadlineDay) {
       nextMetrics = applyMetricDeltas(nextMetrics, m.penaltyMetrics);
-      nextFactions = applyFactionDeltas(nextFactions, m.penaltyFactions);
       newEntries.push({
         id: `chr_mf_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         day: region.dayCount,
         timestamp: Date.now(),
         regionId: region.id,
         kind: "mission_failed",
-        question: m.sourceQuestion || m.title,
-        chosenStance: `Mission Failed: ${m.title}`,
-        advisorPushback: m.context,
-        consequenceSummary: `Deadline Day ${m.deadlineDay} missed (${progress.progressText}).`,
-        pillarDelta: m.penaltyMetrics,
-        factionDelta: m.penaltyFactions,
+        title: `Goal Missed: ${m.title}`,
+        summary: `Finished Day ${m.deadlineDay} at ${progress.progressText}.`,
+        detail: m.context,
       });
       return { ...m, status: "failed" as const };
     }
@@ -2374,7 +2233,6 @@ export function evaluateMissions(region: CityRegionState): CityRegionState {
     ...region,
     metrics: nextMetrics,
     environment: nextEnv,
-    factions: nextFactions,
     missions: updatedMissions,
     chronicle: [...newEntries, ...region.chronicle],
   };
@@ -2398,7 +2256,6 @@ export function evaluateMissions(region: CityRegionState): CityRegionState {
     nextGrid,
     drafted.upgrades.transit,
     nextEnv.weather,
-    nextFactions.commons.resistance,
     nextWorkforce.workerEfficiency,
     drafted.extraVehicles ?? 0
   );
@@ -2414,10 +2271,11 @@ export function evaluateMissions(region: CityRegionState): CityRegionState {
   };
 }
 
-function finalizeRegionUpdate(
+export function finalizeRegionUpdate(
   save: LivingRealmSave,
   updatedRegion: CityRegionState
 ): LivingRealmSave {
+  const prevTier = updatedRegion.tier;
   const evaluated = evaluateMissions(updatedRegion);
   const nextTier = computeCityTier(evaluated);
   const nextGrid = applyTierAndUpgradesToGrid({ ...evaluated, tier: nextTier });
@@ -2438,10 +2296,25 @@ function finalizeRegionUpdate(
     nextGrid,
     evaluated.upgrades.transit,
     evaluated.environment.weather,
-    evaluated.factions.commons.resistance,
     nextWorkforce.workerEfficiency,
     evaluated.extraVehicles ?? 0
   );
+
+  const nextChronicle =
+    nextTier > prevTier
+      ? [
+          {
+            id: `chr_lvl_${nextTier}_${Date.now()}`,
+            day: evaluated.dayCount,
+            timestamp: Date.now(),
+            regionId: evaluated.id,
+            kind: "level_up" as const,
+            title: `Town Reached Level ${nextTier}!`,
+            summary: `Newleaf grew to Level ${nextTier}, unlocking fresh outer plots for new buildings.`,
+          },
+          ...evaluated.chronicle,
+        ]
+      : evaluated.chronicle;
 
   const finalizedRegion: CityRegionState = {
     ...evaluated,
@@ -2451,6 +2324,7 @@ function finalizeRegionUpdate(
     services: nextServices,
     workforce: nextWorkforce,
     transit: nextTransit,
+    chronicle: nextChronicle,
   };
 
   const nextRegions = { ...save.regions, [finalizedRegion.id]: finalizedRegion };
@@ -2539,12 +2413,10 @@ export function attemptConstructFacility(
     timestamp: Date.now(),
     regionId: reg.id,
     kind: "construction",
-    question: `Development at Parcel (${row + 1},${col + 1})`,
-    chosenStance: `Built ${spec.label} (L1)`,
-    advisorPushback: spec.purpose,
-    consequenceSummary: `Spent $${cost} constructing ${spec.label} in ${block.quarter.replace("_", " ")} (Upkeep $${spec.dailyUpkeep}/day).`,
-    pillarDelta: { ...actualMetricBonus, cash: -cost },
-    factionDelta: {},
+    title: `Built ${spec.label}`,
+    summary: `Built ${spec.label} on Plot (${row + 1},${col + 1}) for $${cost}.`,
+    detail: spec.summary,
+    cashDelta: -cost,
   };
 
   const nextSave = finalizeRegionUpdate(save, {
@@ -2648,12 +2520,10 @@ export function attemptUpgradeFacility(
     timestamp: Date.now(),
     regionId: reg.id,
     kind: "construction",
-    question: `Facility Expansion at Parcel (${row + 1},${col + 1})`,
-    chosenStance: `Upgraded ${spec.label} to Level ${nextLevel}`,
-    advisorPushback: `Expanded ${spec.label} using Infrastructure Level ${reg.upgrades.infrastructure}.`,
-    consequenceSummary: `Invested $${cost} upgrading ${spec.label} to Level ${nextLevel} (${check.requiredSkilledWorkers} skilled workers required).`,
-    pillarDelta: { ...actualMetricDiff, cash: -cost },
-    factionDelta: {},
+    title: `Upgraded ${spec.label} to Level ${nextLevel}`,
+    summary: `Expanded ${spec.label} at Plot (${row + 1},${col + 1}) for $${cost}.`,
+    detail: getFacilityLevelStats(block.facility, nextLevel).upgradeNote,
+    cashDelta: -cost,
   };
 
   const nextSave = finalizeRegionUpdate(save, {
@@ -2705,26 +2575,18 @@ export function attemptUpgradeDistrict(
     reputation: 3,
     trust: category === "schools" ? 2 : 1,
   });
-  const baseMeters = reg.coreMeters ?? createDefaultCoreMeters();
-  const nextCoreMeters: CoreFourMeters = {
-    ...baseMeters,
-    prosperity: clamp(baseMeters.prosperity + 2),
-    publicHealth:
-      category === "schools" ? clamp(baseMeters.publicHealth + 1) : baseMeters.publicHealth,
-    order: category === "schools" ? clamp(baseMeters.order + 1) : baseMeters.order,
-  };
 
   const labelMap: Record<UpgradeCategory, string> = {
-    infrastructure: "Infrastructure",
-    transit: "Transit",
-    workers: "Workforce Training",
-    schools: "Schools & Education",
+    infrastructure: "Pipes & Power Grid",
+    transit: "Town Buses & Transit",
+    workers: "Job Training",
+    schools: "Town Schools",
   };
   const summaryMap: Record<UpgradeCategory, string> = {
-    infrastructure: "Expanded water/power mains and unlocked higher building density.",
-    transit: "Expanded transit fleet and corridors across the quarters.",
-    workers: "Expanded vocational training, increasing skilled worker share.",
-    schools: "Upgraded school classrooms and curriculum, boosting education seats and skilled workers.",
+    infrastructure: "Added more water/power capacity and unlocked larger building upgrades.",
+    transit: "Added more town buses and routes for faster commutes.",
+    workers: "Trained more skilled local workers for shops and services.",
+    schools: "Expanded school classrooms and boosted town skill.",
   };
 
   const entry: ChronicleEntry = {
@@ -2733,25 +2595,16 @@ export function attemptUpgradeDistrict(
     timestamp: Date.now(),
     regionId: reg.id,
     kind: "construction",
-    question: `Municipal ${labelMap[category]} modernization`,
-    chosenStance: `Upgraded ${labelMap[category]} to Level ${nextLevel}`,
-    advisorPushback: summaryMap[category],
-    consequenceSummary: `Spent $${cost} raising ${labelMap[category]} to Level ${nextLevel}.`,
-    pillarDelta: {
-      cash: -cost,
-      momentum: 4,
-      stability: 4,
-      reputation: 3,
-      trust: category === "schools" ? 2 : 1,
-    },
-    factionDelta: {},
+    title: `Upgraded ${labelMap[category]} (Level ${nextLevel})`,
+    summary: `Spent $${cost} upgrading ${labelMap[category]} to Level ${nextLevel}.`,
+    detail: summaryMap[category],
+    cashDelta: -cost,
   };
 
   const nextSave = finalizeRegionUpdate(save, {
     ...reg,
     upgrades: nextUpgrades,
     metrics: nextMetrics,
-    coreMeters: nextCoreMeters,
     chronicle: [entry, ...reg.chronicle],
   });
 
@@ -2780,10 +2633,8 @@ export function getHireWorkersValidation(region: CityRegionState): {
     12 +
     Math.floor(region.population.housingCapacity * 0.35) +
     (region.upgrades.workers + schoolsLevel) * 6;
-  const strikeMultiplier =
-    region.factions.guild.resistance === "construction_strike" ? 1.35 : 1.0;
-  const cost = Math.round(140 * strikeMultiplier);
-  const dailyPayrollDelta = batchSize * 2;
+  const cost = 140;
+  const dailyPayrollDelta = batchSize * 3;
 
   if (currentHired + batchSize > maxHired) {
     return {
@@ -2840,11 +2691,6 @@ export function attemptHireWorkers(save: LivingRealmSave): TransactionResult & {
     momentum: 2,
     stability: 1,
   });
-  const baseMeters = reg.coreMeters ?? createDefaultCoreMeters();
-  const nextCoreMeters: CoreFourMeters = {
-    ...baseMeters,
-    prosperity: clamp(baseMeters.prosperity + 2),
-  };
 
   const entry: ChronicleEntry = {
     id: `chr_hire_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -2852,19 +2698,16 @@ export function attemptHireWorkers(save: LivingRealmSave): TransactionResult & {
     timestamp: Date.now(),
     regionId: reg.id,
     kind: "construction",
-    question: "Municipal Workforce Expansion",
-    chosenStance: `Hired +${check.batchSize} Municipal Workers`,
-    advisorPushback: `Added ${check.batchSize} active workers to lift facility efficiency (+$${check.dailyPayrollDelta}/day payroll).`,
-    consequenceSummary: `Spent $${check.cost} recruiting +${check.batchSize} workers (Total hired: ${nextHired}).`,
-    pillarDelta: { cash: -check.cost, momentum: 2, stability: 1 },
-    factionDelta: {},
+    title: `Hired +${check.batchSize} Town Workers`,
+    summary: `Spent $${check.cost} hiring ${check.batchSize} workers (${nextHired} hired total).`,
+    detail: `Helps shops and services run smoothly (+$${check.dailyPayrollDelta}/day payroll).`,
+    cashDelta: -check.cost,
   };
 
   const nextSave = finalizeRegionUpdate(save, {
     ...reg,
     hiredWorkers: nextHired,
     metrics: nextMetrics,
-    coreMeters: nextCoreMeters,
     chronicle: [entry, ...reg.chronicle],
   });
 
@@ -2891,9 +2734,7 @@ export function getAddVehiclesValidation(region: CityRegionState): {
     (b) => b.unlocked && b.facility === "transit_hub"
   ).length;
   const maxExtra = (region.upgrades.infrastructure + 1) * 4 + hubCount * 2;
-  const strikeMultiplier =
-    region.factions.guild.resistance === "construction_strike" ? 1.35 : 1.0;
-  const cost = Math.round((165 + currentExtra * 18) * strikeMultiplier);
+  const cost = Math.round(165 + currentExtra * 18);
 
   if (currentExtra + batchSize > maxExtra) {
     return {
@@ -2902,7 +2743,7 @@ export function getAddVehiclesValidation(region: CityRegionState): {
       cost,
       currentExtra,
       maxExtra,
-      reason: `Road fleet cap reached (${currentExtra}/${maxExtra}) — upgrade Infrastructure or build a Transit Stop`,
+      reason: `Road fleet cap reached (${currentExtra}/${maxExtra}) — upgrade Pipes & Power or build a Transit Stop`,
     };
   }
 
@@ -2936,7 +2777,7 @@ export function attemptAddVehicles(save: LivingRealmSave): TransactionResult & {
     return {
       save,
       ok: false,
-      reason: check.reason ?? "Cannot add transit vehicles",
+      reason: check.reason ?? "Cannot add vehicles",
       cost: check.cost,
     };
   }
@@ -2947,11 +2788,6 @@ export function attemptAddVehicles(save: LivingRealmSave): TransactionResult & {
     momentum: 2,
     reputation: 1,
   });
-  const baseMeters = reg.coreMeters ?? createDefaultCoreMeters();
-  const nextCoreMeters: CoreFourMeters = {
-    ...baseMeters,
-    prosperity: clamp(baseMeters.prosperity + 2),
-  };
 
   const entry: ChronicleEntry = {
     id: `chr_veh_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -2959,19 +2795,16 @@ export function attemptAddVehicles(save: LivingRealmSave): TransactionResult & {
     timestamp: Date.now(),
     regionId: reg.id,
     kind: "construction",
-    question: "Municipal Fleet Expansion",
-    chosenStance: `Added +${check.batchSize} Fleet Vehicles`,
-    advisorPushback: `Expanded passenger transit routes (+$${check.batchSize * 2}/day maintenance, higher fare income).`,
-    consequenceSummary: `Spent $${check.cost} adding +${check.batchSize} active vehicles to city corridors.`,
-    pillarDelta: { cash: -check.cost, momentum: 2, reputation: 1 },
-    factionDelta: {},
+    title: `Added +${check.batchSize} Town Vehicles`,
+    summary: `Spent $${check.cost} adding +${check.batchSize} vehicles to town roads.`,
+    detail: `More rides for residents (+$${check.batchSize * 2}/day upkeep).`,
+    cashDelta: -check.cost,
   };
 
   const nextSave = finalizeRegionUpdate(save, {
     ...reg,
     extraVehicles: nextExtra,
     metrics: nextMetrics,
-    coreMeters: nextCoreMeters,
     chronicle: [entry, ...reg.chronicle],
   });
 
@@ -3038,12 +2871,10 @@ export function attemptDemolishFacility(
     timestamp: Date.now(),
     regionId: reg.id,
     kind: "construction",
-    question: `Parcel Redevelopment at (${row + 1},${col + 1})`,
-    chosenStance: `Cleared ${prevSpec.label} (L${level})`,
-    advisorPushback: "Parcel cleared, structural bonuses reversed, and land returned to buildable inventory.",
-    consequenceSummary: `Decommissioned ${prevSpec.label} on Parcel (${row + 1},${col + 1}), recovering $${salvage} salvage.`,
-    pillarDelta: { ...reversedMetrics, cash: salvage },
-    factionDelta: {},
+    title: `Cleared ${prevSpec.label}`,
+    summary: `Cleared ${prevSpec.label} on Plot (${row + 1},${col + 1}) and recovered $${salvage}.`,
+    detail: "The plot is open and ready for a new building.",
+    cashDelta: salvage,
   };
 
   const nextSave = finalizeRegionUpdate(save, {
@@ -3120,12 +2951,10 @@ export function attemptRepairFacility(
     timestamp: Date.now(),
     regionId: reg.id,
     kind: "construction",
-    question: `Emergency Repair at Parcel (${row + 1},${col + 1})`,
-    chosenStance: `Repaired ${spec.label}`,
-    advisorPushback: `Restored ${spec.label} to 100% operating output.`,
-    consequenceSummary: `Spent $${cost} from municipal treasury repairing ${spec.label} at (${row + 1},${col + 1}).`,
-    pillarDelta: { cash: -cost },
-    factionDelta: {},
+    title: `Repaired ${spec.label}`,
+    summary: `Spent $${cost} fixing ${spec.label} at Plot (${row + 1},${col + 1}).`,
+    detail: `${spec.label} is back at full speed.`,
+    cashDelta: -cost,
   };
 
   const nextSave = finalizeRegionUpdate(save, {
@@ -3174,16 +3003,10 @@ export function attemptCompleteContract(
     timestamp: Date.now(),
     regionId: reg.id,
     kind: "construction",
-    question: `Civic Inspection · Parcel (${contract.row + 1},${contract.col + 1})`,
-    chosenStance: `Completed: ${contract.title}`,
-    advisorPushback: contract.description,
-    consequenceSummary: `Awarded +$${contract.cashReward} and +${contract.reputationReward} Reputation.`,
-    pillarDelta: {
-      cash: contract.cashReward,
-      reputation: contract.reputationReward,
-      trust: 1,
-    },
-    factionDelta: {},
+    title: `Spot Check: ${contract.title}`,
+    summary: `Earned +$${contract.cashReward} for inspecting Plot (${contract.row + 1},${contract.col + 1}).`,
+    detail: contract.description,
+    cashDelta: contract.cashReward,
   };
 
   const nextSave = finalizeRegionUpdate(save, {
@@ -3196,7 +3019,7 @@ export function attemptCompleteContract(
   return {
     save: nextSave,
     ok: true,
-    reason: `Completed "${contract.title}" (+$${contract.cashReward}, +${contract.reputationReward} Rep)`,
+    reason: `Completed "${contract.title}" (+$${contract.cashReward})`,
     cost: 0,
   };
 }
@@ -3211,6 +3034,12 @@ function deriveWeatherFromState(regionId: RegionId, env: EnvironmentState): Weat
   return "clear";
 }
 
+export const TOWN_DAY_DURATION_SEC = 20;
+
+function round1(val: number): number {
+  return Math.round(val * 10) / 10;
+}
+
 export function computeCityEconomySummary(region: CityRegionState): CityEconomySummary {
   const { services, workforce } = computeRegionServicesAndWorkforce(
     region.grid,
@@ -3222,7 +3051,6 @@ export function computeCityEconomySummary(region: CityRegionState): CityEconomyS
     region.grid,
     region.upgrades.transit,
     region.environment.weather,
-    region.factions.commons.resistance,
     workforce.workerEfficiency,
     region.extraVehicles ?? 0
   );
@@ -3230,19 +3058,40 @@ export function computeCityEconomySummary(region: CityRegionState): CityEconomyS
   const powerDeficit = services.powerSupply < services.powerDemand;
   const eduProductivityMult =
     services.educationCoverage >= 75 ? 1.15 : 1 + (region.upgrades.schools ?? 0) * 0.03;
-  const staffRevenueMult = 0.65 + (workforce.workerEfficiency / 100) * 0.35;
+  // Understaffed businesses earn significantly less; 100% staffed hits full output.
+  const staffRevenueMult = Math.pow(workforce.workerEfficiency / 100, 1.35);
   const brownoutMult = powerDeficit ? 0.72 : 1.0;
 
+  // Count active commercial markets so spamming markets without residents lowers customer flow per shop.
+  let marketCount = 0;
+  for (const b of region.grid) {
+    if (b.unlocked && b.facility === "market") {
+      marketCount += 1;
+    }
+  }
+  const customerFlowMult =
+    marketCount <= 0
+      ? 1.0
+      : Math.min(
+          1.2,
+          Math.max(0.55, 0.55 + (region.population.total / Math.max(24, marketCount * 42)) * 0.65)
+        );
+
+  const hired = region.hiredWorkers ?? 0;
+  // Anti-exploit: extra hired workers beyond open jobs/facility demand do not generate free revenue.
+  const openJobSlots = Math.max(0, region.population.jobsAvailable - region.population.employed);
+  const productiveHired = Math.min(hired, openJobSlots);
   const effectiveLabor = Math.min(
-    region.population.employed + Math.round((region.hiredWorkers ?? 0) * 0.65),
-    region.population.jobsAvailable + Math.round((region.hiredWorkers ?? 0) * 0.35)
+    region.population.employed + productiveHired,
+    region.population.jobsAvailable
   );
+
   let grossRevenue =
     45 +
     Math.round(
-      effectiveLabor * 1.6 * eduProductivityMult * staffRevenueMult * brownoutMult
+      effectiveLabor * 1.55 * eduProductivityMult * staffRevenueMult * brownoutMult
     );
-  const payrollUpkeep = (region.hiredWorkers ?? 0) * 2;
+  const payrollUpkeep = hired * 3;
   let totalUpkeep =
     20 +
     region.upgrades.infrastructure * 8 +
@@ -3254,14 +3103,14 @@ export function computeCityEconomySummary(region: CityRegionState): CityEconomyS
     if (!b.unlocked || !b.facility || b.facility === "none") continue;
     const stats = getFacilityLevelStats(b.facility, b.facilityLevel ?? 1);
     const dmgMult = b.damaged ? 0.5 : 1.0;
-    grossRevenue += Math.round(stats.dailyRevenue * staffRevenueMult * brownoutMult * dmgMult);
+    const demandMult = b.facility === "market" ? customerFlowMult : 1.0;
+    grossRevenue += Math.round(
+      stats.dailyRevenue * staffRevenueMult * brownoutMult * dmgMult * demandMult
+    );
     totalUpkeep += stats.dailyUpkeep;
   }
 
-  grossRevenue += region.upgrades.workers * 18 + transit.dailyTransitRevenue;
-  if (region.factions.directorate.resistance === "maintenance_decay") {
-    totalUpkeep += 60;
-  }
+  grossRevenue += transit.dailyTransitRevenue;
 
   const debtInterest =
     region.metrics.cash < 0
@@ -3270,6 +3119,12 @@ export function computeCityEconomySummary(region: CityRegionState): CityEconomyS
   totalUpkeep += debtInterest;
 
   const netDailyIncome = grossRevenue - totalUpkeep;
+  const incomePerSec = round1(grossRevenue / TOWN_DAY_DURATION_SEC);
+  const expensesPerSec = round1(totalUpkeep / TOWN_DAY_DURATION_SEC);
+  const wagesPerSec = round1(payrollUpkeep / TOWN_DAY_DURATION_SEC);
+  const upkeepPerSec = round1(Math.max(0, totalUpkeep - payrollUpkeep) / TOWN_DAY_DURATION_SEC);
+  const netPerSec = round1(netDailyIncome / TOWN_DAY_DURATION_SEC);
+
   const employmentPct = clamp(
     Math.round(
       (region.population.employed / Math.max(1, region.population.total)) * 100
@@ -3284,6 +3139,11 @@ export function computeCityEconomySummary(region: CityRegionState): CityEconomyS
     dailyRevenue: grossRevenue,
     dailyUpkeep: totalUpkeep,
     netDailyIncome,
+    incomePerSec,
+    expensesPerSec,
+    wagesPerSec,
+    upkeepPerSec,
+    netPerSec,
     economicHealthPct,
     employmentPct,
     payrollUpkeep,
@@ -3291,7 +3151,11 @@ export function computeCityEconomySummary(region: CityRegionState): CityEconomyS
   };
 }
 
-export function advanceDay(save: LivingRealmSave): LivingRealmSave {
+export function advanceDayLifecycle(
+  save: LivingRealmSave,
+  options?: { applyCash?: boolean }
+): LivingRealmSave {
+  const applyCash = options?.applyCash ?? true;
   const reg = save.regions[save.activeRegionId];
   const nextDay = reg.dayCount + 1;
   const { services, workforce } = computeRegionServicesAndWorkforce(
@@ -3304,7 +3168,6 @@ export function advanceDay(save: LivingRealmSave): LivingRealmSave {
     reg.grid,
     reg.upgrades.transit,
     reg.environment.weather,
-    reg.factions.commons.resistance,
     workforce.workerEfficiency,
     reg.extraVehicles ?? 0
   );
@@ -3326,7 +3189,6 @@ export function advanceDay(save: LivingRealmSave): LivingRealmSave {
     if (!b.unlocked || !b.facility || b.facility === "none") continue;
     const level = b.facilityLevel ?? 1;
     const dmgMult = b.damaged ? 0.5 : 1.0;
-    // Damaged facilities provide only half of their environmental output.
     if (b.facility === "workshop" || b.facility === "market") {
       dailyPollution += (b.facility === "workshop" ? 2 + level : level) * dmgMult;
     }
@@ -3344,8 +3206,8 @@ export function advanceDay(save: LivingRealmSave): LivingRealmSave {
   }
 
   const netCash = economy.netDailyIncome;
+  const cashChangeThisTick = applyCash ? netCash : 0;
 
-  // Environmental, Water Security, Energy Security & Service Capacity dynamics
   const nextPollution = clamp(
     reg.environment.pollution + dailyPollution - reg.upgrades.infrastructure
   );
@@ -3401,16 +3263,17 @@ export function advanceDay(save: LivingRealmSave): LivingRealmSave {
   };
   draftEnv.weather = deriveWeatherFromState(reg.id, draftEnv);
 
-  // Population growth / decline
+  const openHomes = Math.max(0, reg.population.housingCapacity - reg.population.total);
   let popGrowth = 0;
   if (
-    reg.population.total < reg.population.housingCapacity &&
-    nextHealth >= 55 &&
-    reg.metrics.trust >= 45 &&
+    openHomes > 0 &&
+    nextHealth >= 50 &&
+    reg.metrics.trust >= 42 &&
     !waterShortage
   ) {
-    popGrowth = 3;
-  } else if (nextHealth < 40 || nextWaterSecurity < 35) {
+    const bonus = nextHealth >= 68 && !powerShortage ? 2 : 0;
+    popGrowth = Math.min(openHomes, Math.max(3, Math.min(6, Math.ceil(openHomes * 0.25) + 2 + bonus)));
+  } else if (nextHealth < 35 || nextWaterSecurity < 30) {
     popGrowth = -3;
   }
 
@@ -3421,9 +3284,9 @@ export function advanceDay(save: LivingRealmSave): LivingRealmSave {
   );
   const unemployment = Math.max(0, nextPopTotal - reg.population.jobsAvailable);
 
-  const inDebtAfter = reg.metrics.cash + netCash < 0;
+  const inDebtAfter = reg.metrics.cash + cashChangeThisTick < 0;
   const metricDrift: Partial<CoreMetrics> = {
-    cash: netCash,
+    cash: cashChangeThisTick,
     stability:
       (unemployment > 18 ? -3 : nextHealth < 45 ? -2 : 1) +
       (services.educationCoverage >= 75 ? 1 : services.educationCoverage < 40 ? -1 : 0) +
@@ -3438,10 +3301,25 @@ export function advanceDay(save: LivingRealmSave): LivingRealmSave {
       (powerShortage ? -3 : 0),
   };
 
-  const nextMetrics = applyMetricDeltas(reg.metrics, metricDrift, true);
-  const nextFactions = inDebtAfter
-    ? applyFactionDeltas(reg.factions, { directorate: -3 })
-    : reg.factions;
+  let nextMetrics = applyMetricDeltas(reg.metrics, metricDrift, true);
+  const extraChronicle: ChronicleEntry[] = [];
+
+  if (nextMetrics.cash < 100 && netCash <= 0) {
+    const grantAmount = 250;
+    nextMetrics = applyMetricDeltas(nextMetrics, { cash: grantAmount }, true);
+    extraChronicle.push({
+      id: `chr_grant_${nextDay}_${Date.now()}`,
+      day: nextDay,
+      timestamp: Date.now(),
+      regionId: reg.id,
+      kind: "grant",
+      title: "Newleaf Town Assistance Grant",
+      summary: `Received +$${grantAmount} regional grant to help keep the town growing.`,
+      detail: "Build a Market, Craft Workshop, or Housing Block to lift income per second.",
+      cashDelta: grantAmount,
+    });
+  }
+
   const nextPop = computePopulationFromGrid(reg.grid, draftEnv, nextMetrics, nextPopTotal);
   const { services: nextServices, workforce: nextWorkforce } =
     computeRegionServicesAndWorkforce(
@@ -3451,18 +3329,17 @@ export function advanceDay(save: LivingRealmSave): LivingRealmSave {
       reg.hiredWorkers ?? 0
     );
 
-  // Refresh completed daily contracts on day advance
   const hasOpenContract = reg.contracts.some((c) => !c.completed);
   const nextContracts = hasOpenContract
     ? reg.contracts
     : [...createDailyContracts(reg.id, nextDay), ...reg.contracts.slice(0, 3)];
 
   const alerts: string[] = [];
-  if (waterShortage) alerts.push(`Water deficit (${waterSurplus} W)`);
-  if (powerShortage) alerts.push(`Power brownout (${powerSurplus} P, -28% rev)`);
-  if (inDebtAfter) alerts.push(`Treasury deficit ($${nextMetrics.cash})`);
+  if (waterShortage) alerts.push(`Water low (${Math.abs(waterSurplus)} short)`);
+  if (powerShortage) alerts.push(`Power low (${Math.abs(powerSurplus)} short)`);
+  if (inDebtAfter) alerts.push(`Low funds ($${nextMetrics.cash})`);
   if (nextWorkforce.workerEfficiency < 90) {
-    alerts.push(`Understaffed (${nextWorkforce.workerEfficiency}%)`);
+    alerts.push(`Needs staff (${nextWorkforce.workerEfficiency}%)`);
   }
 
   const summaryEntry: ChronicleEntry = {
@@ -3471,1062 +3348,89 @@ export function advanceDay(save: LivingRealmSave): LivingRealmSave {
     timestamp: Date.now(),
     regionId: reg.id,
     kind: "day_summary",
-    question: `End of Day ${reg.dayCount} Ledger`,
-    chosenStance: `Day ${nextDay} · Weather: ${draftEnv.weather}`,
-    advisorPushback: `Revenue +$${grossRevenue}, Upkeep -$${totalUpkeep} (Net ${netCash >= 0 ? "+" : ""}$${netCash}).`,
-    consequenceSummary: `Pop ${nextPop.total} (${nextPop.employed} emp), Health ${nextHealth}%, WaterSec ${nextWaterSecurity}%, EnergySec ${nextEnergySecurity}%${alerts.length > 0 ? ` · Alerts: ${alerts.join(", ")}` : ""}.`,
-    pillarDelta: metricDrift,
-    factionDelta: inDebtAfter ? { directorate: -3 } : {},
+    title: `Day ${nextDay} Report`,
+    summary: `Earned +$${grossRevenue}/day (${economy.incomePerSec}/s), Costs -$${totalUpkeep}/day (${economy.expensesPerSec}/s).`,
+    detail: `${nextPop.total} residents${popGrowth > 0 ? ` (+${popGrowth} moved in)` : ""}, Weather: ${WEATHER_CATALOG[draftEnv.weather].label}${alerts.length > 0 ? ` · Notes: ${alerts.join(", ")}` : ""}.`,
+    cashDelta: netCash,
   };
-
-  const currentMeters = reg.coreMeters ?? createDefaultCoreMeters();
-  const prosperityNudge = netCash >= 35 ? 1 : netCash < 0 ? -1 : 0;
-  const nextCoreMeters: CoreFourMeters = {
-    ...currentMeters,
-    prosperity: clamp(currentMeters.prosperity + prosperityNudge),
-  };
-  const metersBelow25 = CORE_METER_KEYS.filter((m) => nextCoreMeters[m] < 25).length;
-  const nextRecoveryTurnRequired = reg.recoveryTurnRequired ? metersBelow25 >= 2 : false;
 
   return finalizeRegionUpdate(save, {
     ...reg,
     dayCount: nextDay,
     metrics: nextMetrics,
     environment: draftEnv,
-    factions: nextFactions,
     population: nextPop,
     services: nextServices,
     workforce: nextWorkforce,
     contracts: nextContracts,
-    coreMeters: nextCoreMeters,
-    recoveryTurnRequired: nextRecoveryTurnRequired,
-    chronicle: [summaryEntry, ...reg.chronicle],
+    chronicle: [summaryEntry, ...extraChronicle, ...reg.chronicle].slice(0, 40),
   });
 }
 
-export function applyWorldCommands(
+export function advanceDay(save: LivingRealmSave): LivingRealmSave {
+  return advanceDayLifecycle(save, { applyCash: true });
+}
+
+export function tickTownSimulation(
   save: LivingRealmSave,
-  commands: WorldCommand[],
-  sourceQuestion?: string
+  deltaRealSeconds: number,
+  speedMultiplier: number
 ): LivingRealmSave {
-  let workingSave = save;
-  let reg = workingSave.regions[workingSave.activeRegionId];
-
-  for (const cmd of commands) {
-    switch (cmd.type) {
-      case "ADJUST_METRICS": {
-        reg = {
-          ...reg,
-          metrics: applyMetricDeltas(
-            reg.metrics,
-            {
-              cash: clamp(cmd.delta.cash ?? 0, -600, 600),
-              reputation: clamp(cmd.delta.reputation ?? 0, -30, 30),
-              momentum: clamp(cmd.delta.momentum ?? 0, -25, 25),
-              stability: clamp(cmd.delta.stability ?? 0, -25, 25),
-              trust: clamp(cmd.delta.trust ?? 0, -25, 25),
-            },
-            false
-          ),
-        };
-        break;
-      }
-      case "ADJUST_ENVIRONMENT": {
-        reg = {
-          ...reg,
-          environment: applyEnvDeltas(reg.environment, {
-            pollution: clamp(cmd.delta.pollution ?? 0, -25, 25),
-            waterSecurity: clamp(cmd.delta.waterSecurity ?? 0, -25, 25),
-            energySecurity: clamp(cmd.delta.energySecurity ?? 0, -25, 25),
-            greenery: clamp(cmd.delta.greenery ?? 0, -25, 25),
-            cleanliness: clamp(cmd.delta.cleanliness ?? 0, -25, 25),
-            floodRisk: clamp(cmd.delta.floodRisk ?? 0, -25, 25),
-            publicHealth: clamp(cmd.delta.publicHealth ?? 0, -25, 25),
-          }),
-        };
-        break;
-      }
-      case "ADJUST_FACTIONS": {
-        reg = {
-          ...reg,
-          factions: applyFactionDeltas(reg.factions, {
-            guild: clamp(cmd.delta.guild ?? 0, -25, 25),
-            commons: clamp(cmd.delta.commons ?? 0, -25, 25),
-            directorate: clamp(cmd.delta.directorate ?? 0, -25, 25),
-          }),
-        };
-        break;
-      }
-      case "SET_WEATHER": {
-        reg = {
-          ...reg,
-          environment: { ...reg.environment, weather: cmd.weather },
-        };
-        break;
-      }
-      case "START_MISSION": {
-        const activeCount = reg.missions.filter((m) => m.status === "active").length;
-        if (activeCount < 5) {
-          const duration = Math.max(2, Math.min(10, Math.round(cmd.mission.durationDays || 4)));
-          const newMission: MissionState = {
-            id: `mis_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-            title: cmd.mission.title,
-            category: cmd.mission.category,
-            summary: cmd.mission.summary,
-            context: cmd.mission.context,
-            sourceQuestion: cmd.mission.sourceQuestion || sourceQuestion,
-            objective: cmd.mission.objective,
-            targetRow: cmd.mission.targetRow,
-            targetCol: cmd.mission.targetCol,
-            rewardMetrics: cmd.mission.rewardMetrics,
-            rewardEnv: cmd.mission.rewardEnv,
-            rewardFactions: cmd.mission.rewardFactions,
-            penaltyMetrics: cmd.mission.penaltyMetrics,
-            penaltyFactions: cmd.mission.penaltyFactions,
-            startDay: reg.dayCount,
-            deadlineDay: reg.dayCount + duration,
-            status: "active",
-            followUpTopic: cmd.mission.followUpTopic,
-          };
-          reg = {
-            ...reg,
-            missions: [newMission, ...reg.missions],
-          };
-        }
-        break;
-      }
-      case "CONSTRUCT_FACILITY": {
-        if (cmd.facility !== "none") {
-          const syncedSave = finalizeRegionUpdate(workingSave, reg);
-          const syncedReg = syncedSave.regions[syncedSave.activeRegionId];
-          const targetCell =
-            typeof cmd.row === "number" && typeof cmd.col === "number"
-              ? syncedReg.grid.find((b) => b.row === cmd.row && b.col === cmd.col)
-              : syncedReg.grid.find(
-                  (b) =>
-                    b.unlocked &&
-                    b.quarter !== "civic_square" &&
-                    b.facility === "none" &&
-                    (!cmd.quarter || b.quarter === cmd.quarter)
-                ) ??
-                syncedReg.grid.find(
-                  (b) => b.unlocked && b.quarter !== "civic_square" && b.facility === "none"
-                );
-
-          if (targetCell) {
-            const tx = attemptConstructFacility(
-              syncedSave,
-              targetCell.row,
-              targetCell.col,
-              cmd.facility
-            );
-            workingSave = tx.save;
-            reg = workingSave.regions[workingSave.activeRegionId];
-            if (!tx.ok) {
-              reg = {
-                ...reg,
-                chronicle: [
-                  {
-                    id: `chr_ai_rej_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-                    day: reg.dayCount,
-                    timestamp: Date.now(),
-                    regionId: reg.id,
-                    kind: "construction",
-                    question: sourceQuestion || "World Director Build Order",
-                    chosenStance: `Deferred ${FACILITY_CATALOG[cmd.facility].label}`,
-                    advisorPushback: tx.reason,
-                    consequenceSummary: `Director build order skipped: ${tx.reason}.`,
-                    pillarDelta: {},
-                    factionDelta: {},
-                  },
-                  ...reg.chronicle,
-                ],
-              };
-            }
-          }
-        }
-        break;
-      }
-      case "UPGRADE_FACILITY": {
-        const syncedSave = finalizeRegionUpdate(workingSave, reg);
-        const tx = attemptUpgradeFacility(syncedSave, cmd.row, cmd.col);
-        workingSave = tx.save;
-        reg = workingSave.regions[workingSave.activeRegionId];
-        break;
-      }
-      case "ERECT_MONUMENT": {
-        const r =
-          typeof cmd.row === "number" && Number.isFinite(cmd.row)
-            ? Math.max(0, Math.min(11, Math.round(cmd.row)))
-            : 5;
-        const c =
-          typeof cmd.col === "number" && Number.isFinite(cmd.col)
-            ? Math.max(0, Math.min(11, Math.round(cmd.col)))
-            : 5;
-        const monId = `mon_${Date.now()}`;
-        reg = {
-          ...reg,
-          grid: reg.grid.map((b) =>
-            b.row === r && b.col === c ? { ...b, monumentId: monId } : b
-          ),
-        };
-        break;
-      }
-    }
+  if (speedMultiplier <= 0 || deltaRealSeconds <= 0) {
+    return save;
   }
 
-  return finalizeRegionUpdate(workingSave, reg);
-}
+  const dtSim = Math.min(2.0, deltaRealSeconds) * speedMultiplier;
+  let working = save;
+  let reg = working.regions[working.activeRegionId];
+  const economy = computeCityEconomySummary(reg);
 
-export function applyChronicleResolution(
-  save: LivingRealmSave,
-  entry: Omit<ChronicleEntry, "id" | "day" | "timestamp" | "regionId" | "kind"> & {
-    commands?: WorldCommand[];
-  },
-  countTowardDailyQuota = true
-): LivingRealmSave {
-  const quota = refreshDailyQuota(save.quota);
-  const afterCommands = entry.commands?.length
-    ? applyWorldCommands(save, entry.commands, entry.question)
-    : save;
+  // Smooth continuous cash accumulation from per-second net income
+  const nextAccumTotal = (reg.cashAccumulator ?? 0) + economy.netPerSec * dtSim;
+  const wholeCashDelta =
+    nextAccumTotal >= 0 ? Math.floor(nextAccumTotal) : Math.ceil(nextAccumTotal);
+  const nextRemainder = nextAccumTotal - wholeCashDelta;
+  const nextCash =
+    wholeCashDelta !== 0
+      ? Math.max(MIN_TREASURY_FLOOR, reg.metrics.cash + wholeCashDelta)
+      : reg.metrics.cash;
 
-  const region = afterCommands.regions[afterCommands.activeRegionId];
+  let nextProgress = (reg.simDayProgress ?? 0) + dtSim;
 
-  const nextMetrics = applyMetricDeltas(region.metrics, entry.pillarDelta);
-  const evaluatedFactions = applyFactionDeltas(region.factions, entry.factionDelta);
-
-  const fullEntry: ChronicleEntry = {
-    id: `chr_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-    day: region.dayCount,
-    timestamp: Date.now(),
-    regionId: region.id,
-    kind: "decree",
-    question: entry.question,
-    chosenStance: entry.chosenStance,
-    advisorPushback: entry.advisorPushback,
-    consequenceSummary: entry.consequenceSummary,
-    pillarDelta: entry.pillarDelta,
-    factionDelta: entry.factionDelta,
-    erectedMonument: entry.erectedMonument,
-  };
-
-  let nextGrid = region.grid;
-  if (fullEntry.erectedMonument) {
-    const m = fullEntry.erectedMonument;
-    nextGrid = nextGrid.map((b) =>
-      b.row === m.row && b.col === m.col ? { ...b, monumentId: m.id } : b
-    );
-  }
-
-  const finalized = finalizeRegionUpdate(afterCommands, {
-    ...region,
-    metrics: nextMetrics,
-    factions: evaluatedFactions,
-    grid: nextGrid,
-    chronicle: [fullEntry, ...region.chronicle],
-  });
-
-  return {
-    ...finalized,
-    quota: countTowardDailyQuota
-      ? { ...quota, questionsUsed: quota.questionsUsed + 1 }
-      : quota,
-  };
-}
-
-export function appendCouncilHistory(
-  save: LivingRealmSave,
-  records: CouncilTurnRecord[]
-): LivingRealmSave {
-  const reg = save.regions[save.activeRegionId];
-  const nextHistory = [...(reg.councilHistory ?? []), ...records].slice(-12);
-  return {
-    ...save,
-    regions: {
-      ...save.regions,
-      [reg.id]: {
-        ...reg,
-        councilHistory: nextHistory,
-      },
-    },
-    lastSavedAt: Date.now(),
-  };
-}
-
-export function evaluateSynergy(
-  combinedRawDeltas: CoreFourMeters,
-  afterBaseClamp: CoreFourMeters,
-  recoveryTurnRequired: boolean
-): SynergyEvaluationResult {
-  const deltaValues = CORE_METER_KEYS.map((m) => combinedRawDeltas[m]);
-  const netDeltaTotal = deltaValues.reduce((sum, v) => sum + v, 0);
-  const positiveCount = deltaValues.filter((v) => v > 0).length;
-  const minIndividualDelta = Math.min(...deltaValues);
-  const maxIndividualDelta = Math.max(...deltaValues);
-  const deltaSpread = maxIndividualDelta - minIndividualDelta;
-  const minBaseMeterAfter = Math.min(...CORE_METER_KEYS.map((m) => afterBaseClamp[m]));
-
-  if (recoveryTurnRequired) {
-    return {
-      eligible: false,
-      bonusPerMeter: 0,
-      netDeltaTotal,
-      minIndividualDelta,
-      deltaSpread,
-      minBaseMeterAfter,
-      reason: "Recovery turn active after Compound Collapse — Thriving Synergy blocked.",
+  if (nextCash !== reg.metrics.cash || nextRemainder !== reg.cashAccumulator || nextProgress !== reg.simDayProgress) {
+    reg = {
+      ...reg,
+      metrics: nextCash !== reg.metrics.cash ? { ...reg.metrics, cash: nextCash } : reg.metrics,
+      cashAccumulator: nextRemainder,
+      simDayProgress: nextProgress,
     };
-  }
-  if (netDeltaTotal < 12) {
-    return {
-      eligible: false,
-      bonusPerMeter: 0,
-      netDeltaTotal,
-      minIndividualDelta,
-      deltaSpread,
-      minBaseMeterAfter,
-      reason: `Net meter delta (${netDeltaTotal}) is below +12 threshold.`,
-    };
-  }
-  if (positiveCount < 3) {
-    return {
-      eligible: false,
-      bonusPerMeter: 0,
-      netDeltaTotal,
-      minIndividualDelta,
-      deltaSpread,
-      minBaseMeterAfter,
-      reason: `Only ${positiveCount}/4 meters gained positively (need at least 3).`,
-    };
-  }
-  if (minIndividualDelta < -2) {
-    return {
-      eligible: false,
-      bonusPerMeter: 0,
-      netDeltaTotal,
-      minIndividualDelta,
-      deltaSpread,
-      minBaseMeterAfter,
-      reason: `Minimum meter delta (${minIndividualDelta}) is below -2 floor.`,
-    };
-  }
-  if (deltaSpread > 18) {
-    return {
-      eligible: false,
-      bonusPerMeter: 0,
-      netDeltaTotal,
-      minIndividualDelta,
-      deltaSpread,
-      minBaseMeterAfter,
-      reason: `Meter delta spread (${deltaSpread}) exceeds 18 max.`,
-    };
-  }
-  if (minBaseMeterAfter <= 45) {
-    return {
-      eligible: false,
-      bonusPerMeter: 0,
-      netDeltaTotal,
-      minIndividualDelta,
-      deltaSpread,
-      minBaseMeterAfter,
-      reason: `Lowest meter after base resolution (${minBaseMeterAfter}) must exceed 45.`,
-    };
-  }
-
-  return {
-    eligible: true,
-    bonusPerMeter: 3,
-    netDeltaTotal,
-    minIndividualDelta,
-    deltaSpread,
-    minBaseMeterAfter,
-    reason: "Balanced multi-meter consensus achieved (+3 all meters, +$15 stipend).",
-  };
-}
-
-export function resolveCouncilDeliberation(
-  save: LivingRealmSave,
-  pkg: CouncilDeliberationPackage,
-  selectionInput: CouncilSelectionInput
-): DeliberationResolutionResult {
-  const safeSave = hydrateRealmSave(save) ?? save;
-  const wallet = safeSave.playerWallet ?? createDefaultPlayerWallet();
-
-  if (selectionInput.deliberationId !== pkg.deliberationId) {
-    return {
-      ok: false,
-      error: "Deliberation ID mismatch.",
-      save,
-      reward: {
-        baseReward: 60,
-        difficultyMultiplier: 1,
-        economicMultiplier: 1,
-        effortCostComponent: 0,
-        synergyBonus: 0,
-        collapsePenaltyMultiplier: 1,
-        finalReward: 0,
-        reasonCode: "REJECTED_INVALID",
+    working = {
+      ...working,
+      regions: {
+        ...working.regions,
+        [reg.id]: reg,
       },
     };
   }
 
-  if (wallet.completedDeliberationIds.includes(pkg.deliberationId)) {
-    return {
-      ok: false,
-      error: "This council deliberation has already been resolved.",
-      save,
-      reward: {
-        baseReward: 60,
-        difficultyMultiplier: 1,
-        economicMultiplier: 1,
-        effortCostComponent: 0,
-        synergyBonus: 0,
-        collapsePenaltyMultiplier: 1,
-        finalReward: 0,
-        reasonCode: "REJECTED_DUPLICATE",
-      },
-    };
-  }
-
-  const rawSelections = selectionInput.selections as Record<string, unknown> | undefined;
-  if (!rawSelections || typeof rawSelections !== "object") {
-    return {
-      ok: false,
-      error: "Missing advisor selections.",
-      save,
-      reward: {
-        baseReward: 60,
-        difficultyMultiplier: 1,
-        economicMultiplier: 1,
-        effortCostComponent: 0,
-        synergyBonus: 0,
-        collapsePenaltyMultiplier: 1,
-        finalReward: 0,
-        reasonCode: "REJECTED_INVALID",
-      },
-    };
-  }
-
-  const expectedKeys: readonly CouncilAdvisorId[] = ["guild", "commons", "directorate"];
-  const providedKeys = Object.keys(rawSelections);
-  if (
-    providedKeys.length !== 3 ||
-    expectedKeys.some((k) => typeof rawSelections[k] !== "string" || !rawSelections[k])
-  ) {
-    return {
-      ok: false,
-      error: "Exactly one option must be selected for Guild, Commons, and Directorate.",
-      save,
-      reward: {
-        baseReward: 60,
-        difficultyMultiplier: 1,
-        economicMultiplier: 1,
-        effortCostComponent: 0,
-        synergyBonus: 0,
-        collapsePenaltyMultiplier: 1,
-        finalReward: 0,
-        reasonCode: "REJECTED_INVALID",
-      },
-    };
-  }
-
-  const resolvedOptions: CouncilOption[] = [];
-  const seenOptionIds = new Set<string>();
-  for (const advId of expectedKeys) {
-    const advisor = pkg.advisors.find((a) => a.id === advId);
-    if (!advisor) {
-      return {
-        ok: false,
-        error: `Deliberation package missing advisor ${advId}.`,
-        save,
-        reward: {
-          baseReward: 60,
-          difficultyMultiplier: 1,
-          economicMultiplier: 1,
-          effortCostComponent: 0,
-          synergyBonus: 0,
-          collapsePenaltyMultiplier: 1,
-          finalReward: 0,
-          reasonCode: "REJECTED_INVALID",
+  // Automatic town day lifecycle (population move-ins, weather, goals) without double-counting cash
+  while (nextProgress >= TOWN_DAY_DURATION_SEC) {
+    nextProgress -= TOWN_DAY_DURATION_SEC;
+    working = advanceDayLifecycle(working, { applyCash: false });
+    const updatedReg = working.regions[working.activeRegionId];
+    working = {
+      ...working,
+      regions: {
+        ...working.regions,
+        [updatedReg.id]: {
+          ...updatedReg,
+          simDayProgress: nextProgress,
         },
-      };
-    }
-    const chosenId = rawSelections[advId] as string;
-    const option = advisor.options.find((o) => o.id === chosenId);
-    if (!option || option.advisorId !== advId || seenOptionIds.has(option.id)) {
-      return {
-        ok: false,
-        error: `Invalid option "${chosenId}" for advisor ${advId}.`,
-        save,
-        reward: {
-          baseReward: 60,
-          difficultyMultiplier: 1,
-          economicMultiplier: 1,
-          effortCostComponent: 0,
-          synergyBonus: 0,
-          collapsePenaltyMultiplier: 1,
-          finalReward: 0,
-          reasonCode: "REJECTED_INVALID",
-        },
-      };
-    }
-    seenOptionIds.add(option.id);
-    resolvedOptions.push(option);
-  }
-
-  const selectedTuple = resolvedOptions as [CouncilOption, CouncilOption, CouncilOption];
-  let workingSave = structuredClone(safeSave);
-  let reg = workingSave.regions[workingSave.activeRegionId];
-  const regBeforeCash = reg.metrics.cash;
-  const regBeforeWeather = reg.environment.weather;
-  const regBeforeMetrics = { ...reg.metrics };
-  const regBeforeEnv = { ...reg.environment };
-  const regBeforeTier = reg.tier;
-  const walletBeforeBalance = wallet.balance;
-  const recoveryBefore = Boolean(reg.recoveryTurnRequired);
-
-  // Apply secondary municipal effects cleanly (never debits playerWallet)
-  let validatedProjectCost = 0;
-  const secondaryNotes: string[] = [];
-  const appliedChanges: AppliedSimulationChange[] = [];
-
-  for (const opt of selectedTuple) {
-    const fx = opt.secondaryEffects;
-    if (!fx) continue;
-
-    if (typeof fx.cashProjectCost === "number" && fx.cashProjectCost > 0) {
-      const boundedCost = Math.min(1000, Math.round(fx.cashProjectCost));
-      if (reg.metrics.cash >= boundedCost) {
-        reg = {
-          ...reg,
-          metrics: applyMetricDeltas(reg.metrics, { cash: -boundedCost }),
-        };
-        workingSave = {
-          ...workingSave,
-          regions: { ...workingSave.regions, [reg.id]: reg },
-        };
-        validatedProjectCost += boundedCost;
-        secondaryNotes.push(`-$${boundedCost} project outlay`);
-        appliedChanges.push({
-          kind: "treasury",
-          label: `${opt.label} outlay`,
-          detail: `Invested $${boundedCost} from municipal treasury.`,
-          deltaText: `-$${boundedCost}`,
-          tone: "neutral",
-        });
-      } else {
-        secondaryNotes.push(`${opt.label}: deferred $${boundedCost} outlay (low cash)`);
-        appliedChanges.push({
-          kind: "deferred",
-          label: `${opt.label} deferred`,
-          detail: `Deferred $${boundedCost} project outlay because municipal cash ($${reg.metrics.cash}) was too low.`,
-          deltaText: "$0",
-          tone: "warning",
-        });
-      }
-    }
-
-    if (fx.constructFacility && fx.constructFacility !== "none") {
-      const openParcel = reg.grid.find(
-        (b) => b.unlocked && b.quarter !== "civic_square" && b.facility === "none"
-      );
-      if (openParcel) {
-        const tx = attemptConstructFacility(
-          workingSave,
-          openParcel.row,
-          openParcel.col,
-          fx.constructFacility
-        );
-        if (tx.ok) {
-          workingSave = tx.save;
-          reg = workingSave.regions[workingSave.activeRegionId];
-          validatedProjectCost += tx.cost;
-          secondaryNotes.push(
-            `Built ${FACILITY_CATALOG[fx.constructFacility].label} (-$${tx.cost})`
-          );
-          appliedChanges.push({
-            kind: "facility_built",
-            label: `${FACILITY_CATALOG[fx.constructFacility].label} Built`,
-            detail: `Constructed at parcel (${openParcel.row + 1},${openParcel.col + 1}) for $${tx.cost}.`,
-            deltaText: `-$${tx.cost}`,
-            tone: "positive",
-          });
-        } else {
-          appliedChanges.push({
-            kind: "deferred",
-            label: `${FACILITY_CATALOG[fx.constructFacility].label} Deferred`,
-            detail: `Could not construct facility (${tx.reason}).`,
-            tone: "warning",
-          });
-        }
-      } else {
-        appliedChanges.push({
-          kind: "deferred",
-          label: `${FACILITY_CATALOG[fx.constructFacility].label} Deferred`,
-          detail: "No open unlocked buildable parcel available at current tier.",
-          tone: "warning",
-        });
-      }
-    }
-
-    if (fx.weatherShift && fx.weatherShift !== "unchanged") {
-      const prevWeather = reg.environment.weather;
-      reg = {
-        ...reg,
-        environment: { ...reg.environment, weather: fx.weatherShift },
-      };
-      workingSave = {
-        ...workingSave,
-        regions: { ...workingSave.regions, [reg.id]: reg },
-      };
-      secondaryNotes.push(`Weather -> ${fx.weatherShift}`);
-      if (fx.weatherShift !== prevWeather) {
-        appliedChanges.push({
-          kind: "weather",
-          label: "Weather Shifted",
-          detail: `Regional weather shifted from ${regBeforeWeather} to ${fx.weatherShift}.`,
-          deltaText: fx.weatherShift,
-          tone:
-            fx.weatherShift === "storm" ||
-            fx.weatherShift === "flooding" ||
-            fx.weatherShift === "smog" ||
-            fx.weatherShift === "heatwave"
-              ? "warning"
-              : "neutral",
-        });
-      }
-    }
-  }
-
-  // Step 1 & 2: Sum raw meter deltas across all 3 advisors BEFORE clamping
-  const before: CoreFourMeters = { ...(reg.coreMeters ?? createDefaultCoreMeters()) };
-  const combinedRawDeltas: CoreFourMeters = {
-    environment:
-      selectedTuple[0].meterDeltas.environment +
-      selectedTuple[1].meterDeltas.environment +
-      selectedTuple[2].meterDeltas.environment,
-    publicHealth:
-      selectedTuple[0].meterDeltas.publicHealth +
-      selectedTuple[1].meterDeltas.publicHealth +
-      selectedTuple[2].meterDeltas.publicHealth,
-    prosperity:
-      selectedTuple[0].meterDeltas.prosperity +
-      selectedTuple[1].meterDeltas.prosperity +
-      selectedTuple[2].meterDeltas.prosperity,
-    order:
-      selectedTuple[0].meterDeltas.order +
-      selectedTuple[1].meterDeltas.order +
-      selectedTuple[2].meterDeltas.order,
-  };
-
-  const afterBaseClamp: CoreFourMeters = {
-    environment: clamp(before.environment + combinedRawDeltas.environment),
-    publicHealth: clamp(before.publicHealth + combinedRawDeltas.publicHealth),
-    prosperity: clamp(before.prosperity + combinedRawDeltas.prosperity),
-    order: clamp(before.order + combinedRawDeltas.order),
-  };
-
-  // Step 3: Evaluate Thriving Synergy (all 6 conditions)
-  const synergy = evaluateSynergy(
-    combinedRawDeltas,
-    afterBaseClamp,
-    Boolean(reg.recoveryTurnRequired)
-  );
-  const afterSynergy: CoreFourMeters = synergy.eligible
-    ? {
-        environment: clamp(afterBaseClamp.environment + synergy.bonusPerMeter),
-        publicHealth: clamp(afterBaseClamp.publicHealth + synergy.bonusPerMeter),
-        prosperity: clamp(afterBaseClamp.prosperity + synergy.bonusPerMeter),
-        order: clamp(afterBaseClamp.order + synergy.bonusPerMeter),
-      }
-    : { ...afterBaseClamp };
-
-  // Step 4: Deterministic seeded crisis & Compound Collapse evaluation
-  const simSeed = reg.simSeed || deriveDefaultSimSeed(reg.id, 1);
-  const seedUsed = deriveDeterministicSeed(
-    simSeed,
-    reg.dayCount,
-    pkg.deliberationId,
-    "disaster"
-  );
-  const rng = mulberry32(seedUsed);
-
-  const countLt25 = CORE_METER_KEYS.filter((m) => afterSynergy[m] < 25).length;
-  const minAfterSynergy = Math.min(...CORE_METER_KEYS.map((m) => afterSynergy[m]));
-  const compoundCollapseTriggered = countLt25 >= 2;
-
-  const afterDisasters: CoreFourMeters = { ...afterSynergy };
-  let nextEnv = { ...reg.environment };
-  let nextMetrics = { ...reg.metrics };
-  let nextGrid = reg.grid;
-
-  const singleMeterDefs: Array<{
-    meter: Exclude<CoreMeterKey, "prosperity">;
-    disasterKind: DisasterRiskRoll["disasterKind"];
-  }> = [
-    { meter: "environment", disasterKind: "ecological" },
-    { meter: "publicHealth", disasterKind: "health" },
-    { meter: "order", disasterKind: "civic" },
-  ];
-
-  const riskRolls: DisasterRiskRoll[] = singleMeterDefs.map(({ meter, disasterKind }) => {
-    const meterValue = afterSynergy[meter];
-    const probability =
-      meterValue >= 30
-        ? 0
-        : Math.max(0.35, Math.min(1.0, 0.35 + ((30 - meterValue) / 30) * 0.65));
-    const roll = rng();
-    const triggered = !compoundCollapseTriggered && probability > 0 && roll < probability;
-    return {
-      meter,
-      meterValue,
-      probability: Number(probability.toFixed(6)),
-      roll: Number(roll.toFixed(6)),
-      triggered,
-      disasterKind,
+      },
     };
-  });
-
-  const disasterSummaryParts: string[] = [];
-  let severity: 0 | 1 | 2 | 3 = 0;
-  const damagedParcels: Array<{ row: number; col: number; facility: FacilityType }> = [];
-  let nextRecoveryTurnRequired = Boolean(reg.recoveryTurnRequired);
-
-  if (compoundCollapseTriggered) {
-    severity =
-      countLt25 >= 3 || minAfterSynergy < 15
-        ? 3
-        : minAfterSynergy < 20
-          ? 2
-          : 1;
-    nextRecoveryTurnRequired = true;
-
-    const parcelRng = mulberry32(
-      deriveDeterministicSeed(simSeed, reg.dayCount, pkg.deliberationId, "collapse_parcels")
-    );
-    const candidates = reg.grid
-      .filter(
-        (b) =>
-          b.unlocked &&
-          b.quarter !== "civic_square" &&
-          b.facility !== "none" &&
-          !b.damaged
-      )
-      .slice();
-
-    for (let i = candidates.length - 1; i > 0; i--) {
-      const j = Math.floor(parcelRng() * (i + 1));
-      const tmp = candidates[i];
-      candidates[i] = candidates[j];
-      candidates[j] = tmp;
-    }
-
-    const victims = candidates.slice(0, severity);
-    if (victims.length > 0) {
-      const victimKeys = new Set(victims.map((v) => `${v.row}:${v.col}`));
-      nextGrid = reg.grid.map((b) =>
-        victimKeys.has(`${b.row}:${b.col}`) ? { ...b, damaged: true } : b
-      );
-      for (const v of victims) {
-        damagedParcels.push({ row: v.row, col: v.col, facility: v.facility });
-      }
-    }
-
-    nextMetrics = applyMetricDeltas(nextMetrics, {
-      stability: -(3 * severity),
-      trust: -(3 * severity),
-    });
-    disasterSummaryParts.push(
-      `Compound Collapse (Severity ${severity}, ${damagedParcels.length} damaged)`
-    );
-  } else {
-    // Clear recoveryTurnRequired once fewer than 2 meters remain < 25
-    if (nextRecoveryTurnRequired && countLt25 < 2) {
-      nextRecoveryTurnRequired = false;
-    }
-
-    for (const r of riskRolls) {
-      if (!r.triggered) continue;
-      if (r.disasterKind === "ecological") {
-        afterDisasters.environment = clamp(afterDisasters.environment - 4);
-        nextEnv = applyEnvDeltas(nextEnv, { pollution: 8, greenery: -5 });
-        disasterSummaryParts.push("Ecological Crisis (smog spike)");
-      } else if (r.disasterKind === "health") {
-        afterDisasters.publicHealth = clamp(afterDisasters.publicHealth - 4);
-        nextEnv = applyEnvDeltas(nextEnv, { publicHealth: -6 });
-        disasterSummaryParts.push("Public Health Surge");
-      } else {
-        afterDisasters.order = clamp(afterDisasters.order - 4);
-        nextMetrics = applyMetricDeltas(nextMetrics, { stability: -5, trust: -5 });
-        disasterSummaryParts.push("Civic Unrest");
-      }
-    }
   }
 
-  // Gentle coherence sync from core meter changes to legacy city indicators (never alters coreMeters or cash)
-  nextEnv = applyEnvDeltas(nextEnv, {
-    pollution: Math.round(-(afterDisasters.environment - before.environment) * 0.4),
-    publicHealth: Math.round((afterDisasters.publicHealth - before.publicHealth) * 0.5),
-  });
-  nextMetrics = applyMetricDeltas(nextMetrics, {
-    momentum: Math.round((afterDisasters.prosperity - before.prosperity) * 0.4),
-    stability: Math.round((afterDisasters.order - before.order) * 0.4),
-    trust: Math.round(
-      ((afterDisasters.publicHealth - before.publicHealth) +
-        (afterDisasters.order - before.order)) *
-        0.25
-    ),
-    reputation: synergy.eligible ? 4 : compoundCollapseTriggered ? -3 : 2,
-  });
-
-  const disasters: DisasterEvaluationResult = {
-    seedUsed,
-    riskRolls,
-    compoundCollapseTriggered,
-    severity,
-    damagedParcels,
-    recoveryTurnRequired: nextRecoveryTurnRequired,
-  };
-
-  // Step 5: Compute personal playerWallet payout (strictly separate from municipal treasury)
-  const reward: PlayerRewardBreakdown = calculatePlayerReward({
-    selectedOptions: selectedTuple,
-    prosperityAfterDisasters: afterDisasters.prosperity,
-    validatedProjectCost,
-    synergyEligible: synergy.eligible,
-    compoundCollapseTriggered,
-  });
-
-  const nowMs = Date.now();
-  const ledgerEntry: RewardLedgerEntry = {
-    deliberationId: pkg.deliberationId,
-    day: reg.dayCount,
-    amount: reward.finalReward,
-    reasonCode: reward.reasonCode,
-    timestamp: nowMs,
-  };
-
-  const nextWallet: PlayerWalletState = {
-    balance: wallet.balance + reward.finalReward,
-    totalEarned: wallet.totalEarned + reward.finalReward,
-    completedDeliberationIds: [...wallet.completedDeliberationIds, pkg.deliberationId].slice(-200),
-    ledger: [ledgerEntry, ...wallet.ledger].slice(0, 50),
-  };
-
-  const meterDiffSummary: CoreFourMeters = {
-    environment: afterDisasters.environment - before.environment,
-    publicHealth: afterDisasters.publicHealth - before.publicHealth,
-    prosperity: afterDisasters.prosperity - before.prosperity,
-    order: afterDisasters.order - before.order,
-  };
-
-  const formatSigned = (n: number) => (n >= 0 ? `+${n}` : `${n}`);
-  const disasterSummary =
-    disasterSummaryParts.length > 0 ? disasterSummaryParts.join("; ") : null;
-
-  const entryId = `chr_council_${nowMs}_${fnv1a32(pkg.deliberationId).toString(36).slice(0, 5)}`;
-  const chosenStance = selectedTuple.map((o) => o.label).join(" · ");
-  const advisorPushback = selectedTuple
-    .map((o) => `${o.advisorId.toUpperCase()}: ${o.chronicleSnippet}`)
-    .join(" | ");
-  const consequenceSummary = [
-    `Meters: Env ${formatSigned(meterDiffSummary.environment)}, Health ${formatSigned(meterDiffSummary.publicHealth)}, Pros ${formatSigned(meterDiffSummary.prosperity)}, Order ${formatSigned(meterDiffSummary.order)}`,
-    synergy.eligible ? "Thriving Synergy (+3 all)" : null,
-    disasterSummary,
-    ...secondaryNotes,
-    `Stipend: +$${reward.finalReward} (${reward.reasonCode})`,
-  ]
-    .filter(Boolean)
-    .join(" · ");
-
-  const chronicleEntry: ChronicleEntry = {
-    id: entryId,
-    day: reg.dayCount,
-    timestamp: nowMs,
-    regionId: reg.id,
-    kind: "decree",
-    question: pkg.question,
-    chosenStance,
-    advisorPushback,
-    consequenceSummary,
-    pillarDelta: {
-      cash: -validatedProjectCost,
-      reputation: nextMetrics.reputation - reg.metrics.reputation,
-      momentum: nextMetrics.momentum - reg.metrics.momentum,
-      stability: nextMetrics.stability - reg.metrics.stability,
-      trust: nextMetrics.trust - reg.metrics.trust,
-    },
-    factionDelta: {},
-  };
-
-  const updatedReg: CityRegionState = {
-    ...reg,
-    metrics: nextMetrics,
-    environment: nextEnv,
-    grid: nextGrid,
-    coreMeters: afterDisasters,
-    recoveryTurnRequired: nextRecoveryTurnRequired,
-    chronicle: [chronicleEntry, ...reg.chronicle],
-  };
-
-  const finalizedSave = finalizeRegionUpdate(workingSave, updatedReg);
-  const quota = refreshDailyQuota(finalizedSave.quota);
-
-  const finalSave: LivingRealmSave = {
-    ...finalizedSave,
-    version: 3,
-    quota: finalizedSave.judgeDemoMode
-      ? quota
-      : { ...quota, questionsUsed: quota.questionsUsed + 1 },
-    playerWallet: nextWallet,
-    lastSavedAt: nowMs,
-  };
-
-  const meters: MeterResolutionResult = {
-    before,
-    combinedRawDeltas,
-    afterBaseClamp,
-    afterSynergy,
-    afterDisasters,
-  };
-
-  const chronicleRecord: ChronicleTransactionRecord = {
-    entryId,
-    deliberationId: pkg.deliberationId,
-    question: pkg.question,
-    selectedOptionLabels: {
-      guild: selectedTuple[0].label,
-      commons: selectedTuple[1].label,
-      directorate: selectedTuple[2].label,
-    },
-    meterDeltaSummary: meterDiffSummary,
-    synergyTriggered: synergy.eligible,
-    disasterSummary,
-    playerRewardEarned: reward.finalReward,
-    treasuryCashDelta: -validatedProjectCost,
-  };
-
-  const meterLabels: Record<CoreMeterKey, string> = {
-    environment: "Environment",
-    publicHealth: "Public Health",
-    prosperity: "Prosperity",
-    order: "Order",
-  };
-  for (const key of CORE_METER_KEYS) {
-    const diff = afterDisasters[key] - before[key];
-    appliedChanges.push({
-      kind: "meter",
-      label: meterLabels[key],
-      detail: `${meterLabels[key]} moved from ${before[key]} to ${afterDisasters[key]} (${formatSigned(diff)}).`,
-      deltaText: formatSigned(diff),
-      tone: diff > 0 ? "positive" : diff < 0 ? "negative" : "neutral",
-    });
-  }
-
-  if (synergy.eligible) {
-    appliedChanges.push({
-      kind: "synergy",
-      label: "Thriving Synergy",
-      detail: synergy.reason,
-      deltaText: "+3 all",
-      tone: "positive",
-    });
-  }
-
-  for (const r of riskRolls) {
-    if (!r.triggered) continue;
-    const crisisTitle =
-      r.disasterKind === "ecological"
-        ? "Ecological Crisis"
-        : r.disasterKind === "health"
-          ? "Public Health Surge"
-          : "Civic Unrest";
-    appliedChanges.push({
-      kind: "crisis",
-      label: crisisTitle,
-      detail: `${crisisTitle} triggered (${r.meter} at ${r.meterValue} before penalty).`,
-      deltaText: `-4 ${meterLabels[r.meter]}`,
-      tone: "negative",
-    });
-  }
-
-  if (compoundCollapseTriggered) {
-    appliedChanges.push({
-      kind: "collapse",
-      label: `Compound Collapse (Severity ${severity})`,
-      detail:
-        damagedParcels.length > 0
-          ? `Multiple meters fell below 25. Damaged ${damagedParcels
-              .map((p) => `${FACILITY_CATALOG[p.facility as Exclude<FacilityType, "none">]?.label ?? p.facility} (${p.row + 1},${p.col + 1})`)
-              .join(", ")} (50% output until repaired).`
-          : "Multiple meters fell below 25, reducing Stability & Trust and triggering Recovery Turn.",
-      deltaText: `Severity ${severity}`,
-      tone: "negative",
-    });
-  } else if (recoveryBefore && !nextRecoveryTurnRequired) {
-    appliedChanges.push({
-      kind: "recovery",
-      label: "Recovery Completed",
-      detail: "Recovery Turn requirement cleared as fewer than two Core Meters remain below 25.",
-      tone: "positive",
-    });
-  }
-
-  const finalReg = finalizedSave.regions[finalizedSave.activeRegionId];
-  const totalTreasuryDelta = finalReg.metrics.cash - regBeforeCash;
-  appliedChanges.push({
-    kind: "treasury",
-    label: "Municipal Treasury",
-    detail:
-      totalTreasuryDelta === 0
-        ? `Municipal Treasury held steady at $${finalReg.metrics.cash}.`
-        : `Municipal Treasury shifted from $${regBeforeCash} to $${finalReg.metrics.cash}.`,
-    deltaText: totalTreasuryDelta >= 0 ? `+$${totalTreasuryDelta}` : `-$${Math.abs(totalTreasuryDelta)}`,
-    tone: totalTreasuryDelta > 0 ? "positive" : totalTreasuryDelta < 0 ? "warning" : "neutral",
-  });
-
-  appliedChanges.push({
-    kind: "wallet",
-    label: "Council Performance Bonus",
-    detail: `Civic council bonus updated from $${walletBeforeBalance} to $${nextWallet.balance} (${reward.reasonCode}).`,
-    deltaText: `+$${reward.finalReward}`,
-    tone: "positive",
-  });
-
-  const legacyDiffs: string[] = [];
-  const pollDiff = finalReg.environment.pollution - regBeforeEnv.pollution;
-  const legHealthDiff = finalReg.environment.publicHealth - regBeforeEnv.publicHealth;
-  const momDiff = finalReg.metrics.momentum - regBeforeMetrics.momentum;
-  const stabDiff = finalReg.metrics.stability - regBeforeMetrics.stability;
-  const trustDiff = finalReg.metrics.trust - regBeforeMetrics.trust;
-  const repDiff = finalReg.metrics.reputation - regBeforeMetrics.reputation;
-  if (pollDiff !== 0) legacyDiffs.push(`Smog ${formatSigned(pollDiff)}%`);
-  if (legHealthDiff !== 0) legacyDiffs.push(`Env Health ${formatSigned(legHealthDiff)}%`);
-  if (momDiff !== 0) legacyDiffs.push(`Momentum ${formatSigned(momDiff)}`);
-  if (stabDiff !== 0) legacyDiffs.push(`Stability ${formatSigned(stabDiff)}`);
-  if (trustDiff !== 0) legacyDiffs.push(`Trust ${formatSigned(trustDiff)}`);
-  if (repDiff !== 0) legacyDiffs.push(`Reputation ${formatSigned(repDiff)}`);
-  if (finalReg.tier !== regBeforeTier) legacyDiffs.push(`City Tier ${regBeforeTier} -> ${finalReg.tier}`);
-
-  if (legacyDiffs.length > 0) {
-    appliedChanges.push({
-      kind: "legacy_metric",
-      label: "City Indicators",
-      detail: legacyDiffs.join(" · "),
-      tone: "neutral",
-    });
-  }
-
-  return {
-    ok: true,
-    save: finalSave,
-    meters,
-    synergy,
-    disasters,
-    reward,
-    chronicleRecord,
-    appliedChanges,
-  };
+  return working;
 }
 
 export function getDistrictUpgradeValidation(
@@ -4580,219 +3484,396 @@ export function getDistrictUpgradeValidation(
   return { permitted: true, level, cost, requiredInfraLevel, reason: null };
 }
 
-export function buildJudgePresetSave(tier: JudgeShowcaseTierId): LivingRealmSave {
-  let save = {
+export function buildTownPresetSave(tier: TownPresetTierId): LivingRealmSave {
+  const titleByTier: Record<TownPresetTierId, string> = {
+    1: "Level 1 — Cozy Town",
+    2: "Level 2 — Growing Town",
+    3: "Level 3 — Bustling City",
+    4: "Level 4 — Metropolis",
+  };
+  let save: LivingRealmSave = {
     ...createDefaultRealmSave({
-      name: "Judge Showcase",
-      title: `Tier ${tier} Preview`,
-      principle: "pragmatic_strategist",
+      name: "Mayor",
+      title: titleByTier[tier],
     }),
-    judgeDemoMode: true,
+    showcaseMode: true,
   };
 
   if (tier === 1) {
+    const reg = save.regions[save.activeRegionId];
+    save = {
+      ...save,
+      regions: {
+        ...save.regions,
+        [reg.id]: {
+          ...reg,
+          subtitle: "Cozy Town",
+        },
+      },
+    };
     return save;
   }
 
-  const applyFacilityBuildList = (
-    builds: Array<{ row: number; col: number; facility: Exclude<FacilityType, "none">; level?: BuildingLevel }>
+  const applyShowcaseLayout = (
+    targetTier: CityTier,
+    subtitle: string,
+    builds: Array<{ row: number; col: number; facility: Exclude<FacilityType, "none">; level: BuildingLevel }>,
+    overrides: Partial<CityRegionState>
   ) => {
     const reg = save.regions[save.activeRegionId];
-    const nextGrid = reg.grid.map((b) => {
-      const match = builds.find((item) => item.row === b.row && item.col === b.col);
-      if (!match) return b;
-      return {
-        ...b,
-        facility: match.facility,
-        facilityLevel: match.level ?? (1 as BuildingLevel),
-      };
-    });
-    save = finalizeRegionUpdate(save, { ...reg, grid: nextGrid });
+    const buildMap = new Map<string, { facility: Exclude<FacilityType, "none">; level: BuildingLevel }>();
+    for (const item of builds) {
+      buildMap.set(`${item.row},${item.col}`, { facility: item.facility, level: item.level });
+    }
+    const baseUpdated: CityRegionState = {
+      ...reg,
+      tier: targetTier,
+      subtitle,
+      ...overrides,
+      grid: reg.grid.map((b) => {
+        if (b.quarter === "civic_square") return b;
+        const match = buildMap.get(`${b.row},${b.col}`);
+        if (!match) {
+          return { ...b, facility: "none", facilityLevel: undefined };
+        }
+        return {
+          ...b,
+          facility: match.facility,
+          facilityLevel: match.level,
+        };
+      }),
+    };
+    save = finalizeRegionUpdate(save, baseUpdated);
+    const finReg = save.regions[save.activeRegionId];
+    const pinnedGrid = applyTierAndUpgradesToGrid(finReg, targetTier);
+    const { services: pinnedServices, workforce: pinnedWorkforce } =
+      computeRegionServicesAndWorkforce(
+        pinnedGrid,
+        finReg.population.total,
+        finReg.upgrades,
+        finReg.hiredWorkers ?? 0
+      );
+    const pinnedTransit = computeTransitFromState(
+      pinnedGrid,
+      finReg.upgrades.transit,
+      finReg.environment.weather,
+      pinnedWorkforce.workerEfficiency,
+      finReg.extraVehicles ?? 0
+    );
+    save = {
+      ...save,
+      regions: {
+        ...save.regions,
+        [finReg.id]: {
+          ...finReg,
+          tier: targetTier,
+          grid: pinnedGrid,
+          services: pinnedServices,
+          workforce: pinnedWorkforce,
+          transit: pinnedTransit,
+        },
+      },
+    };
   };
 
   if (tier === 2) {
-    const reg = save.regions[save.activeRegionId];
-    save = finalizeRegionUpdate(save, {
-      ...reg,
-      dayCount: 6,
-      metrics: { cash: 920, reputation: 48, momentum: 60, stability: 62, trust: 61 },
-      coreMeters: { environment: 58, publicHealth: 64, prosperity: 62, order: 60 },
-      environment: { ...reg.environment, pollution: 26, publicHealth: 66, greenery: 58, waterSecurity: 68, energySecurity: 66 },
-      upgrades: { infrastructure: 1, transit: 1, workers: 1, schools: 1 },
-      hiredWorkers: 12,
-      extraVehicles: 4,
-      population: { ...reg.population, total: 96 },
-    });
-    applyFacilityBuildList([
+    // Level 2 — Growing Town (rows 2..9, cols 2..9 unlocked, distinct walkable suburban layout)
+    const growingLayout: Array<{
+      row: number;
+      col: number;
+      facility: Exclude<FacilityType, "none">;
+      level: BuildingLevel;
+    }> = [
+      // Commercial NW & Market Avenue
+      { row: 2, col: 3, facility: "market", level: 2 },
+      { row: 2, col: 4, facility: "solar_array", level: 1 },
+      { row: 3, col: 3, facility: "housing", level: 1 },
       { row: 3, col: 4, facility: "market", level: 2 },
-      { row: 3, col: 5, facility: "solar_array", level: 1 },
-      { row: 3, col: 7, facility: "housing", level: 2 },
-      { row: 4, col: 7, facility: "housing", level: 2 },
-      { row: 6, col: 4, facility: "clinic", level: 1 },
-      { row: 7, col: 6, facility: "school", level: 1 },
-      { row: 8, col: 4, facility: "recycling", level: 1 },
-    ]);
-    return save;
-  }
-
-  if (tier === 3) {
-    const reg = save.regions[save.activeRegionId];
-    save = finalizeRegionUpdate(save, {
-      ...reg,
-      dayCount: 14,
-      metrics: { cash: 1850, reputation: 88, momentum: 72, stability: 71, trust: 74 },
-      coreMeters: { environment: 70, publicHealth: 76, prosperity: 75, order: 72 },
-      environment: { ...reg.environment, pollution: 22, publicHealth: 76, greenery: 68, waterSecurity: 78, energySecurity: 76 },
-      upgrades: { infrastructure: 2, transit: 3, workers: 2, schools: 2 },
-      hiredWorkers: 24,
-      extraVehicles: 8,
-      population: { ...reg.population, total: 148 },
-    });
-    applyFacilityBuildList([
-      { row: 3, col: 4, facility: "market", level: 2 },
-      { row: 3, col: 5, facility: "solar_array", level: 2 },
-      { row: 4, col: 4, facility: "market", level: 3 },
+      { row: 3, col: 5, facility: "clinic", level: 1 },
+      { row: 4, col: 3, facility: "park", level: 1 },
+      { row: 4, col: 4, facility: "market", level: 2 },
       { row: 4, col: 5, facility: "workshop", level: 2 },
-      { row: 3, col: 7, facility: "housing", level: 2 },
-      { row: 4, col: 7, facility: "housing", level: 3 },
-      { row: 4, col: 8, facility: "housing", level: 2 },
-      { row: 6, col: 4, facility: "clinic", level: 2 },
-      { row: 7, col: 6, facility: "school", level: 2 },
-      { row: 7, col: 3, facility: "water_plant", level: 2 },
-      { row: 7, col: 4, facility: "park", level: 2 },
-      { row: 7, col: 7, facility: "transit_hub", level: 2 },
-      { row: 8, col: 4, facility: "recycling", level: 2 },
-      { row: 8, col: 5, facility: "park", level: 2 },
-      { row: 2, col: 4, facility: "solar_array", level: 2 },
+      { row: 5, col: 4, facility: "school", level: 1 },
+      // Residential NE neighborhoods
       { row: 2, col: 7, facility: "housing", level: 2 },
-      { row: 6, col: 9, facility: "transit_hub", level: 2 },
-      { row: 9, col: 4, facility: "park", level: 1 },
-      { row: 9, col: 7, facility: "market", level: 2 },
-    ]);
-    return save;
+      { row: 2, col: 8, facility: "park", level: 1 },
+      { row: 3, col: 6, facility: "housing", level: 2 },
+      { row: 3, col: 7, facility: "housing", level: 2 },
+      { row: 3, col: 8, facility: "housing", level: 1 },
+      { row: 4, col: 7, facility: "housing", level: 2 },
+      { row: 4, col: 8, facility: "housing", level: 2 },
+      { row: 5, col: 7, facility: "market", level: 1 },
+      { row: 5, col: 8, facility: "park", level: 1 },
+      // Greenbelt & Civic SW
+      { row: 6, col: 3, facility: "water_plant", level: 2 },
+      { row: 6, col: 4, facility: "clinic", level: 2 },
+      { row: 7, col: 3, facility: "water_plant", level: 1 },
+      { row: 7, col: 4, facility: "park", level: 2 },
+      { row: 8, col: 3, facility: "park", level: 1 },
+      { row: 8, col: 4, facility: "recycling", level: 1 },
+      { row: 8, col: 5, facility: "school", level: 2 },
+      // Craft & Transit SE
+      { row: 6, col: 7, facility: "transit_hub", level: 2 },
+      { row: 6, col: 8, facility: "market", level: 1 },
+      { row: 7, col: 6, facility: "school", level: 1 },
+      { row: 7, col: 7, facility: "transit_hub", level: 2 },
+      { row: 7, col: 8, facility: "housing", level: 2 },
+      { row: 8, col: 6, facility: "solar_array", level: 2 },
+      { row: 8, col: 7, facility: "workshop", level: 2 },
+      { row: 9, col: 7, facility: "housing", level: 1 },
+    ];
+    applyShowcaseLayout(2, "Growing Town", growingLayout, {
+      dayCount: 8,
+      metrics: { cash: 1350, reputation: 52, momentum: 64, stability: 66, trust: 65 },
+      environment: {
+        pollution: 24,
+        publicHealth: 70,
+        greenery: 62,
+        waterSecurity: 74,
+        energySecurity: 72,
+        cleanliness: 66,
+        floodRisk: 24,
+        weather: "clear",
+      },
+      upgrades: { infrastructure: 1, transit: 1, workers: 1, schools: 1 },
+      hiredWorkers: 14,
+      extraVehicles: 4,
+      population: {
+        total: 185,
+        housingCapacity: 240,
+        employed: 185,
+        jobsAvailable: 210,
+        satisfaction: 74,
+      },
+    });
+  } else if (tier === 3) {
+    // Level 3 — Bustling City (rows 1..10, cols 1..10 unlocked, distinct bustling urban districts)
+    const bustlingLayout: Array<{
+      row: number;
+      col: number;
+      facility: Exclude<FacilityType, "none">;
+      level: BuildingLevel;
+    }> = [];
+    for (let r = 1; r <= 10; r++) {
+      for (let c = 1; c <= 10; c++) {
+        if ((r === 5 || r === 6) && (c === 5 || c === 6)) continue;
+        // Leave curated breathing pockets only at extreme outer corners
+        if ((r === 1 || r === 10) && (c === 1 || c === 10)) continue;
+        let facility: Exclude<FacilityType, "none"> = "housing";
+        let level: BuildingLevel = (r >= 3 && r <= 8 && c >= 3 && c <= 8) ? 3 : 2;
+        if (r === 1 || c === 1 || r === 10 || c === 10) {
+          level = (r + c) % 3 === 0 ? 2 : 1;
+        }
+        if (r <= 5 && c <= 5) {
+          // NW Commerce & Civic Core
+          if ((r + c) % 5 === 0) facility = "park";
+          else if ((r === 2 && c === 3) || (r === 1 && c === 4)) {
+            facility = "solar_array";
+            level = 3;
+          } else if (r === 5 && c === 3) facility = "clinic";
+          else if (r === 3 && c === 2) facility = "school";
+          else if (r === 4 && c === 1) {
+            facility = "water_plant";
+            level = 3;
+          } else if ((r + c) % 3 === 0) facility = "workshop";
+          else facility = "market";
+        } else if (r <= 5 && c >= 6) {
+          // NE Midtown Apartments & Villas
+          if (r === 2 && c === 9) facility = "park";
+          else if (r === 4 && c === 9) facility = "school";
+          else if (r === 5 && c === 7) facility = "market";
+          else if (r === 3 && c === 6) facility = "clinic";
+          else if (r === 1 && c === 8) {
+            facility = "solar_array";
+            level = 3;
+          } else if ((r === 1 && c === 7) || (r === 2 && c === 8)) facility = "park";
+          else facility = "housing";
+        } else if (r >= 6 && c <= 5) {
+          // SW Green Waterfront & Utilities
+          if ((c === 2 && (r === 7 || r === 9)) || (c === 1 && (r === 6 || r === 8))) {
+            facility = "water_plant";
+            level = 3;
+          } else if (c === 3 && r === 8) facility = "recycling";
+          else if (r === 6 && c === 4) facility = "clinic";
+          else if (r === 7 && c === 5) facility = "school";
+          else if (r === 10 && c === 4) {
+            facility = "solar_array";
+            level = 3;
+          } else if ((r + c) % 2 === 0) facility = "park";
+          else facility = "housing";
+        } else {
+          // SE Transit, Industry & Energy
+          if ((r === 7 && c === 7) || (r === 6 && c === 9) || (r === 9 && c === 8)) facility = "transit_hub";
+          else if ((r === 8 && c === 6) || (r === 10 && c === 7) || (r === 6 && c === 10) || (r === 9 && c === 10)) {
+            facility = "solar_array";
+            level = 3;
+          } else if (r === 8 && c === 8) facility = "recycling";
+          else if ((r + c) % 3 === 0) facility = "workshop";
+          else if (r === 9 && c === 7) facility = "market";
+          else facility = "housing";
+        }
+        bustlingLayout.push({ row: r, col: c, facility, level });
+      }
+    }
+
+    applyShowcaseLayout(3, "Bustling City", bustlingLayout, {
+      dayCount: 16,
+      metrics: { cash: 2400, reputation: 94, momentum: 78, stability: 76, trust: 79 },
+      environment: {
+        pollution: 21,
+        publicHealth: 80,
+        greenery: 72,
+        waterSecurity: 84,
+        energySecurity: 84,
+        cleanliness: 78,
+        floodRisk: 18,
+        weather: "clear",
+      },
+      upgrades: { infrastructure: 2, transit: 3, workers: 2, schools: 2 },
+      hiredWorkers: 34,
+      extraVehicles: 8,
+      population: {
+        total: 420,
+        housingCapacity: 480,
+        employed: 420,
+        jobsAvailable: 460,
+        satisfaction: 82,
+      },
+    });
+  } else {
+    // Level 4 — Metropolis (12x12 dense urban skyline: 136 built blocks, minimal open space)
+    const metropolisLayout: Array<{
+      row: number;
+      col: number;
+      facility: Exclude<FacilityType, "none">;
+      level: BuildingLevel;
+    }> = [];
+    for (let r = 0; r < 12; r++) {
+      for (let c = 0; c < 12; c++) {
+        if ((r === 5 || r === 6) && (c === 5 || c === 6)) continue;
+        // Leave only 4 tiny waterfront/corner greenspaces as deliberate corner lawns
+        if ((r === 0 && c === 0) || (r === 0 && c === 11) || (r === 11 && c === 0) || (r === 11 && c === 11)) {
+          metropolisLayout.push({ row: r, col: c, facility: "park", level: 3 });
+          continue;
+        }
+
+        const isInner = r >= 2 && r <= 9 && c >= 2 && c <= 9;
+        let level: BuildingLevel = isInner || (r + c) % 2 === 0 ? 3 : 2;
+        let facility: Exclude<FacilityType, "none"> = "housing";
+
+        if (r <= 5 && c <= 5) {
+          // Dense Financial & Commercial Skyline (NW)
+          if ((r === 5 && c === 4) || (r === 4 && c === 5)) facility = "market";
+          else if (r === 3 && c === 3) facility = "clinic";
+          else if (r === 2 && c === 4) facility = "school";
+          else if ((r === 1 && c === 2) || (r === 0 && c === 2)) {
+            facility = "solar_array";
+            level = 3;
+          } else if ((r === 0 && c === 4) || (r === 2 && c === 0)) {
+            facility = "water_plant";
+            level = 3;
+          } else if (r === 4 && c === 2) facility = "park";
+          else if (r === 1 && c === 5) facility = "transit_hub";
+          else if (r === 0 || c === 0) facility = c % 2 === 0 ? "workshop" : "housing";
+          else facility = "market";
+        } else if (r <= 5 && c >= 6) {
+          // Skyline Residential Towers & Civic Campus (NE)
+          if (r === 5 && c === 7) facility = "market";
+          else if (r === 3 && c === 8) facility = "clinic";
+          else if (r === 2 && c === 7) facility = "school";
+          else if (r === 4 && c === 9) facility = "park";
+          else if ((r === 1 && c === 10) || (r === 0 && c === 9)) {
+            facility = "solar_array";
+            level = 3;
+          } else if (r === 0 && c === 7) {
+            facility = "water_plant";
+            level = 3;
+          } else if (r === 0 && c === 8) facility = "transit_hub";
+          else if (r === 5 && c === 10) facility = "market";
+          else facility = "housing";
+        } else if (r >= 6 && c <= 5) {
+          // Green Civic Boulevard, Medical & Clean Utilities (SW)
+          if ((r === 7 && c === 3) || (r === 9 && c === 1) || (r === 10 && c === 3) || (r === 11 && c === 2)) {
+            facility = "water_plant";
+            level = 3;
+          } else if ((r === 8 && c === 4) || (r === 10 && c === 1)) facility = "recycling";
+          else if (r === 6 && c === 4) facility = "clinic";
+          else if ((r === 7 && c === 5) || (r === 9 && c === 4)) facility = "school";
+          else if ((r === 6 && c === 2) || (r === 8 && c === 2) || (r === 10 && c === 5)) facility = "park";
+          else if ((r === 9 && c === 2) || (r === 11 && c === 4)) {
+            facility = "solar_array";
+            level = 3;
+          } else facility = "housing";
+        } else {
+          // Metro Transit, Clean Tech & Commerce (SE)
+          if ((r === 7 && c === 7) || (r === 6 && c === 9) || (r === 9 && c === 9) || (r === 10 && c === 7)) {
+            facility = "transit_hub";
+          } else if ((r === 8 && c === 6) || (r === 11 && c === 8) || (r === 7 && c === 11) || (r === 9 && c === 11) || (r === 11 && c === 10)) {
+            facility = "solar_array";
+            level = 3;
+          } else if (r === 11 && c === 7) {
+            facility = "water_plant";
+            level = 3;
+          } else if ((r === 8 && c === 8) || (r === 10 && c === 10)) {
+            facility = "recycling";
+          } else if ((r === 9 && c === 7) || (r === 6 && c === 8)) {
+            facility = "market";
+          } else if (r === 9 && c === 8) {
+            facility = "school";
+          } else if (r === 10 && c === 6) {
+            facility = "park";
+          } else if (c === 11 || r === 11 || (r === 8 && c === 7)) {
+            facility = "workshop";
+          } else {
+            facility = "housing";
+          }
+        }
+        metropolisLayout.push({ row: r, col: c, facility, level });
+      }
+    }
+
+    applyShowcaseLayout(4, "Metropolis", metropolisLayout, {
+      dayCount: 30,
+      metrics: { cash: 6400, reputation: 220, momentum: 90, stability: 88, trust: 92 },
+      environment: {
+        pollution: 14,
+        publicHealth: 92,
+        greenery: 85,
+        waterSecurity: 94,
+        energySecurity: 95,
+        cleanliness: 88,
+        floodRisk: 12,
+        weather: "clear",
+      },
+      upgrades: { infrastructure: 4, transit: 4, workers: 4, schools: 4 },
+      hiredWorkers: 72,
+      extraVehicles: 14,
+      population: {
+        total: 1280,
+        housingCapacity: 1450,
+        employed: 1280,
+        jobsAvailable: 1400,
+        satisfaction: 92,
+      },
+    });
   }
 
-  // Tier 4 — Max Progression Town
-  const reg = save.regions[save.activeRegionId];
-  save = finalizeRegionUpdate(save, {
-    ...reg,
-    dayCount: 24,
-    metrics: { cash: 4200, reputation: 155, momentum: 86, stability: 84, trust: 88 },
-    coreMeters: { environment: 84, publicHealth: 88, prosperity: 90, order: 86 },
-    environment: { ...reg.environment, pollution: 15, publicHealth: 88, greenery: 82, waterSecurity: 90, energySecurity: 92, floodRisk: 14 },
-    upgrades: { infrastructure: 4, transit: 4, workers: 4, schools: 4 },
-    hiredWorkers: 42,
-    extraVehicles: 12,
-    population: { ...reg.population, total: 240 },
-  });
-  applyFacilityBuildList([
-    { row: 3, col: 4, facility: "market", level: 3 },
-    { row: 3, col: 5, facility: "solar_array", level: 3 },
-    { row: 4, col: 4, facility: "market", level: 3 },
-    { row: 4, col: 5, facility: "workshop", level: 3 },
-    { row: 3, col: 7, facility: "housing", level: 3 },
-    { row: 4, col: 7, facility: "housing", level: 3 },
-    { row: 4, col: 8, facility: "housing", level: 3 },
-    { row: 6, col: 4, facility: "clinic", level: 3 },
-    { row: 7, col: 6, facility: "school", level: 3 },
-    { row: 7, col: 3, facility: "water_plant", level: 3 },
-    { row: 7, col: 4, facility: "park", level: 3 },
-    { row: 7, col: 7, facility: "transit_hub", level: 3 },
-    { row: 8, col: 4, facility: "recycling", level: 3 },
-    { row: 8, col: 5, facility: "park", level: 3 },
-    { row: 8, col: 7, facility: "workshop", level: 3 },
-    { row: 2, col: 4, facility: "solar_array", level: 3 },
-    { row: 2, col: 7, facility: "housing", level: 3 },
-    { row: 2, col: 8, facility: "housing", level: 3 },
-    { row: 6, col: 9, facility: "transit_hub", level: 3 },
-    { row: 9, col: 4, facility: "park", level: 3 },
-    { row: 9, col: 7, facility: "market", level: 3 },
-    { row: 1, col: 3, facility: "solar_array", level: 2 },
-    { row: 1, col: 8, facility: "housing", level: 3 },
-    { row: 8, col: 2, facility: "water_plant", level: 3 },
-    { row: 9, col: 8, facility: "school", level: 3 },
-    { row: 4, col: 2, facility: "clinic", level: 2 },
-    { row: 10, col: 5, facility: "park", level: 2 },
-    { row: 10, col: 7, facility: "transit_hub", level: 2 },
-  ]);
-  return save;
-}
-
-export function buildPowerCrisisDemoSave(): LivingRealmSave {
-  const base = createDefaultRealmSave({
-    name: "Triage Mayor",
-    title: "Crisis Intervention Demo",
-    principle: "pragmatic_strategist",
-  });
-  const reg = base.regions[base.activeRegionId];
-  // Configure workshops so power demand exceeds 75 supply -> -10 P deficit!
-  const nextGrid = reg.grid.map((b) => {
-    if (b.row === 4 && b.col === 5) {
-      return { ...b, facility: "workshop" as FacilityType, facilityLevel: 2 as BuildingLevel };
-    }
-    if (b.row === 8 && b.col === 7) {
-      return { ...b, facility: "workshop" as FacilityType, facilityLevel: 2 as BuildingLevel };
-    }
-    if (b.row === 3 && b.col === 5) {
-      return { ...b, facility: "workshop" as FacilityType, facilityLevel: 1 as BuildingLevel };
-    }
-    if (b.row === 3 && b.col === 4) {
-      return { ...b, facility: "workshop" as FacilityType, facilityLevel: 1 as BuildingLevel };
-    }
-    return b;
-  });
-  const { services, workforce } = computeRegionServicesAndWorkforce(
-    nextGrid,
-    reg.population.total,
-    reg.upgrades,
-    reg.hiredWorkers ?? 0
-  );
-  return finalizeRegionUpdate(base, {
-    ...reg,
-    dayCount: 3,
-    metrics: { ...reg.metrics, cash: 520 },
-    grid: nextGrid,
-    services,
-    workforce,
-  });
-}
-
-function hydratePlayerWallet(raw?: Partial<PlayerWalletState> | null): PlayerWalletState {
-  if (!raw || typeof raw !== "object") {
-    return createDefaultPlayerWallet();
-  }
-  const balance =
-    typeof raw.balance === "number" && Number.isFinite(raw.balance)
-      ? Math.max(0, Math.round(raw.balance))
-      : 0;
-  const totalEarned =
-    typeof raw.totalEarned === "number" && Number.isFinite(raw.totalEarned)
-      ? Math.max(balance, Math.round(raw.totalEarned))
-      : balance;
-  const completedDeliberationIds = Array.isArray(raw.completedDeliberationIds)
-    ? raw.completedDeliberationIds.filter((id): id is string => typeof id === "string")
-    : [];
-  const ledger = Array.isArray(raw.ledger)
-    ? raw.ledger.filter(
-        (item): item is RewardLedgerEntry =>
-          Boolean(item) &&
-          typeof item.deliberationId === "string" &&
-          typeof item.amount === "number" &&
-          Number.isFinite(item.amount)
-      )
-    : [];
   return {
-    balance,
-    totalEarned,
-    completedDeliberationIds,
-    ledger,
+    ...save,
+    requests: createStarterRequestsForRegion(save.regions[save.activeRegionId], false),
   };
 }
 
 export function hydrateRealmSave(raw: unknown): LivingRealmSave | null {
   if (!raw || typeof raw !== "object") return null;
-  const parsed = raw as Partial<LivingRealmSave>;
-  if ((parsed.version !== 2 && parsed.version !== 3) || !parsed.regions?.sunlit_valley) {
+  const parsed = raw as Partial<Omit<LivingRealmSave, "version">> & {
+    version?: unknown;
+    judgeDemoMode?: boolean;
+  };
+  if (
+    (parsed.version !== 2 && parsed.version !== 3 && parsed.version !== 4) ||
+    !parsed.regions?.sunlit_valley
+  ) {
     return null;
   }
 
@@ -4829,21 +3910,40 @@ export function hydrateRealmSave(raw: unknown): LivingRealmSave | null {
       ? (requestedRegionId as RegionId)
       : "sunlit_valley";
 
+  const activeReg = regions[activeRegionId];
+  const fallbackRequests = createStarterRequestsForRegion(activeReg, false);
+  const rawRequests = parsed.requests;
+  const requests =
+    rawRequests &&
+    typeof rawRequests === "object" &&
+    Array.isArray(rawRequests.active) &&
+    Array.isArray(rawRequests.completed)
+      ? {
+          active: rawRequests.active.slice(0, 3),
+          completed: rawRequests.completed.slice(0, 30),
+          completedIds: Array.isArray(rawRequests.completedIds) ? rawRequests.completedIds : [],
+          lastGeneratedAt:
+            typeof rawRequests.lastGeneratedAt === "number" ? rawRequests.lastGeneratedAt : 0,
+          lastSource: rawRequests.lastSource === "gemini" ? ("gemini" as const) : ("built_in" as const),
+          aiConfigured: Boolean(rawRequests.aiConfigured),
+          fallbackReason:
+            typeof rawRequests.fallbackReason === "string" ? rawRequests.fallbackReason : undefined,
+        }
+      : fallbackRequests;
+
   return {
-    version: 3,
+    version: 4,
     activeRegionId,
     governor: parsed.governor
       ? {
-          name: parsed.governor.name || "Governor",
-          title: parsed.governor.title || "Steward of the Realm",
-          principle: parsed.governor.principle ?? "pragmatic_strategist",
+          name: parsed.governor.name || "Mayor",
+          title: parsed.governor.title || "Town Mayor",
           createdAt,
         }
       : baseDefaults.governor,
-    quota: parsed.quota ? refreshDailyQuota(parsed.quota) : baseDefaults.quota,
-    judgeDemoMode: Boolean(parsed.judgeDemoMode),
+    showcaseMode: Boolean(parsed.showcaseMode ?? parsed.judgeDemoMode),
     regions,
-    playerWallet: hydratePlayerWallet(parsed.playerWallet),
+    requests,
     lastSavedAt:
       typeof parsed.lastSavedAt === "number" && Number.isFinite(parsed.lastSavedAt)
         ? parsed.lastSavedAt
@@ -4854,7 +3954,8 @@ export function hydrateRealmSave(raw: unknown): LivingRealmSave | null {
 export function loadRealmSave(): LivingRealmSave {
   try {
     if (typeof localStorage === "undefined") return createDefaultRealmSave();
-    const raw = localStorage.getItem(REALM_SAVE_KEY);
+    const raw =
+      localStorage.getItem(REALM_SAVE_KEY) ?? localStorage.getItem(LEGACY_REALM_SAVE_KEY);
     if (!raw) return createDefaultRealmSave();
     const parsed = JSON.parse(raw) as unknown;
     return hydrateRealmSave(parsed) ?? createDefaultRealmSave();
@@ -4868,7 +3969,7 @@ export function persistRealmSave(save: LivingRealmSave): void {
     if (typeof localStorage === "undefined") return;
     localStorage.setItem(
       REALM_SAVE_KEY,
-      JSON.stringify({ ...save, version: 3, lastSavedAt: Date.now() })
+      JSON.stringify({ ...save, version: 4, lastSavedAt: Date.now() })
     );
   } catch {
     // Ignore storage quota errors

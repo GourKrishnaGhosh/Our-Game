@@ -15,7 +15,9 @@ export interface StylizedMaterialSet {
   clinicWhite: THREE.MeshStandardMaterial;
   slateRoof: THREE.MeshStandardMaterial;
   glassTower: THREE.MeshStandardMaterial;
+  skylineGlass: THREE.MeshStandardMaterial;
   glassWindow: THREE.MeshStandardMaterial;
+  warmWindowGlow: THREE.MeshStandardMaterial;
   solarPanel: THREE.MeshStandardMaterial;
   woodTimber: THREE.MeshStandardMaterial;
   metalSteel: THREE.MeshStandardMaterial;
@@ -27,9 +29,18 @@ export interface StylizedMaterialSet {
   canopyLush: THREE.MeshStandardMaterial;
   canopyOlive: THREE.MeshStandardMaterial;
   canopyGold: THREE.MeshStandardMaterial;
-  protestCrimson: THREE.MeshStandardMaterial;
+  clinicCrimson: THREE.MeshStandardMaterial;
   monumentBrass: THREE.MeshStandardMaterial;
   crosswalkStripe: THREE.MeshStandardMaterial;
+  roofSage: THREE.MeshStandardMaterial;
+  roofSlateBlue: THREE.MeshStandardMaterial;
+  roofCedar: THREE.MeshStandardMaterial;
+  flowerRose: THREE.MeshStandardMaterial;
+  flowerMarigold: THREE.MeshStandardMaterial;
+  hedgeGreen: THREE.MeshStandardMaterial;
+  fenceCream: THREE.MeshStandardMaterial;
+  previewValidMat: THREE.MeshStandardMaterial;
+  previewInvalidMat: THREE.MeshStandardMaterial;
   zoneCommercial: THREE.MeshStandardMaterial;
   zoneResidential: THREE.MeshStandardMaterial;
   zonePark: THREE.MeshStandardMaterial;
@@ -177,11 +188,31 @@ export function createStylizedMaterialSet(): StylizedMaterialSet {
     })
   );
 
+  const skylineGlass = track(
+    new THREE.MeshStandardMaterial({
+      color: "#5C98B8",
+      emissive: "#23495E",
+      emissiveIntensity: 0.28,
+      roughness: 0.14,
+      metalness: 0.72,
+    })
+  );
+
   const glassWindow = track(
     new THREE.MeshStandardMaterial({
       map: atlas.windowMap,
       roughness: 0.22,
       metalness: 0.42,
+    })
+  );
+
+  const warmWindowGlow = track(
+    new THREE.MeshStandardMaterial({
+      color: "#FFF1CE",
+      emissive: "#F4B955",
+      emissiveIntensity: 0.42,
+      roughness: 0.24,
+      metalness: 0.12,
     })
   );
 
@@ -296,11 +327,96 @@ export function createStylizedMaterialSet(): StylizedMaterialSet {
     })
   );
 
-  const protestCrimson = track(
+  const clinicCrimson = track(
     new THREE.MeshStandardMaterial({
-      color: "#C93B30",
-      roughness: 0.58,
+      color: "#D9483B",
+      roughness: 0.55,
+      metalness: 0.06,
+    })
+  );
+
+  const roofSage = track(
+    new THREE.MeshStandardMaterial({
+      map: atlas.roofTileMap,
+      bumpMap: atlas.roofTileBump,
+      bumpScale: 0.14,
+      color: "#52796F",
+      roughness: 0.72,
+      metalness: 0.05,
+    })
+  );
+
+  const roofSlateBlue = track(
+    new THREE.MeshStandardMaterial({
+      map: atlas.roofTileMap,
+      bumpMap: atlas.roofTileBump,
+      bumpScale: 0.14,
+      color: "#4B647D",
+      roughness: 0.68,
       metalness: 0.08,
+    })
+  );
+
+  const roofCedar = track(
+    new THREE.MeshStandardMaterial({
+      map: atlas.roofTileMap,
+      bumpMap: atlas.roofTileBump,
+      bumpScale: 0.14,
+      color: "#8B5A3C",
+      roughness: 0.78,
+      metalness: 0.03,
+    })
+  );
+
+  const flowerRose = track(
+    new THREE.MeshStandardMaterial({
+      color: "#F472B6",
+      roughness: 0.68,
+      metalness: 0.02,
+    })
+  );
+
+  const flowerMarigold = track(
+    new THREE.MeshStandardMaterial({
+      color: "#FBBF24",
+      roughness: 0.66,
+      metalness: 0.02,
+    })
+  );
+
+  const hedgeGreen = track(
+    new THREE.MeshStandardMaterial({
+      color: "#4D7C3E",
+      roughness: 0.85,
+      metalness: 0.01,
+    })
+  );
+
+  const fenceCream = track(
+    new THREE.MeshStandardMaterial({
+      color: "#F4EFE6",
+      roughness: 0.75,
+      metalness: 0.02,
+    })
+  );
+
+  const previewValidMat = track(
+    new THREE.MeshStandardMaterial({
+      color: "#34D399",
+      transparent: true,
+      opacity: 0.42,
+      roughness: 0.35,
+      depthWrite: false,
+    })
+  );
+
+  const previewInvalidMat = track(
+    new THREE.MeshStandardMaterial({
+      color: "#F87171",
+      transparent: true,
+      opacity: 0.42,
+      roughness: 0.35,
+      depthWrite: false,
     })
   );
 
@@ -357,7 +473,9 @@ export function createStylizedMaterialSet(): StylizedMaterialSet {
     clinicWhite,
     slateRoof,
     glassTower,
+    skylineGlass,
     glassWindow,
+    warmWindowGlow,
     solarPanel,
     woodTimber,
     metalSteel,
@@ -369,9 +487,18 @@ export function createStylizedMaterialSet(): StylizedMaterialSet {
     canopyLush,
     canopyOlive,
     canopyGold,
-    protestCrimson,
+    clinicCrimson,
     monumentBrass,
     crosswalkStripe,
+    roofSage,
+    roofSlateBlue,
+    roofCedar,
+    flowerRose,
+    flowerMarigold,
+    hedgeGreen,
+    fenceCream,
+    previewValidMat,
+    previewInvalidMat,
     zoneCommercial,
     zoneResidential,
     zonePark,

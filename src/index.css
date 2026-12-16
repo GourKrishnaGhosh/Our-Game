@@ -4,7 +4,6 @@
 
 @layer base {
   body {
-    @apply bg-obsidian text-parchment antialiased selection:bg-brass/30 selection:text-parchment;
-    background-image: radial-gradient(circle at 50% 0%, rgba(200, 157, 76, 0.08), transparent 65%);
+    @apply bg-[#0F1E24] text-[#F6F3EB] font-sans antialiased selection:bg-emerald-500/30 selection:text-white;
   }
 }

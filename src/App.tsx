@@ -1,29 +1,20 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Minus, Plus } from "lucide-react";
-import {
-  createDefaultCouncilBudget,
-  requestCouncilDeliberation,
-  requestCouncilNarrative,
-  requestCouncilResolution,
-  requestCouncilTurn,
-} from "./ai/dilemmaEngine";
 import { ChronicleModal } from "./components/ChronicleModal";
 import { CityOverviewModal } from "./components/CityOverviewModal";
+import { CommunityRequestsDrawer } from "./components/CommunityRequestsDrawer";
 import { DevelopmentPanel } from "./components/DevelopmentPanel";
 import {
   HudNotifications,
   type HudNotificationItem,
 } from "./components/HudNotifications";
 import { JudgeMenuModal } from "./components/JudgeMenuModal";
-import { MissionsDrawer } from "./components/MissionsDrawer";
 import { ParcelDrawer } from "./components/ParcelDrawer";
-import { ResolutionGlassWindow } from "./components/ResolutionGlassWindow";
 import { TopHudBar } from "./components/TopHudBar";
-import { WorldDirectorModal } from "./components/WorldDirectorModal";
+import { TownPlannerDrawer } from "./components/TownPlannerDrawer";
 import { soundEngine } from "./audio/soundEngine";
 import { deriveCityAlerts } from "./state/cityAlerts";
 import {
-  advanceDay,
   attemptAddVehicles,
   attemptCompleteContract,
   attemptConstructFacility,
@@ -32,182 +23,124 @@ import {
   attemptRepairFacility,
   attemptUpgradeDistrict,
   attemptUpgradeFacility,
-  buildJudgePresetSave,
-  buildPowerCrisisDemoSave,
-  canAskDilemmaToday,
-  computeCityEconomySummary,
-  computeServicesFromGrid,
+  buildTownPresetSave,
   createDefaultRealmSave,
   exportRealmSaveJson,
+  FACILITY_CATALOG,
   importRealmSaveJson,
   loadRealmSave,
   persistRealmSave,
-  refreshDailyQuota,
+  tickTownSimulation,
+  validateFacilityConstruction,
 } from "./state/cityStore";
+import {
+  attemptClaimCommunityRequest,
+  buildBoundedTownSnapshot,
+  evaluateCommunityRequestProgress,
+  generateBuiltInRequests,
+  mergeIncomingRequests,
+} from "./state/communityRequests";
+import {
+  buildTownPlannerSnapshot,
+  generateBuiltInPlannerAdvice,
+  TOWN_PLANNER_FALLBACK_BANNER,
+} from "./state/townPlanner";
 import type {
-  CouncilActiveSession,
-  CouncilAdvisorId,
-  CouncilConversationTurn,
+  CommunityRequestsGenerateResponse,
+  CommunityRequestsStatusResponse,
   FacilityType,
-  JudgeShowcaseTierId,
   LivingRealmSave,
   QuarterId,
   RegionId,
+  SimSpeed,
+  TownPlannerAskResponse,
+  TownPlannerRecommendation,
+  TownPlannerSource,
+  TownPlannerStatusResponse,
+  TownPresetTierId,
   UpgradeCategory,
 } from "./types/city";
+import { disposeBuildingThumbnailRenderer } from "./world/BuildingThumbnails";
 import { createCityWorld, type CityWorldController } from "./world/CityWorldBuilder";
-
-const COUNCIL_SESSION_STORAGE_KEY = "the_war_room_council_session_v1";
-const DEFAULT_COUNCIL_QUESTION = "How can we improve residents' daily quality of life?";
-const ADVISOR_ORDER: readonly CouncilAdvisorId[] = ["guild", "commons", "directorate"];
 
 const QUARTER_LABELS: Record<QuarterId, string> = {
   civic_square: "Town Square",
-  commercial_nw: "NW Commercial",
-  residential_ne: "NE Residential",
-  waterfront_sw: "SW Parkland",
-  transit_se: "SE Transit & Craft",
-  outskirts: "Outskirts",
+  commercial_nw: "Market Quarter",
+  residential_ne: "Maple Homes",
+  waterfront_sw: "Meadow Parkland",
+  transit_se: "Craft & Transit",
+  outskirts: "Outer Meadow",
 };
 
 function stopCanvasPropagation(e: React.SyntheticEvent) {
   e.stopPropagation();
 }
 
-function createFreshCouncilSession(
-  regionId: RegionId,
-  question = DEFAULT_COUNCIL_QUESTION
-): CouncilActiveSession {
-  return {
-    sessionId: `csess_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-    regionId,
-    phase: "question",
-    question,
-    activeAdvisorIndex: 0,
-    turns: [],
-    budget: createDefaultCouncilBudget(),
-    offlineMode: false,
-    deliberationPackage: null,
-    selections: {},
-    resolutionResult: null,
-    narrative: null,
-    updatedAt: Date.now(),
-  };
-}
-
-function loadStoredCouncilSession(regionId: RegionId): CouncilActiveSession {
-  if (typeof window === "undefined") {
-    return createFreshCouncilSession(regionId);
-  }
-  try {
-    const raw = window.localStorage.getItem(COUNCIL_SESSION_STORAGE_KEY);
-    if (!raw) return createFreshCouncilSession(regionId);
-    const parsed = JSON.parse(raw) as Partial<CouncilActiveSession>;
-    if (
-      !parsed ||
-      typeof parsed.sessionId !== "string" ||
-      parsed.regionId !== regionId ||
-      !Array.isArray(parsed.turns) ||
-      !parsed.budget
-    ) {
-      return createFreshCouncilSession(regionId);
-    }
-    return {
-      sessionId: parsed.sessionId,
-      regionId: parsed.regionId,
-      phase:
-        parsed.phase === "dialogue" ||
-        parsed.phase === "options" ||
-        parsed.phase === "resolved"
-          ? parsed.phase
-          : "question",
-      question: typeof parsed.question === "string" ? parsed.question : DEFAULT_COUNCIL_QUESTION,
-      activeAdvisorIndex:
-        typeof parsed.activeAdvisorIndex === "number"
-          ? Math.max(0, Math.min(2, parsed.activeAdvisorIndex))
-          : 0,
-      turns: parsed.turns,
-      budget: {
-        targetCalls: parsed.budget.targetCalls ?? 5,
-        maxCalls: parsed.budget.maxCalls ?? 10,
-        geminiCallsUsed: parsed.budget.geminiCallsUsed ?? 0,
-        offlineFallbackCount: parsed.budget.offlineFallbackCount ?? 0,
-        budgetExhausted: Boolean(parsed.budget.budgetExhausted),
-      },
-      offlineMode: Boolean(parsed.offlineMode),
-      offlineReason: parsed.offlineReason,
-      deliberationPackage: parsed.deliberationPackage ?? null,
-      selections: parsed.selections ?? {},
-      resolutionResult: parsed.resolutionResult ?? null,
-      narrative: parsed.narrative ?? null,
-      updatedAt: parsed.updatedAt ?? Date.now(),
-    };
-  } catch {
-    return createFreshCouncilSession(regionId);
-  }
-}
-
-function persistCouncilSession(session: CouncilActiveSession): void {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(COUNCIL_SESSION_STORAGE_KEY, JSON.stringify(session));
-  } catch {
-    // Ignore quota errors in private browsing
-  }
+function shouldAutostartFromQuery(): boolean {
+  if (typeof window === "undefined") return false;
+  const params = new URLSearchParams(window.location.search);
+  return params.get("autostart") === "1";
 }
 
 export function App() {
   const [save, setSave] = useState<LivingRealmSave>(() => loadRealmSave());
-  const [councilSession, setCouncilSession] = useState<CouncilActiveSession>(() =>
-    loadStoredCouncilSession(loadRealmSave().activeRegionId)
+  const [hasEnteredTown, setHasEnteredTown] = useState<boolean>(() =>
+    shouldAutostartFromQuery()
   );
-  const [topicInput, setTopicInput] = useState<string>(() =>
-    loadStoredCouncilSession(loadRealmSave().activeRegionId).question || DEFAULT_COUNCIL_QUESTION
-  );
+  const [simSpeed, setSimSpeed] = useState<SimSpeed>(1);
 
-  const [loadingTurn, setLoadingTurn] = useState<boolean>(false);
-  const [loadingOptions, setLoadingOptions] = useState<boolean>(false);
-  const [resolvingDeliberation, setResolvingDeliberation] = useState<boolean>(false);
-  const [loadingNarrative, setLoadingNarrative] = useState<boolean>(false);
-  const [councilError, setCouncilError] = useState<string | null>(null);
-  const [councilRetryAfterSec, setCouncilRetryAfterSec] = useState<number | null>(null);
-
-  // Contextual panels: closed by default so the 3D city is the primary focus.
+  // Contextual panels: closed by default so the 3D town is front and center.
   const [selectedBlock, setSelectedBlock] = useState<{ row: number; col: number } | null>(null);
-  const [missionsOpen, setMissionsOpen] = useState<boolean>(false);
+  const [plannerOpen, setPlannerOpen] = useState<boolean>(false);
+  const [requestsOpen, setRequestsOpen] = useState<boolean>(false);
   const [overviewOpen, setOverviewOpen] = useState<boolean>(false);
-  const [councilOpen, setCouncilOpen] = useState<boolean>(false);
-  const [resolutionWindowOpen, setResolutionWindowOpen] = useState<boolean>(false);
-  const [chronicleOpen, setChronicleOpen] = useState<boolean>(false);
-  const [judgeMenuOpen, setJudgeMenuOpen] = useState<boolean>(false);
-  const [onboardingBannerDismissed, setOnboardingBannerDismissed] = useState<boolean>(false);
+  const [journalOpen, setJournalOpen] = useState<boolean>(false);
+  const [guideOpen, setGuideOpen] = useState<boolean>(false);
   const [sfxMuted, setSfxMuted] = useState<boolean>(() => soundEngine.isMuted());
 
-  // Non-destructive Judge Showcase state (isolated in memory; never overwrites localStorage save)
-  const [judgePreviewTier, setJudgePreviewTier] = useState<JudgeShowcaseTierId | null>(null);
-  const [judgePreviewSave, setJudgePreviewSave] = useState<LivingRealmSave | null>(null);
+  // Community Requests fetch state
+  const [loadingRequests, setLoadingRequests] = useState<boolean>(false);
+  const [requestsError, setRequestsError] = useState<string | null>(null);
+  const [requestsRetryAfterSec, setRequestsRetryAfterSec] = useState<number | null>(null);
+
+  // Town Planner AI advisor state
+  const [plannerAiConfigured, setPlannerAiConfigured] = useState<boolean>(false);
+  const [plannerLoading, setPlannerLoading] = useState<boolean>(false);
+  const [plannerSource, setPlannerSource] = useState<TownPlannerSource | null>(null);
+  const [plannerFallbackBanner, setPlannerFallbackBanner] = useState<string | null>(null);
+  const [plannerError, setPlannerError] = useState<string | null>(null);
+  const [plannerDiagnosis, setPlannerDiagnosis] = useState<string | null>(null);
+  const [plannerRecommendations, setPlannerRecommendations] = useState<TownPlannerRecommendation[]>([]);
+  const [plannerLastQuestion, setPlannerLastQuestion] = useState<string | null>(null);
+
+  // Non-destructive Town Level Showcase state
+  const [previewTier, setPreviewTier] = useState<TownPresetTierId | null>(null);
+  const [previewSave, setPreviewSave] = useState<LivingRealmSave | null>(null);
 
   const [zoningOverlay, setZoningOverlay] = useState<boolean>(false);
   const [selectedBlueprint, setSelectedBlueprint] =
-    useState<Exclude<FacilityType, "none">>("clinic");
+    useState<Exclude<FacilityType, "none">>("housing");
+  const [hoveredBlueprint, setHoveredBlueprint] =
+    useState<Exclude<FacilityType, "none"> | null>(null);
   const [notifications, setNotifications] = useState<HudNotificationItem[]>([]);
 
-  const displaySave = judgePreviewSave ?? save;
+  const displaySave = previewSave ?? save;
   const activeRegion = displaySave.regions[displaySave.activeRegionId];
   const activeRegionRef = useRef(activeRegion);
   const zoningOverlayRef = useRef<boolean>(zoningOverlay);
   const selectedBlockRef = useRef(selectedBlock);
+  const simSpeedRef = useRef<0 | 1 | 2>(simSpeed);
   const txLockRef = useRef<boolean>(false);
 
   const applySaveMutation = useCallback(
     (updater: (prev: LivingRealmSave) => LivingRealmSave) => {
-      if (judgePreviewTier !== null) {
-        setJudgePreviewSave((prev) => (prev ? updater(prev) : prev));
+      if (previewTier !== null) {
+        setPreviewSave((prev) => (prev ? updater(prev) : prev));
       } else {
         setSave(updater);
       }
     },
-    [judgePreviewTier]
+    [previewTier]
   );
 
   const pushNotification = useCallback(
@@ -244,10 +177,45 @@ export function App() {
     []
   );
 
+  const handleStartTown = useCallback(() => {
+    document.body.dataset.state = "playing";
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+    soundEngine.playClick();
+    setHasEnteredTown(true);
+  }, []);
+
+  useEffect(() => {
+    document.body.dataset.state = hasEnteredTown ? "playing" : "title";
+  }, [hasEnteredTown]);
+
+  useEffect(() => {
+    if (hasEnteredTown) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        handleStartTown();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [hasEnteredTown, handleStartTown]);
+
+  // Continuous real-time tycoon simulation tick (Pause = 0x, 1x, 2x)
+  useEffect(() => {
+    if (!hasEnteredTown || simSpeed === 0) return;
+    const tickMs = 250;
+    const timer = window.setInterval(() => {
+      applySaveMutation((prev) => tickTownSimulation(prev, tickMs / 1000, simSpeed));
+    }, tickMs);
+    return () => window.clearInterval(timer);
+  }, [applySaveMutation, hasEnteredTown, simSpeed]);
+
   useEffect(() => {
     if (notifications.length === 0) return;
     const timer = window.setInterval(() => {
-      const cutoff = Date.now() - 5500;
+      const cutoff = Date.now() - 5200;
       setNotifications((prev) => prev.filter((item) => item.createdAt > cutoff));
     }, 800);
     return () => window.clearInterval(timer);
@@ -266,19 +234,55 @@ export function App() {
   }, [selectedBlock]);
 
   useEffect(() => {
-    // Only persist the player's real save — never persist Judge Showcase preview states
     persistRealmSave(save);
   }, [save]);
 
+  // Check whether Gemini API key is configured on the server for Community Requests & Town Planner
   useEffect(() => {
-    persistCouncilSession(councilSession);
-  }, [councilSession]);
+    let cancelled = false;
+    fetch("/api/requests/status")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: CommunityRequestsStatusResponse | null) => {
+        if (cancelled || !data) return;
+        setSave((prev) => ({
+          ...prev,
+          requests: {
+            ...prev.requests,
+            aiConfigured: Boolean(data.aiConfigured),
+            fallbackReason: data.aiConfigured
+              ? undefined
+              : "Using built-in requests tailored to your town. Live resident notes activate when GEMINI_API_KEY is added in Settings > Secrets.",
+          },
+        }));
+      })
+      .catch(() => {
+        // Keep current honest fallback status
+      });
 
-  const quota = useMemo(() => refreshDailyQuota(displaySave.quota), [displaySave.quota]);
-  const canAskToday = canAskDilemmaToday(displaySave);
-  const quotaLabel = displaySave.judgeDemoMode
-    ? "∞"
-    : `${quota.questionsUsed}/${quota.maxQuestionsPerDay}`;
+    fetch("/api/planner/status")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: TownPlannerStatusResponse | null) => {
+        if (cancelled || !data) return;
+        const configured = Boolean(data.aiConfigured);
+        setPlannerAiConfigured(configured);
+        setPlannerFallbackBanner(configured ? null : TOWN_PLANNER_FALLBACK_BANNER);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setPlannerAiConfigured(false);
+        setPlannerFallbackBanner(TOWN_PLANNER_FALLBACK_BANNER);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      disposeBuildingThumbnailRenderer();
+    };
+  }, []);
 
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
   const worldCtrlRef = useRef<CityWorldController | null>(null);
@@ -296,6 +300,7 @@ export function App() {
       ctrl.setSelectedBlock(selectedBlockRef.current.row, selectedBlockRef.current.col);
     }
     ctrl.setZoningOverlay(zoningOverlayRef.current);
+    ctrl.setSimSpeed?.(simSpeedRef.current);
     worldCtrlRef.current = ctrl;
 
     return () => {
@@ -309,8 +314,15 @@ export function App() {
   }, [activeRegion]);
 
   useEffect(() => {
+    simSpeedRef.current = simSpeed;
+    worldCtrlRef.current?.setSimSpeed?.(simSpeed);
+  }, [simSpeed]);
+
+  useEffect(() => {
     if (selectedBlock) {
       worldCtrlRef.current?.setSelectedBlock(selectedBlock.row, selectedBlock.col);
+    } else {
+      worldCtrlRef.current?.setSelectedBlock(null, null);
     }
   }, [selectedBlock]);
 
@@ -327,452 +339,187 @@ export function App() {
     );
   }, [activeRegion.grid, selectedBlock]);
 
-  const cityAlerts = useMemo(() => deriveCityAlerts(activeRegion, 2), [activeRegion]);
+  // Sync 3D Placement Preview Ghost on vacant plots
+  useEffect(() => {
+    const ctrl = worldCtrlRef.current;
+    if (!ctrl) return;
+    if (
+      !inspectedBlock ||
+      !inspectedBlock.unlocked ||
+      inspectedBlock.quarter === "civic_square" ||
+      inspectedBlock.facility !== "none"
+    ) {
+      ctrl.setPlacementPreview(null);
+      return;
+    }
+    const previewFacility = hoveredBlueprint ?? selectedBlueprint;
+    const validation = validateFacilityConstruction(
+      activeRegion,
+      inspectedBlock,
+      previewFacility
+    );
+    ctrl.setPlacementPreview({
+      row: inspectedBlock.row,
+      col: inspectedBlock.col,
+      facility: previewFacility,
+      valid: validation.permitted,
+    });
+  }, [activeRegion, hoveredBlueprint, inspectedBlock, selectedBlueprint]);
 
-  const activeMissions = useMemo(
-    () => activeRegion.missions.filter((m) => m.status === "active"),
-    [activeRegion.missions]
-  );
+  const cityAlerts = useMemo(() => deriveCityAlerts(activeRegion, 2), [activeRegion]);
 
   const openContracts = useMemo(
     () => (activeRegion.contracts ?? []).filter((c) => !c.completed),
     [activeRegion.contracts]
   );
 
-  const councilResumeLabel = useMemo(() => {
-    if (councilSession.phase === "dialogue") {
-      return `Turn ${councilSession.activeAdvisorIndex + 1}/3`;
-    }
-    if (councilSession.phase === "options") {
-      const picked = ADVISOR_ORDER.filter((id) => Boolean(councilSession.selections[id])).length;
-      return `Options ${picked}/3`;
-    }
-    return undefined;
-  }, [councilSession.phase, councilSession.activeAdvisorIndex, councilSession.selections]);
+  const readyRequestCount = useMemo(
+    () =>
+      displaySave.requests.active.filter(
+        (req) => evaluateCommunityRequestProgress(activeRegion, req).satisfied
+      ).length,
+    [activeRegion, displaySave.requests.active]
+  );
 
-  function openOnlyCouncil() {
-    setMissionsOpen(false);
-    setOverviewOpen(false);
-    setChronicleOpen(false);
-    setResolutionWindowOpen(false);
-    setJudgeMenuOpen(false);
-    setCouncilOpen(true);
-  }
+  async function handleAskPlanner(question: string) {
+    if (plannerLoading) return;
+    const trimmed = question.trim();
+    if (trimmed.length < 2) return;
 
-  function handleResetCouncilSession(questionOverride?: string) {
-    const nextQ = questionOverride?.trim() || DEFAULT_COUNCIL_QUESTION;
-    setTopicInput(nextQ);
-    setCouncilError(null);
-    setCouncilRetryAfterSec(null);
-    setResolutionWindowOpen(false);
-    setCouncilSession(createFreshCouncilSession(displaySave.activeRegionId, nextQ));
-  }
-
-  async function handleStartDialogue(questionOverride?: string, forceOffline = false) {
-    const query = (questionOverride ?? topicInput).trim();
-    if (!query || loadingTurn || loadingOptions) return;
-
-    if (questionOverride) setTopicInput(questionOverride);
-    setLoadingTurn(true);
-    setCouncilError(null);
-    setCouncilRetryAfterSec(null);
-
-    const freshSessionId = `csess_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-    const playerQuestionTurn: CouncilConversationTurn = {
-      id: `turn_q_${Date.now()}`,
-      turnIndex: 0,
-      speaker: "player",
-      speakerName: displaySave.governor.name || "Governor",
-      message: query,
-      source: forceOffline ? "offline_fallback" : "gemini",
-      createdAt: Date.now(),
-    };
-
-    const initialBudget = createDefaultCouncilBudget();
-    setCouncilSession({
-      sessionId: freshSessionId,
-      regionId: displaySave.activeRegionId,
-      phase: "dialogue",
-      question: query,
-      activeAdvisorIndex: 0,
-      turns: [playerQuestionTurn],
-      budget: initialBudget,
-      offlineMode: forceOffline,
-      offlineReason: forceOffline
-        ? "Offline Council Mode selected — using adaptive local advisor engine."
-        : undefined,
-      deliberationPackage: null,
-      selections: {},
-      resolutionResult: null,
-      narrative: null,
-      updatedAt: Date.now(),
-    });
-    openOnlyCouncil();
+    setPlannerLoading(true);
+    setPlannerError(null);
+    const snapshot = buildTownPlannerSnapshot(activeRegion);
 
     try {
-      const turnRes = await requestCouncilTurn({
-        sessionId: freshSessionId,
-        question: query,
-        advisorId: "guild",
-        turns: [playerQuestionTurn],
-        region: activeRegion,
-        coreMeters: activeRegion.coreMeters,
-        budget: initialBudget,
-        forceOffline,
+      const res = await fetch("/api/planner/ask", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ question: trimmed, snapshot }),
       });
 
-      if (!turnRes.ok) {
-        setCouncilError(turnRes.error ?? "Unable to reach council session.");
-        setCouncilRetryAfterSec(turnRes.retryAfterSec ?? null);
-        return;
-      }
-
-      const advisorTurn: CouncilConversationTurn = {
-        id: `turn_guild_${Date.now()}`,
-        turnIndex: 1,
-        speaker: "guild",
-        speakerName: turnRes.advisorName,
-        message: turnRes.statement,
-        followUpQuestion: turnRes.followUpQuestion,
-        suggestedReplies: turnRes.suggestedReplies,
-        source: turnRes.source,
-        createdAt: Date.now(),
-      };
-
-      setCouncilSession((prev) => ({
-        ...prev,
-        sessionId: turnRes.sessionId,
-        turns: [playerQuestionTurn, advisorTurn],
-        budget: turnRes.budget,
-        offlineMode: prev.offlineMode || turnRes.offlineMode,
-        offlineReason: turnRes.offlineReason ?? prev.offlineReason,
-        updatedAt: Date.now(),
-      }));
-
-      if (turnRes.offlineMode) {
-        pushNotification("Offline Council Mode active", {
-          detail: "Using adaptive local dialogue with full progress preservation.",
-          tone: "warning",
-        });
-      }
-    } finally {
-      setLoadingTurn(false);
-    }
-  }
-
-  async function handleRequestFinalOptions(
-    forceOfflineOverride?: boolean,
-    turnsOverride?: CouncilConversationTurn[]
-  ) {
-    if (loadingOptions || loadingTurn) return;
-    setLoadingOptions(true);
-    setCouncilError(null);
-    setCouncilRetryAfterSec(null);
-
-    const activeTurns = turnsOverride ?? councilSession.turns;
-    const useOffline = Boolean(forceOfflineOverride ?? councilSession.offlineMode);
-
-    try {
-      const result = await requestCouncilDeliberation({
-        question: councilSession.question,
-        region: activeRegion,
-        coreMeters: activeRegion.coreMeters,
-        sessionId: councilSession.sessionId,
-        turns: activeTurns,
-        budget: councilSession.budget,
-        forceOffline: useOffline,
-      });
-
-      if (!result.ok || !result.pkg) {
-        setCouncilError(result.error ?? "Unable to draft final council options.");
-        setCouncilRetryAfterSec(result.retryAfterSec ?? null);
-        return;
-      }
-
-      const pkg = result.pkg;
-      setCouncilSession((prev) => ({
-        ...prev,
-        sessionId: result.sessionId ?? prev.sessionId,
-        phase: "options",
-        activeAdvisorIndex: 0,
-        deliberationPackage: pkg,
-        budget: result.budget ?? prev.budget,
-        offlineMode: prev.offlineMode || pkg.offlineMode,
-        offlineReason: pkg.offlineReason ?? prev.offlineReason,
-        updatedAt: Date.now(),
-      }));
-
-      pushNotification("12 Council options drafted", {
-        detail: "Select 1 policy from each advisor (Guild, Commons, Directorate).",
-        tone: pkg.offlineMode ? "warning" : "neutral",
-      });
-    } finally {
-      setLoadingOptions(false);
-    }
-  }
-
-  async function handleReplyAndAdvance(
-    replyText: string,
-    mode: "advance" | "follow_up",
-    forceOfflineOverride?: boolean
-  ) {
-    if (loadingTurn || loadingOptions) return;
-
-    const cleanReply = replyText.trim();
-    const updatedTurns = [...councilSession.turns];
-    if (cleanReply.length > 0) {
-      updatedTurns.push({
-        id: `turn_p_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
-        turnIndex: updatedTurns.length,
-        speaker: "player",
-        speakerName: displaySave.governor.name || "Governor",
-        message: cleanReply,
-        selectedReplyLabel: cleanReply,
-        source: councilSession.offlineMode ? "offline_fallback" : "gemini",
-        createdAt: Date.now(),
-      });
-      setCouncilSession((prev) => ({
-        ...prev,
-        turns: updatedTurns,
-        updatedAt: Date.now(),
-      }));
-    }
-
-    const useOffline = Boolean(forceOfflineOverride ?? councilSession.offlineMode);
-
-    // If Directorate just received the player's reply in "advance" mode, synthesize the 12 options next.
-    if (mode === "advance" && councilSession.activeAdvisorIndex >= 2) {
-      const directorateAlreadySpoke = updatedTurns.some((t) => t.speaker === "directorate");
-      if (directorateAlreadySpoke) {
-        await handleRequestFinalOptions(useOffline, updatedTurns);
-        return;
-      }
-    }
-
-    const currentAdvisorAlreadySpoke = updatedTurns.some(
-      (t) => t.speaker === ADVISOR_ORDER[councilSession.activeAdvisorIndex]
-    );
-    const nextAdvisorIdx =
-      mode === "follow_up" || !currentAdvisorAlreadySpoke
-        ? councilSession.activeAdvisorIndex
-        : Math.min(2, councilSession.activeAdvisorIndex + 1);
-    const targetAdvisorId = ADVISOR_ORDER[nextAdvisorIdx] ?? "guild";
-
-    setLoadingTurn(true);
-    setCouncilError(null);
-    setCouncilRetryAfterSec(null);
-
-    try {
-      const turnRes = await requestCouncilTurn({
-        sessionId: councilSession.sessionId,
-        question: councilSession.question,
-        advisorId: targetAdvisorId,
-        turns: updatedTurns,
-        playerResponse: cleanReply || undefined,
-        region: activeRegion,
-        coreMeters: activeRegion.coreMeters,
-        budget: councilSession.budget,
-        forceOffline: useOffline,
-      });
-
-      if (!turnRes.ok) {
-        setCouncilError(turnRes.error ?? "Council turn paused.");
-        setCouncilRetryAfterSec(turnRes.retryAfterSec ?? null);
-        return;
-      }
-
-      const advisorTurn: CouncilConversationTurn = {
-        id: `turn_${targetAdvisorId}_${Date.now()}`,
-        turnIndex: updatedTurns.length,
-        speaker: targetAdvisorId,
-        speakerName: turnRes.advisorName,
-        message: turnRes.statement,
-        followUpQuestion: turnRes.followUpQuestion,
-        suggestedReplies: turnRes.suggestedReplies,
-        source: turnRes.source,
-        createdAt: Date.now(),
-      };
-
-      setCouncilSession((prev) => ({
-        ...prev,
-        sessionId: turnRes.sessionId,
-        activeAdvisorIndex: nextAdvisorIdx,
-        turns: [...updatedTurns, advisorTurn],
-        budget: turnRes.budget,
-        offlineMode: prev.offlineMode || turnRes.offlineMode,
-        offlineReason: turnRes.offlineReason ?? prev.offlineReason,
-        updatedAt: Date.now(),
-      }));
-    } finally {
-      setLoadingTurn(false);
-    }
-  }
-
-  async function handleContinueOffline() {
-    setCouncilError(null);
-    setCouncilRetryAfterSec(null);
-    setCouncilSession((prev) => ({
-      ...prev,
-      offlineMode: true,
-      offlineReason:
-        prev.offlineReason ??
-        "Switched to Offline Council Mode mid-session — all prior turns preserved.",
-      updatedAt: Date.now(),
-    }));
-
-    if (councilSession.phase === "dialogue") {
-      const activeId = ADVISOR_ORDER[councilSession.activeAdvisorIndex] ?? "guild";
-      const hasSpoken = councilSession.turns.some((t) => t.speaker === activeId);
-      if (!hasSpoken) {
-        await handleReplyAndAdvance("", "advance", true);
-      } else if (councilSession.activeAdvisorIndex >= 2) {
-        await handleRequestFinalOptions(true);
-      }
-    } else if (councilSession.phase === "question") {
-      await handleStartDialogue(undefined, true);
-    }
-  }
-
-  function handleSelectOption(advisorId: CouncilAdvisorId, optionId: string) {
-    if (councilSession.phase === "resolved" || resolvingDeliberation) return;
-    setCouncilSession((prev) => ({
-      ...prev,
-      selections: {
-        ...prev.selections,
-        [advisorId]: optionId,
-      },
-      updatedAt: Date.now(),
-    }));
-  }
-
-  async function handleCommitSelections() {
-    const pkg = councilSession.deliberationPackage;
-    if (!pkg || resolvingDeliberation || councilSession.phase === "resolved") return;
-
-    const guild = councilSession.selections.guild;
-    const commons = councilSession.selections.commons;
-    const directorate = councilSession.selections.directorate;
-    if (!guild || !commons || !directorate) return;
-
-    const selections: Record<CouncilAdvisorId, string> = { guild, commons, directorate };
-
-    setResolvingDeliberation(true);
-    setCouncilError(null);
-    try {
-      // 1. Authoritative deterministic commit (0 LLM calls)
-      const apiRes = await requestCouncilResolution({
-        save: displaySave,
-        pkg,
-        selections,
-        sessionId: councilSession.sessionId,
-      });
-      if (!apiRes.ok || !apiRes.resolution?.ok) {
-        soundEngine.playAlert();
-        setCouncilError(
-          apiRes.error ?? apiRes.resolution?.error ?? "Unable to resolve council selections."
+      const payload = (await res.json().catch(() => null)) as TownPlannerAskResponse | null;
+      if (!res.ok || !payload?.ok) {
+        setPlannerError(
+          payload?.error ?? "Unable to reach the Town Planner right now."
         );
         return;
       }
 
-      const committedResolution = apiRes.resolution;
-      applySaveMutation(() => committedResolution.save);
-
-      setCouncilSession((prev) => ({
-        ...prev,
-        phase: "resolved",
-        resolutionResult: committedResolution,
-        updatedAt: Date.now(),
-      }));
-      setCouncilOpen(false);
-      setResolutionWindowOpen(true);
-
-      // Push tycoon notifications strictly from actual committed changes
-      const earned = committedResolution.reward?.finalReward ?? 0;
-      const collapsed = committedResolution.disasters?.compoundCollapseTriggered;
-      const synergy = committedResolution.synergy?.eligible;
-      if (collapsed) {
-        soundEngine.playAlert();
-      } else {
-        soundEngine.playCouncilCommit();
-      }
-      pushNotification(
-        collapsed ? "Compound Collapse!" : synergy ? "Thriving Synergy!" : "Council Enacted",
-        {
-          detail: collapsed
-            ? "Repair damaged parcels and lift Core Meters above 25."
-            : "Committed to Chronicle.",
-          deltaText: `+$${earned} Bonus`,
-          tone: collapsed ? "negative" : "positive",
-        }
+      setPlannerAiConfigured(Boolean(payload.aiConfigured));
+      setPlannerSource(payload.source);
+      setPlannerFallbackBanner(
+        payload.fallbackBanner ??
+          (payload.source === "gemini" ? null : TOWN_PLANNER_FALLBACK_BANNER)
       );
-
-      for (const chg of committedResolution.appliedChanges ?? []) {
-        if (chg.kind === "facility_built" || chg.kind === "deferred") {
-          pushNotification(chg.label, {
-            detail: chg.detail,
-            deltaText: chg.deltaText,
-            tone: chg.tone,
-          });
-        }
-      }
-
-      // 2. Post-commit explanation/narrative ONLY (never re-runs simulation)
-      setLoadingNarrative(true);
-      try {
-        const selectedLabels: Record<CouncilAdvisorId, string> = {
-          guild:
-            committedResolution.chronicleRecord?.selectedOptionLabels.guild ??
-            pkg.advisors[0].options.find((o) => o.id === guild)?.label ??
-            guild,
-          commons:
-            committedResolution.chronicleRecord?.selectedOptionLabels.commons ??
-            pkg.advisors[1].options.find((o) => o.id === commons)?.label ??
-            commons,
-          directorate:
-            committedResolution.chronicleRecord?.selectedOptionLabels.directorate ??
-            pkg.advisors[2].options.find((o) => o.id === directorate)?.label ??
-            directorate,
-        };
-
-        const narrRes = await requestCouncilNarrative({
-          deliberationId: pkg.deliberationId,
-          sessionId: councilSession.sessionId,
-          question: pkg.question,
-          turns: councilSession.turns,
-          selectedOptions: selectedLabels,
-          appliedChanges: committedResolution.appliedChanges ?? [],
-          resolution: committedResolution,
-          regionName: committedResolution.save.regions[committedResolution.save.activeRegionId].name,
-          budget: councilSession.budget,
-          forceOffline: councilSession.offlineMode || pkg.offlineMode,
-        });
-
-        setCouncilSession((prev) => ({
-          ...prev,
-          narrative: narrRes.narrative ?? prev.narrative,
-          budget: narrRes.budget ?? prev.budget,
-          updatedAt: Date.now(),
-        }));
-      } finally {
-        setLoadingNarrative(false);
-      }
+      setPlannerDiagnosis(payload.diagnosis);
+      setPlannerRecommendations(payload.recommendations ?? []);
+      setPlannerLastQuestion(trimmed);
+      soundEngine.playClick();
+    } catch {
+      const builtIn = generateBuiltInPlannerAdvice(snapshot, trimmed);
+      setPlannerSource("built_in");
+      setPlannerFallbackBanner(TOWN_PLANNER_FALLBACK_BANNER);
+      setPlannerDiagnosis(builtIn.diagnosis);
+      setPlannerRecommendations(builtIn.recommendations);
+      setPlannerLastQuestion(trimmed);
     } finally {
-      setResolvingDeliberation(false);
+      setPlannerLoading(false);
     }
   }
 
-  function handleAdvanceDay() {
-    const nextDay = activeRegion.dayCount + 1;
-    const summary = computeCityEconomySummary(activeRegion);
-    applySaveMutation((prev) => advanceDay(prev));
-    soundEngine.playDayAdvance();
-    pushNotification(`Day ${nextDay}`, {
-      detail: `${activeRegion.name} daily revenue $${summary.dailyRevenue} vs upkeep $${summary.dailyUpkeep}.`,
-      deltaText:
-        summary.netDailyIncome >= 0
-          ? `+$${summary.netDailyIncome}`
-          : `-$${Math.abs(summary.netDailyIncome)}`,
-      tone: summary.netDailyIncome >= 0 ? "positive" : "warning",
+  async function handleAskResidents() {
+    if (loadingRequests) return;
+    setLoadingRequests(true);
+    setRequestsError(null);
+    setRequestsRetryAfterSec(null);
+
+    const snapshot = buildBoundedTownSnapshot(activeRegion, displaySave.requests);
+
+    try {
+      const res = await fetch("/api/requests/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ snapshot }),
+      });
+
+      const payload = (await res.json().catch(() => null)) as CommunityRequestsGenerateResponse | null;
+      if (!res.ok || !payload?.ok) {
+        if (payload?.retryAfterSec) {
+          setRequestsRetryAfterSec(payload.retryAfterSec);
+        }
+        setRequestsError(
+          payload?.error ?? "Unable to check for new requests right now."
+        );
+        return;
+      }
+
+      applySaveMutation((prev) => {
+        const nextReqState = mergeIncomingRequests(
+          prev.requests,
+          payload.requests,
+          payload.source,
+          payload.aiConfigured,
+          payload.fallbackReason
+        );
+        return {
+          ...prev,
+          requests: nextReqState,
+          lastSavedAt: Date.now(),
+        };
+      });
+
+      soundEngine.playClick();
+      pushNotification(
+        payload.source === "gemini" ? "New Resident Notes" : "New Town Requests Ready",
+        {
+          detail:
+            payload.source === "gemini"
+              ? "Fresh requests arrived from Newleaf neighbors."
+              : "Using built-in requests matched to your town.",
+          tone: "positive",
+        }
+      );
+    } catch {
+      const builtIn = generateBuiltInRequests(snapshot, 3);
+      applySaveMutation((prev) => ({
+        ...prev,
+        requests: mergeIncomingRequests(
+          prev.requests,
+          builtIn,
+          "built_in",
+          false,
+          "Using built-in requests because the server could not be reached."
+        ),
+        lastSavedAt: Date.now(),
+      }));
+    } finally {
+      setLoadingRequests(false);
+    }
+  }
+
+  function handleClaimRequest(requestId: string) {
+    let claimResult: ReturnType<typeof attemptClaimCommunityRequest> | null = null;
+    applySaveMutation((prev) => {
+      claimResult = attemptClaimCommunityRequest(prev, requestId);
+      return claimResult.ok ? claimResult.save : prev;
+    });
+
+    queueMicrotask(() => {
+      if (!claimResult) return;
+      if (claimResult.ok) {
+        soundEngine.playReward();
+        pushNotification("Request Fulfilled!", {
+          detail: claimResult.reason,
+          deltaText: claimResult.rewardCash > 0 ? `+$${claimResult.rewardCash}` : undefined,
+          tone: "positive",
+        });
+      } else {
+        soundEngine.playAlert();
+        pushNotification("Not Ready Yet", {
+          detail: claimResult.reason,
+          tone: "warning",
+        });
+      }
     });
   }
 
@@ -798,7 +545,7 @@ export function App() {
           soundEngine.playAlert();
         }
         if (outcomeReason) {
-          pushNotification(outcomeOk ? "City Action Applied" : "Action Blocked", {
+          pushNotification(outcomeOk ? "Town Updated" : "Cannot Complete Action", {
             detail: outcomeReason,
             tone: outcomeOk ? "positive" : "warning",
           });
@@ -893,113 +640,60 @@ export function App() {
     if (vacant) {
       setSelectedBlock({ row: vacant.row, col: vacant.col });
       worldCtrlRef.current?.focusBlock(vacant.row, vacant.col);
-      pushNotification(`Open Parcel (${vacant.row + 1},${vacant.col + 1})`, {
-        detail: QUARTER_LABELS[vacant.quarter],
+      const specLabel = preferredFacility ? FACILITY_CATALOG[preferredFacility].label : "Building";
+      pushNotification(`Open Plot (${vacant.row + 1},${vacant.col + 1})`, {
+        detail: `${QUARTER_LABELS[vacant.quarter]} · Ready for ${specLabel}`,
         tone: "neutral",
       });
     } else {
-      pushNotification("No Open Parcels", {
-        detail: "Expand city tier or clear an existing parcel.",
+      pushNotification("No Open Plots", {
+        detail: "Grow your Town Level to unlock outer blocks, or clear an existing plot.",
         tone: "warning",
       });
     }
   }
 
-  function handleSelectJudgeTier(tier: JudgeShowcaseTierId) {
-    const preset = buildJudgePresetSave(tier);
+  function handleSelectPresetTier(tier: TownPresetTierId) {
+    const preset = buildTownPresetSave(tier);
     setSelectedBlock(null);
+    setPlannerOpen(false);
     setOverviewOpen(false);
-    setMissionsOpen(false);
-    setChronicleOpen(false);
-    setResolutionWindowOpen(false);
-    setCouncilOpen(false);
-    setJudgePreviewTier(tier);
-    setJudgePreviewSave(preset);
+    setRequestsOpen(false);
+    setJournalOpen(false);
+    setPreviewTier(tier);
+    setPreviewSave(preset);
     soundEngine.playUpgrade();
-    pushNotification(`Showcase Tier ${tier} Loaded`, {
-      detail: "Non-destructive preview active. Your saved town is untouched.",
+    const labelMap: Record<TownPresetTierId, string> = {
+      1: "Cozy Town",
+      2: "Growing Town",
+      3: "Bustling City",
+      4: "Metropolis",
+    };
+    pushNotification(`Level ${tier} · ${labelMap[tier]}`, {
+      detail: "Previewing safely without changing your saved town.",
       tone: "positive",
     });
   }
 
-  function handleSelectJudgeCrisisDemo() {
-    const crisisSave = buildPowerCrisisDemoSave();
-    setSelectedBlock({ row: 4, col: 5 });
-    setOverviewOpen(false);
-    setMissionsOpen(false);
-    setChronicleOpen(false);
-    setResolutionWindowOpen(false);
-    setCouncilOpen(false);
-    setJudgeMenuOpen(false);
-    setJudgePreviewTier(null);
-    setJudgePreviewSave(crisisSave);
-    worldCtrlRef.current?.focusBlock(4, 5);
-    soundEngine.playAlert();
-    pushNotification("Power Brownout Crisis Active", {
-      detail: "Workshop at (5, 6) is throttled to 72% output due to a 6-unit grid power deficit. Click 'Triage Issue in War Room' to resolve.",
-      tone: "warning",
-    });
-  }
-
-  function handleTriageParcel(row: number, col: number) {
-    const block = activeRegion.grid.find((b) => b.row === row && b.col === col);
-    if (!block) return;
-    const services =
-      activeRegion.services ??
-      computeServicesFromGrid(
-        activeRegion.grid,
-        activeRegion.population.total,
-        activeRegion.upgrades.infrastructure
-      );
-    const powerSurplus = services.powerSupply - services.powerDemand;
-    const waterSurplus = services.waterSupply - services.waterDemand;
-
-    let triageQuestion = "How can we improve residents' daily quality of life?";
-    if (powerSurplus < 0) {
-      triageQuestion = `How should we resolve our urgent electric power deficit (${Math.abs(powerSurplus)} P) and restore full workshop output?`;
-    } else if (waterSurplus < 0) {
-      triageQuestion = `What immediate infrastructure projects will resolve the town's water shortage (${Math.abs(waterSurplus)} W)?`;
-    } else if (block.damaged) {
-      triageQuestion = `How should we fund emergency repairs and structural rehabilitation for the damaged facility at (${row + 1}, ${col + 1})?`;
-    } else if (activeRegion.workforce && activeRegion.workforce.workerEfficiency < 90) {
-      triageQuestion = `How can we rapidly upskill workers and expand school capacity for advanced buildings?`;
-    }
-
-    soundEngine.playClick();
-    worldCtrlRef.current?.focusBlock(row, col);
-    setTopicInput(triageQuestion);
-    setMissionsOpen(false);
-    setOverviewOpen(false);
-    setChronicleOpen(false);
-    setResolutionWindowOpen(false);
-    setJudgeMenuOpen(false);
-    setCouncilOpen(true);
-    void handleStartDialogue(triageQuestion);
-  }
-
-  function handleExitJudgePreview() {
-    setJudgePreviewTier(null);
-    setJudgePreviewSave(null);
+  function handleExitPresetPreview() {
+    setPreviewTier(null);
+    setPreviewSave(null);
     setSelectedBlock(null);
     soundEngine.playClick();
-    pushNotification("Returned to Saved Town", {
-      detail: "Restored your persistent city state.",
+    pushNotification("Returned to Your Town", {
+      detail: "Restored your saved town.",
       tone: "neutral",
     });
   }
 
   function handleSwitchRegion(regionId: RegionId) {
     const target = displaySave.regions[regionId];
-    if (!target || (!target.unlocked && !displaySave.judgeDemoMode)) return;
+    if (!target || (!target.unlocked && !displaySave.showcaseMode)) return;
     setSelectedBlock(null);
     setOverviewOpen(false);
-    setResolutionWindowOpen(false);
     applySaveMutation((prev) => ({ ...prev, activeRegionId: regionId }));
-    const switchQuestion = `What is the priority in ${target.name} today?`;
-    setTopicInput(switchQuestion);
-    setCouncilSession(createFreshCouncilSession(regionId, switchQuestion));
-    pushNotification(`Switched to ${target.name}`, {
-      detail: `Day ${target.dayCount} · Tier ${target.tier}`,
+    pushNotification(`Moved to ${target.name}`, {
+      detail: `Level ${target.tier} · Day ${target.dayCount}`,
       tone: "neutral",
     });
   }
@@ -1010,7 +704,7 @@ export function App() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `living-realm-${save.activeRegionId}.json`;
+    a.download = `newleaf-${save.activeRegionId}.json`;
     a.click();
     URL.revokeObjectURL(url);
   }
@@ -1024,27 +718,25 @@ export function App() {
       const imported = importRealmSaveJson(text);
       if (imported) {
         const nextReg = imported.regions[imported.activeRegionId];
-        setJudgePreviewTier(null);
-        setJudgePreviewSave(null);
+        setPreviewTier(null);
+        setPreviewSave(null);
         setSave(imported);
         setSelectedBlock(null);
         setOverviewOpen(false);
-        setResolutionWindowOpen(false);
-        setCouncilSession(createFreshCouncilSession(imported.activeRegionId, topicInput));
         pushNotification(`Loaded ${nextReg.name}`, {
           detail: `Day ${nextReg.dayCount}`,
           tone: "positive",
         });
       } else {
         pushNotification("Import Failed", {
-          detail: "Selected file is not a valid War Room save.",
+          detail: "That file is not a valid Newleaf town save.",
           tone: "negative",
         });
       }
     };
     reader.onerror = () => {
       pushNotification("Read Error", {
-        detail: "Unable to read selected save file.",
+        detail: "Unable to read the selected save file.",
         tone: "negative",
       });
     };
@@ -1054,231 +746,243 @@ export function App() {
 
   function handleResetRealm() {
     const fresh = createDefaultRealmSave(save.governor);
-    setJudgePreviewTier(null);
-    setJudgePreviewSave(null);
+    setPreviewTier(null);
+    setPreviewSave(null);
     setSave(fresh);
     setSelectedBlock(null);
     setOverviewOpen(false);
-    setResolutionWindowOpen(false);
-    setCouncilSession(createFreshCouncilSession(fresh.activeRegionId, DEFAULT_COUNCIL_QUESTION));
-    setTopicInput(DEFAULT_COUNCIL_QUESTION);
-    pushNotification("Realm Reset", {
-      detail: "Sunlit Valley initialized on Day 1.",
+    pushNotification("Started a Fresh Town", {
+      detail: "Sunlit Valley begins on Day 1.",
       tone: "neutral",
     });
   }
 
-  const resolvedSelectedLabels = useMemo<Record<CouncilAdvisorId, string>>(() => {
-    const crLabels = councilSession.resolutionResult?.chronicleRecord?.selectedOptionLabels;
-    if (crLabels) return crLabels;
-    const pkg = councilSession.deliberationPackage;
-    return {
-      guild:
-        pkg?.advisors[0].options.find((o) => o.id === councilSession.selections.guild)?.label ??
-        councilSession.selections.guild ??
-        "Guild Selection",
-      commons:
-        pkg?.advisors[1].options.find((o) => o.id === councilSession.selections.commons)?.label ??
-        councilSession.selections.commons ??
-        "Commons Selection",
-      directorate:
-        pkg?.advisors[2].options.find((o) => o.id === councilSession.selections.directorate)
-          ?.label ??
-        councilSession.selections.directorate ??
-        "Directorate Selection",
-    };
-  }, [
-    councilSession.resolutionResult,
-    councilSession.deliberationPackage,
-    councilSession.selections,
-  ]);
-
   return (
-    <div className="relative w-screen h-screen overflow-hidden bg-slate-950 text-stone-100 select-none">
-      {/* Full-Bleed 3D City Viewport */}
-      <div ref={canvasHostRef} className="w-full h-full" />
+    <div className="relative w-screen h-screen overflow-hidden bg-[#0F1E24] text-[#F6F3EB] select-none">
+      {/* Full-Bleed 3D Town Viewport */}
+      <div
+        ref={canvasHostRef}
+        data-testid="newleaf-canvas-host"
+        className="w-full h-full"
+      />
 
-      {/* Pointer-Isolated Minimal HUD Layer */}
-      <div className="pointer-events-none absolute inset-0 z-20">
-        <TopHudBar
-          region={activeRegion}
-          alerts={cityAlerts}
-          quotaLabel={quotaLabel}
-          activeMissionCount={activeMissions.length}
-          zoningOverlay={zoningOverlay}
-          missionsOpen={missionsOpen}
-          overviewOpen={overviewOpen}
-          councilOpen={councilOpen}
-          judgeMenuOpen={judgeMenuOpen}
-          sfxMuted={sfxMuted}
-          councilResumeLabel={councilResumeLabel}
-          onToggleMute={() => setSfxMuted(soundEngine.toggleMute())}
-          onToggleJudgeMenu={() => {
-            soundEngine.playClick();
-            setMissionsOpen(false);
-            setOverviewOpen(false);
-            setChronicleOpen(false);
-            setCouncilOpen(false);
-            setResolutionWindowOpen(false);
-            setJudgeMenuOpen((o) => !o);
-          }}
-          onToggleZoning={() => {
-            soundEngine.playClick();
-            setZoningOverlay((v) => !v);
-          }}
-          onOpenDirector={() => {
-            soundEngine.playClick();
-            setMissionsOpen(false);
-            setOverviewOpen(false);
-            setChronicleOpen(false);
-            setResolutionWindowOpen(false);
-            setJudgeMenuOpen(false);
-            setCouncilOpen((o) => !o);
-          }}
-          onToggleMissions={() => {
-            soundEngine.playClick();
-            setCouncilOpen(false);
-            setOverviewOpen(false);
-            setChronicleOpen(false);
-            setResolutionWindowOpen(false);
-            setJudgeMenuOpen(false);
-            setMissionsOpen((o) => !o);
-          }}
-          onToggleOverview={() => {
-            soundEngine.playClick();
-            setMissionsOpen(false);
-            setCouncilOpen(false);
-            setChronicleOpen(false);
-            setResolutionWindowOpen(false);
-            setJudgeMenuOpen(false);
-            setOverviewOpen((o) => !o);
-          }}
-          onOpenChronicle={() => {
-            soundEngine.playClick();
-            setMissionsOpen(false);
-            setOverviewOpen(false);
-            setCouncilOpen(false);
-            setResolutionWindowOpen(false);
-            setJudgeMenuOpen(false);
-            setChronicleOpen((o) => !o);
-          }}
-          onAdvanceDay={handleAdvanceDay}
-          onOpenAlertOverview={() => {
-            soundEngine.playClick();
-            setMissionsOpen(false);
-            setCouncilOpen(false);
-            setChronicleOpen(false);
-            setResolutionWindowOpen(false);
-            setJudgeMenuOpen(false);
-            setOverviewOpen(true);
-          }}
-          stopCanvasPropagation={stopCanvasPropagation}
-        />
+      {/* Title Screen Overlay (Live 3D Town Tour Backdrop) */}
+      {!hasEnteredTown && (
+        <div
+          onPointerDown={stopCanvasPropagation}
+          onPointerUp={stopCanvasPropagation}
+          onWheel={stopCanvasPropagation}
+          className="fixed inset-0 z-40 flex flex-col justify-between p-6 sm:p-10 bg-black/35"
+        >
+          <div className="max-w-md rounded-2xl bg-[#0F1E24]/95 border border-white/15 p-6 sm:p-7 shadow-2xl space-y-4">
+            <div className="flex items-center gap-3">
+              <svg
+                viewBox="0 0 40 40"
+                className="w-10 h-10 shrink-0"
+                aria-hidden="true"
+              >
+                <rect width="40" height="40" rx="10" fill="#234F3E" />
+                <path
+                  d="M20 8C14.5 11.5 11.5 17 12.5 23C13.5 28 17.2 31 20 31C22.8 31 26.5 28 27.5 23C28.5 17 25.5 11.5 20 8Z"
+                  fill="#76C876"
+                />
+                <path
+                  d="M20 13V32M20 20L24.5 16.5M20 24L15.5 20.5"
+                  stroke="#F6F3EB"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                />
+              </svg>
+              <div>
+                <h1 className="font-display text-3xl font-bold tracking-tight text-[#F6F3EB]">
+                  Newleaf
+                </h1>
+                <p className="text-xs text-amber-200 font-medium">
+                  A Little Town, A Big Future
+                </p>
+              </div>
+            </div>
 
-        {/* Judge Showcase Preview Banner */}
-        {judgePreviewTier !== null && (
-          <div
-            onPointerDown={stopCanvasPropagation}
-            onPointerUp={stopCanvasPropagation}
-            onWheel={stopCanvasPropagation}
-            className="pointer-events-auto mx-auto mt-1 w-fit flex items-center gap-3 rounded-xl border border-amber-300/45 bg-amber-950/95 backdrop-blur-xl px-3.5 py-1.5 text-xs text-amber-100 shadow-lg"
-          >
-            <span>
-              <strong>Showcase Preview: Tier {judgePreviewTier}</strong> · Your saved town is safely
-              preserved
-            </span>
-            <button
-              type="button"
-              onClick={handleExitJudgePreview}
-              className="rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-semibold px-2.5 py-1 text-[11px]"
-            >
-              Exit Showcase
-            </button>
+            <p className="text-sm text-stone-200 leading-relaxed">
+              Turn a quiet green square into a lively neighborhood. Place homes and shops, earn continuous income, ask your AI Town Planner for advice, and watch your town grow block by block.
+            </p>
+
+            <div className="flex flex-wrap items-center gap-3 pt-1">
+              <button
+                type="button"
+                data-start="true"
+                onClick={handleStartTown}
+                className="px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-sm shadow-lg transition"
+              >
+                Enter Town
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  handleStartTown();
+                  setGuideOpen(true);
+                }}
+                className="px-4 py-2.5 rounded-xl bg-white/10 hover:bg-white/15 text-stone-100 font-medium text-sm transition"
+              >
+                How to Play
+              </button>
+            </div>
           </div>
-        )}
 
-        {/* Day 1 Gentle Onboarding Strip */}
-        {judgePreviewTier === null &&
-          !onboardingBannerDismissed &&
-          activeRegion.dayCount === 1 &&
-          activeRegion.chronicle.length === 0 && (
+          <div className="text-xs text-[#F6F3EB] font-medium drop-shadow">
+            Click plots to build · Drag or WASD to explore · Scroll to zoom · Press Enter to start
+          </div>
+        </div>
+      )}
+
+      {/* Playing HUD Layer */}
+      {hasEnteredTown && (
+        <div className="pointer-events-none absolute inset-0 z-20">
+          <TopHudBar
+            region={activeRegion}
+            alerts={cityAlerts}
+            activeRequestCount={displaySave.requests.active.length}
+            readyRequestCount={readyRequestCount}
+            simSpeed={simSpeed}
+            zoningOverlay={zoningOverlay}
+            plannerOpen={plannerOpen}
+            requestsOpen={requestsOpen}
+            overviewOpen={overviewOpen}
+            guideOpen={guideOpen}
+            journalOpen={journalOpen}
+            sfxMuted={sfxMuted}
+            onChangeSimSpeed={(speed) => {
+              soundEngine.playClick();
+              setSimSpeed(speed);
+            }}
+            onToggleMute={() => setSfxMuted(soundEngine.toggleMute())}
+            onToggleGuide={() => {
+              soundEngine.playClick();
+              setPlannerOpen(false);
+              setRequestsOpen(false);
+              setOverviewOpen(false);
+              setJournalOpen(false);
+              setGuideOpen((o) => !o);
+            }}
+            onTogglePlots={() => {
+              soundEngine.playClick();
+              setZoningOverlay((v) => !v);
+            }}
+            onTogglePlanner={() => {
+              soundEngine.playClick();
+              setRequestsOpen(false);
+              setOverviewOpen(false);
+              setJournalOpen(false);
+              setGuideOpen(false);
+              setPlannerOpen((o) => !o);
+            }}
+            onToggleRequests={() => {
+              soundEngine.playClick();
+              setPlannerOpen(false);
+              setOverviewOpen(false);
+              setJournalOpen(false);
+              setGuideOpen(false);
+              setRequestsOpen((o) => !o);
+            }}
+            onToggleTownHall={() => {
+              soundEngine.playClick();
+              setPlannerOpen(false);
+              setRequestsOpen(false);
+              setJournalOpen(false);
+              setGuideOpen(false);
+              setOverviewOpen((o) => !o);
+            }}
+            onToggleJournal={() => {
+              soundEngine.playClick();
+              setPlannerOpen(false);
+              setRequestsOpen(false);
+              setOverviewOpen(false);
+              setGuideOpen(false);
+              setJournalOpen((o) => !o);
+            }}
+            onOpenAlertOverview={() => {
+              soundEngine.playClick();
+              setPlannerOpen(false);
+              setRequestsOpen(false);
+              setJournalOpen(false);
+              setGuideOpen(false);
+              setOverviewOpen(true);
+            }}
+            stopCanvasPropagation={stopCanvasPropagation}
+          />
+
+          {/* Level Showcase Preview Banner */}
+          {previewTier !== null && (
             <div
               onPointerDown={stopCanvasPropagation}
               onPointerUp={stopCanvasPropagation}
               onWheel={stopCanvasPropagation}
-              className="pointer-events-auto mx-auto mt-1 w-fit max-w-[calc(100vw-24px)] flex flex-wrap items-center gap-2.5 rounded-xl border border-white/20 bg-slate-950/90 backdrop-blur-xl px-3.5 py-1.5 text-[11px] text-stone-100 shadow-lg"
+              data-testid="showcase-preview-banner"
+              className="pointer-events-auto mx-auto mt-1 w-fit flex items-center gap-3 rounded-xl border border-amber-300/45 bg-[#1B2B25]/95 px-3.5 py-1.5 text-xs text-amber-100 shadow-lg"
             >
               <span>
-                Grow your town: <strong>Earn</strong> daily revenue, <strong>Invest</strong> below,
-                and <strong>Expand</strong> parcels.
+                <strong>Town Preview: Level {previewTier}</strong> · Your saved town is safe
               </span>
               <button
                 type="button"
-                onClick={() => {
-                  soundEngine.playClick();
-                  setJudgeMenuOpen(true);
-                }}
-                className="text-amber-300 hover:text-amber-200 font-semibold underline"
+                data-testid="exit-showcase-btn"
+                onClick={handleExitPresetPreview}
+                className="rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-semibold px-2.5 py-1 text-[11px]"
               >
-                Open 1-Minute Guide
-              </button>
-              <button
-                type="button"
-                onClick={() => setOnboardingBannerDismissed(true)}
-                className="text-stone-300 hover:text-white"
-              >
-                Dismiss
+                Return to My Town
               </button>
             </div>
           )}
 
-        {/* Contextual Parcel Drawer (appears only when player selects a parcel) */}
-        {inspectedBlock ? (
-          <ParcelDrawer
-            region={activeRegion}
-            block={inspectedBlock}
-            selectedBlueprint={selectedBlueprint}
-            openContracts={openContracts}
-            onSelectBlueprint={setSelectedBlueprint}
-            onBuild={handleBuildFacility}
-            onUpgrade={handleUpgradeFacility}
-            onRepair={handleRepairParcel}
-            onDemolish={handleDemolishParcel}
-            onCompleteContract={handleCompleteContract}
-            onFocusParcel={handleFocusParcel}
-            onTriageParcel={handleTriageParcel}
-            onClose={() => setSelectedBlock(null)}
+          {/* Contextual Plot Drawer */}
+          {inspectedBlock ? (
+            <div className={plannerOpen || requestsOpen ? "hidden md:block" : ""}>
+              <ParcelDrawer
+                region={activeRegion}
+                block={inspectedBlock}
+                selectedBlueprint={selectedBlueprint}
+                openContracts={openContracts}
+                onSelectBlueprint={setSelectedBlueprint}
+                onHoverBlueprint={setHoveredBlueprint}
+                onBuild={handleBuildFacility}
+                onUpgrade={handleUpgradeFacility}
+                onRepair={handleRepairParcel}
+                onDemolish={handleDemolishParcel}
+                onCompleteContract={handleCompleteContract}
+                onFocusParcel={handleFocusParcel}
+                onClose={() => setSelectedBlock(null)}
+                stopCanvasPropagation={stopCanvasPropagation}
+              />
+            </div>
+          ) : (
+            <div
+              onPointerDown={stopCanvasPropagation}
+              onPointerUp={stopCanvasPropagation}
+              onWheel={stopCanvasPropagation}
+              className="pointer-events-auto absolute bottom-3 left-3 flex items-center gap-3 rounded-xl bg-[#0F1E24]/95 border border-white/15 px-3 py-2 text-xs text-stone-200 shadow-lg"
+            >
+              <span className="hidden sm:inline">Click any plot to build or inspect</span>
+              <button
+                type="button"
+                data-testid="find-open-plot-btn"
+                onClick={() => handleSelectVacantPlot()}
+                className="text-emerald-300 hover:text-emerald-200 font-semibold whitespace-nowrap"
+              >
+                Find Open Plot
+              </button>
+            </div>
+          )}
+
+          {/* Notifications */}
+          <HudNotifications
+            items={notifications}
+            onDismiss={(id) =>
+              setNotifications((prev) => prev.filter((item) => item.id !== id))
+            }
             stopCanvasPropagation={stopCanvasPropagation}
           />
-        ) : (
-          <div
-            onPointerDown={stopCanvasPropagation}
-            onPointerUp={stopCanvasPropagation}
-            onWheel={stopCanvasPropagation}
-            className="pointer-events-auto absolute bottom-3 left-3 flex items-center gap-3 rounded-xl bg-slate-950/90 backdrop-blur-xl border border-white/20 px-3 py-2 text-xs text-stone-200 shadow-lg"
-          >
-            <span>Click any parcel to inspect or build</span>
-            <button
-              type="button"
-              onClick={() => handleSelectVacantPlot()}
-              className="text-sky-300 hover:text-sky-200 font-semibold whitespace-nowrap"
-            >
-              Find Open Plot
-            </button>
-          </div>
-        )}
 
-        {/* Restructured Tycoon Notifications */}
-        <HudNotifications
-          items={notifications}
-          onDismiss={(id) =>
-            setNotifications((prev) => prev.filter((item) => item.id !== id))
-          }
-          stopCanvasPropagation={stopCanvasPropagation}
-        />
-
-        {/* Primary Tycoon Development Bar (4 Core Actions) */}
-        {!councilOpen && !resolutionWindowOpen && (
+          {/* Bottom Town Action Bar */}
           <DevelopmentPanel
             region={activeRegion}
             onHireWorkers={handleHireWorkers}
@@ -1287,74 +991,87 @@ export function App() {
             onUpgradeSchools={() => handlePurchaseUpgrade("schools")}
             stopCanvasPropagation={stopCanvasPropagation}
           />
-        )}
 
-        {/* Camera Zoom Controls */}
-        <div
-          onPointerDown={stopCanvasPropagation}
-          onPointerUp={stopCanvasPropagation}
-          onWheel={stopCanvasPropagation}
-          className="pointer-events-auto absolute bottom-3 right-3 flex items-center gap-2"
-        >
-          <div className="flex items-center rounded-xl bg-slate-950/90 backdrop-blur-xl border border-white/20 p-1 shadow-lg">
-            <button
-              type="button"
-              onClick={() => worldCtrlRef.current?.adjustZoom(-16)}
-              className="p-1.5 rounded-lg text-stone-200 hover:text-white hover:bg-white/15 transition"
-              title="Zoom in"
-              aria-label="Zoom in"
-            >
-              <Plus className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              onClick={() => worldCtrlRef.current?.adjustZoom(16)}
-              className="p-1.5 rounded-lg text-stone-200 hover:text-white hover:bg-white/15 transition"
-              title="Zoom out"
-              aria-label="Zoom out"
-            >
-              <Minus className="w-3.5 h-3.5" />
-            </button>
+          {/* Camera Zoom Controls */}
+          <div
+            onPointerDown={stopCanvasPropagation}
+            onPointerUp={stopCanvasPropagation}
+            onWheel={stopCanvasPropagation}
+            className="pointer-events-auto absolute bottom-3 right-3 flex items-center gap-2"
+          >
+            <div className="flex items-center rounded-xl bg-[#0F1E24]/95 border border-white/15 p-1 shadow-lg">
+              <button
+                type="button"
+                onClick={() => worldCtrlRef.current?.adjustZoom(-16)}
+                className="p-1.5 rounded-lg text-stone-200 hover:text-white hover:bg-white/15 transition"
+                title="Zoom in"
+                aria-label="Zoom in"
+              >
+                <Plus className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => worldCtrlRef.current?.adjustZoom(16)}
+                className="p-1.5 rounded-lg text-stone-200 hover:text-white hover:bg-white/15 transition"
+                title="Zoom out"
+                aria-label="Zoom out"
+              >
+                <Minus className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
+
+          {/* Newleaf Town Planner Advisory Drawer */}
+          {plannerOpen && (
+            <TownPlannerDrawer
+              region={activeRegion}
+              aiConfigured={plannerAiConfigured}
+              loading={plannerLoading}
+              lastSource={plannerSource}
+              fallbackBanner={plannerFallbackBanner}
+              errorMessage={plannerError}
+              diagnosis={plannerDiagnosis}
+              recommendations={plannerRecommendations}
+              lastQuestion={plannerLastQuestion}
+              onAskQuestion={(q) => void handleAskPlanner(q)}
+              onClose={() => setPlannerOpen(false)}
+              stopCanvasPropagation={stopCanvasPropagation}
+            />
+          )}
+
+          {/* Community Requests Drawer */}
+          {requestsOpen && (
+            <CommunityRequestsDrawer
+              region={activeRegion}
+              requestState={displaySave.requests}
+              loading={loadingRequests}
+              errorMessage={requestsError}
+              retryAfterSec={requestsRetryAfterSec}
+              onAskResidents={() => void handleAskResidents()}
+              onClaimRequest={handleClaimRequest}
+              onFocusVacantPlot={(fac) => {
+                setRequestsOpen(false);
+                handleSelectVacantPlot(fac);
+              }}
+              onClose={() => setRequestsOpen(false)}
+              stopCanvasPropagation={stopCanvasPropagation}
+            />
+          )}
         </div>
+      )}
 
-        {/* Closed-by-Default Missions Drawer */}
-        {missionsOpen && (
-          <MissionsDrawer
-            region={activeRegion}
-            openContracts={openContracts}
-            canAskToday={canAskToday}
-            loadingDilemma={loadingTurn || loadingOptions}
-            onFocusVacantPlot={handleSelectVacantPlot}
-            onFocusParcel={handleFocusParcel}
-            onCompleteContract={handleCompleteContract}
-            onOpenDirector={(followUpTopic) => {
-              setMissionsOpen(false);
-              if (followUpTopic) {
-                void handleStartDialogue(followUpTopic);
-              } else {
-                openOnlyCouncil();
-              }
-            }}
-            onClose={() => setMissionsOpen(false)}
-            stopCanvasPropagation={stopCanvasPropagation}
-          />
-        )}
-      </div>
-
-      {/* Judge Guide & 4-Tier Non-Destructive Showcase Menu */}
-      {judgeMenuOpen && (
+      {/* Town Guide & Level 1-4 Showcase */}
+      {guideOpen && (
         <JudgeMenuModal
-          activeJudgeTier={judgePreviewTier}
-          onSelectJudgeTier={handleSelectJudgeTier}
-          onSelectCrisisDemo={handleSelectJudgeCrisisDemo}
-          onExitJudgePreview={handleExitJudgePreview}
-          onClose={() => setJudgeMenuOpen(false)}
+          activeTier={previewTier}
+          onSelectPresetTier={handleSelectPresetTier}
+          onExitPresetPreview={handleExitPresetPreview}
+          onClose={() => setGuideOpen(false)}
           stopCanvasPropagation={stopCanvasPropagation}
         />
       )}
 
-      {/* City Overview Modal */}
+      {/* Town Hall Modal */}
       {overviewOpen && (
         <CityOverviewModal
           save={displaySave}
@@ -1371,67 +1088,11 @@ export function App() {
         />
       )}
 
-      {/* NPC-Style Floating Glass Council Dialogue & 12-Option Selector */}
-      {councilOpen && (
-        <WorldDirectorModal
-          region={activeRegion}
-          session={councilSession}
-          topicInput={topicInput}
-          loadingTurn={loadingTurn}
-          loadingOptions={loadingOptions}
-          resolvingDeliberation={resolvingDeliberation}
-          errorMessage={councilError}
-          retryAfterSec={councilRetryAfterSec}
-          onChangeTopic={setTopicInput}
-          onStartDialogue={(qp, forceOff) => void handleStartDialogue(qp, forceOff)}
-          onReplyAndAdvance={(reply, mode) => void handleReplyAndAdvance(reply, mode)}
-          onRequestFinalOptions={(forceOff) => void handleRequestFinalOptions(forceOff)}
-          onSelectActiveAdvisor={(idx) =>
-            setCouncilSession((prev) => ({
-              ...prev,
-              activeAdvisorIndex: Math.max(0, Math.min(2, idx)),
-              updatedAt: Date.now(),
-            }))
-          }
-          onSelectOption={handleSelectOption}
-          onCommitSelections={() => void handleCommitSelections()}
-          onContinueOffline={() => void handleContinueOffline()}
-          onResetSession={() => handleResetCouncilSession()}
-          onReopenResolution={() => {
-            setCouncilOpen(false);
-            setResolutionWindowOpen(true);
-          }}
-          onClose={() => setCouncilOpen(false)}
-          stopCanvasPropagation={stopCanvasPropagation}
-        />
-      )}
-
-      {/* Dedicated Floating Glass Resolution Window */}
-      {resolutionWindowOpen && councilSession.resolutionResult?.ok && (
-        <ResolutionGlassWindow
-          question={councilSession.question}
-          regionName={activeRegion.name}
-          dayCount={activeRegion.dayCount}
-          selectedOptions={resolvedSelectedLabels}
-          resolution={councilSession.resolutionResult}
-          narrative={councilSession.narrative}
-          loadingNarrative={loadingNarrative}
-          budget={councilSession.budget}
-          onFocusParcel={handleFocusParcel}
-          onStartNewSession={() => {
-            handleResetCouncilSession();
-            setCouncilOpen(true);
-          }}
-          onClose={() => setResolutionWindowOpen(false)}
-          stopCanvasPropagation={stopCanvasPropagation}
-        />
-      )}
-
-      {/* Chronicle Modal */}
-      {chronicleOpen && (
+      {/* Town Journal Modal */}
+      {journalOpen && (
         <ChronicleModal
           region={activeRegion}
-          onClose={() => setChronicleOpen(false)}
+          onClose={() => setJournalOpen(false)}
           stopCanvasPropagation={stopCanvasPropagation}
         />
       )}

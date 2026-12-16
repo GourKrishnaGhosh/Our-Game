@@ -2,7 +2,6 @@ import type {
   BuildingLevel,
   CityRegionState,
   CityTier,
-  CoreFourMeters,
   CoreMetrics,
   EnvironmentState,
   FacilityType,
@@ -16,7 +15,6 @@ export type FacilityOperationalStatus =
   | "understaffed"
   | "brownout"
   | "water_shortage"
-  | "protest_disrupted"
   | "offline";
 
 export type BuildingConstructionStatus =
@@ -70,7 +68,6 @@ export interface GraphicsVehicleEntity {
   operationalState:
     | "active"
     | "delayed_weather"
-    | "delayed_protest"
     | "paused_brownout";
   passengerCapacity: number;
   assetId: string;
@@ -80,8 +77,7 @@ export type CitizenRoleContract =
   | "resident"
   | "commuter"
   | "skilled_specialist"
-  | "general_worker"
-  | "protester";
+  | "general_worker";
 
 export interface GraphicsWorkerCitizenEntity {
   agentId: string;
@@ -91,7 +87,7 @@ export interface GraphicsWorkerCitizenEntity {
   pathIndex: number;
   progress: number;
   speed: number;
-  operationalState: "active" | "sheltered_weather" | "protesting";
+  operationalState: "active" | "sheltered_weather";
   assetId: string;
 }
 
@@ -120,11 +116,9 @@ export interface GraphicsWorldContractSnapshot {
   dayCount: number;
   environment: EnvironmentState;
   metrics: CoreMetrics;
-  coreMeters: CoreFourMeters;
-  skyState: "clear" | "hazy" | "smog" | "storm" | "crisis";
+  skyState: "clear" | "hazy" | "smog" | "storm";
   foliageHealth: "thriving" | "stressed" | "wilted";
-  activeDisaster: "none" | "ecological" | "health" | "civic" | "compound_collapse";
-  recoveryActive: boolean;
+  activeIssue: "none" | "smog" | "health" | "utilities";
   pollution: number;
   buildings: GraphicsBuildingEntity[];
   vehicles: GraphicsVehicleEntity[];

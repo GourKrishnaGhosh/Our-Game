@@ -1,53 +1,51 @@
 import React, { useState } from "react";
-import { Award, CheckCircle2, Compass, Layers, ShieldCheck, X, Zap } from "lucide-react";
-import type { JudgeShowcaseTierId } from "../types/city";
+import { CheckCircle2, Compass, Layers, ShieldCheck, X } from "lucide-react";
+import type { TownPresetTierId } from "../types/city";
 
 interface JudgeMenuModalProps {
-  activeJudgeTier: JudgeShowcaseTierId | null;
-  onSelectJudgeTier: (tier: JudgeShowcaseTierId) => void;
-  onSelectCrisisDemo?: () => void;
-  onExitJudgePreview: () => void;
+  activeTier: TownPresetTierId | null;
+  onSelectPresetTier: (tier: TownPresetTierId) => void;
+  onExitPresetPreview: () => void;
   onClose: () => void;
   stopCanvasPropagation: (e: React.SyntheticEvent) => void;
 }
 
 const SHOWCASE_TIERS: Array<{
-  tier: JudgeShowcaseTierId;
+  tier: TownPresetTierId;
   title: string;
   subtitle: string;
   highlights: string;
 }> = [
   {
     tier: 1,
-    title: "Tier 1 · Early Struggling Town",
-    subtitle: "Day 1 starter settlement · Tight budget, basic utilities & unmet needs",
-    highlights: "46% Trust · $480 Treasury · Starter Workshop, Housing & Market",
+    title: "Level 1 · Cozy Town",
+    subtitle: "Day 1 beginnings · A peaceful green square with cottages, market & craft yard",
+    highlights: "$480 Money · Open inner plots ready for growth",
   },
   {
     tier: 2,
-    title: "Tier 2 · Developing Town",
-    subtitle: "Day 6 growth phase · Buses active, Clinic & School established",
-    highlights: "67% Trust · $1,250 Treasury · Infrastructure L1 · Fleet Expanded",
+    title: "Level 2 · Growing Town",
+    subtitle: "Day 8 · 33 built blocks, active bus fleet, neighborhood clinic & school",
+    highlights: "$1,350 Money · Town Utilities Level 1 · Bus Fleet Active",
   },
   {
     tier: 3,
-    title: "Tier 3 · Advanced Town",
-    subtitle: "Day 14 metropolitan hub · Trams rolling, Solar & Recycling online",
-    highlights: "67% Trust · $2,000 Treasury · Infrastructure L2 · Schools L2",
+    title: "Level 3 · Bustling City",
+    subtitle: "Day 16 · Dense mid-rise avenues, trams gliding along the boulevard, solar & parks",
+    highlights: "$2,400 Money · Town Utilities Level 2 · Schools Level 2",
   },
   {
     tier: 4,
-    title: "Tier 4 · Max Progression Metropolis",
-    subtitle: "Day 24 flagship city · Full grid, maximum Infrastructure & Schools",
-    highlights: "81% Trust · $4,350 Treasury · Infrastructure L4 · Schools L4",
+    title: "Level 4 · Metropolis",
+    subtitle: "Day 30 · Full 12×12 skyline with 136 built blocks, towers, transit hubs & clean power",
+    highlights: "$6,400 Money · Full Utilities & Schools Level 4",
   },
 ];
 
 export function JudgeMenuModal({
-  activeJudgeTier,
-  onSelectJudgeTier,
-  onSelectCrisisDemo,
-  onExitJudgePreview,
+  activeTier,
+  onSelectPresetTier,
+  onExitPresetPreview,
   onClose,
   stopCanvasPropagation,
 }: JudgeMenuModalProps) {
@@ -63,30 +61,30 @@ export function JudgeMenuModal({
     >
       <div
         onClick={stopCanvasPropagation}
-        className="w-[min(720px,100%)] max-h-[86vh] flex flex-col rounded-2xl bg-slate-950 border border-white/15 p-5 shadow-2xl text-xs space-y-4 tabular-nums"
+        data-testid="town-guide-modal"
+        className="w-[min(700px,100%)] max-h-[86vh] flex flex-col rounded-2xl bg-[#0F1E24] border border-white/15 p-5 shadow-2xl text-xs space-y-4 tabular-nums"
       >
         <div className="flex items-start justify-between gap-3">
           <div className="space-y-0.5">
-            <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-amber-300">
-              <Award className="w-3.5 h-3.5" />
-              <span>The War Room · City Tycoon Guide & Judge Showcase</span>
-            </div>
-            <h2 className="text-base font-semibold text-stone-100">
-              1-Minute Quickstart & Non-Destructive Town Presets
+            <h2 className="font-display text-lg font-semibold text-[#F6F3EB]">
+              Welcome to Newleaf — How to Play
             </h2>
+            <p className="text-[11px] text-stone-300">
+              Build a little town into a bright, welcoming place for everyone
+            </p>
           </div>
 
           <button
             type="button"
             onClick={onClose}
             className="p-1.5 rounded-lg bg-white/5 hover:bg-white/15 text-stone-300 hover:text-white"
-            aria-label="Close guide and showcase menu"
+            aria-label="Close Town Guide"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="flex items-center gap-1 bg-slate-900 p-1 rounded-xl border border-white/10">
+        <div className="flex items-center gap-1 bg-[#152830] p-1 rounded-xl border border-white/10">
           <button
             type="button"
             onClick={() => setTab("guide")}
@@ -97,7 +95,7 @@ export function JudgeMenuModal({
             }`}
           >
             <Compass className="w-3.5 h-3.5" />
-            <span>1-Minute Onboarding Guide</span>
+            <span>Quick Guide</span>
           </button>
           <button
             type="button"
@@ -109,95 +107,51 @@ export function JudgeMenuModal({
             }`}
           >
             <Layers className="w-3.5 h-3.5" />
-            <span>4 Showcase Towns (Tiers 1–4)</span>
+            <span>Explore Town Levels (1–4)</span>
           </button>
         </div>
 
         <div className="overflow-y-auto pr-1 space-y-3">
           {tab === "guide" && (
             <div className="space-y-3">
-              {/* 1-Click Instant Demo Card for Hackathon Judges */}
-              {onSelectCrisisDemo && (
-                <div className="rounded-xl bg-rose-500/15 border border-rose-400/35 p-3.5 space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-1.5 font-bold text-rose-200 text-xs">
-                      <Zap className="w-4 h-4 text-rose-300 shrink-0" />
-                      <span>Instant Hackathon Test: Power Brownout Triage</span>
-                    </div>
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-rose-300 bg-rose-500/20 px-1.5 py-0.5 rounded border border-rose-400/30">
-                      Judge Demo
-                    </span>
-                  </div>
-                  <p className="text-stone-300 text-[11px] leading-relaxed">
-                    Loads a live municipal grid crisis: Workshop expansion exceeds power capacity, triggering an active brownout (-6 P), visible brass outage markers in 3D, and 72% output throttling. Triage with advisors to deploy a Solar Microgrid and resolve the crisis.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={onSelectCrisisDemo}
-                    className="w-full flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs shadow-lg transition"
-                  >
-                    <Zap className="w-3.5 h-3.5" />
-                    <span>Launch Power Brownout Crisis Demo (30s Walkthrough)</span>
-                  </button>
-                </div>
-              )}
-
-              <div className="rounded-xl bg-slate-900/90 border border-white/10 p-3.5 space-y-1.5">
+              <div className="rounded-xl bg-[#152830] border border-white/10 p-3.5 space-y-1.5">
                 <h3 className="font-semibold text-amber-200">
-                  Your Goal: Grow a Struggling Town into a Self-Sustaining Metropolis
+                  The Newleaf Loop
                 </h3>
-                <p className="text-stone-300 leading-relaxed">
-                  You start on Day 1 with limited funds, aging infrastructure, and unmet citizen
-                  needs. Follow the core tycoon loop:
-                </p>
-                <div className="font-semibold text-emerald-300 pt-0.5">
-                  EARN DAILY SURPLUS → INVEST IN STAFF & VEHICLES → EXPAND PARCELS → IMPROVE
-                  UTILITIES & SCHOOLS → EARN MORE
+                <div className="font-semibold text-emerald-300">
+                  BUILD → ATTRACT PEOPLE → EARN MONEY → UNLOCK → EXPAND
                 </div>
+                <p className="text-stone-200 leading-relaxed">
+                  Start around the central park square, place homes and shops on open grassy plots, keep water and power steady, and watch residents move in.
+                </p>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                <div className="rounded-xl bg-slate-900/80 border border-white/10 p-3 space-y-1">
-                  <div className="font-semibold text-stone-100">1. Primary HUD Metrics</div>
+                <div className="rounded-xl bg-[#152830] border border-white/10 p-3 space-y-1">
+                  <div className="font-semibold text-stone-100">1. Build & Preview in 3D</div>
                   <p className="text-[11px] text-stone-300 leading-relaxed">
-                    <span className="text-sky-300 font-semibold">Trust</span> measures civic
-                    confidence. <span className="text-amber-300 font-semibold">Prosperity</span>{" "}
-                    tracks living standards.{" "}
-                    <span className="text-emerald-300 font-semibold">Economy</span> shows net
-                    daily Treasury cashflow (revenue minus upkeep), and{" "}
-                    <span className="text-stone-200 font-semibold">Weather</span> impacts traffic
-                    speed and utility load.
+                    Click any open plot to browse 3D building cards. Selecting a building previews it right on the plot before you spend a dollar.
                   </p>
                 </div>
 
-                <div className="rounded-xl bg-slate-900/80 border border-white/10 p-3 space-y-1">
-                  <div className="font-semibold text-stone-100">2. Bottom Development Bar</div>
+                <div className="rounded-xl bg-[#152830] border border-white/10 p-3 space-y-1">
+                  <div className="font-semibold text-stone-100">2. Answer Community Requests</div>
                   <p className="text-[11px] text-stone-300 leading-relaxed">
-                    Use <span className="text-emerald-300">Hire Workers</span> to keep facilities
-                    fully staffed, <span className="text-sky-300">Add Vehicles</span> to spawn
-                    more transit units and earn fares,{" "}
-                    <span className="text-amber-300">Infrastructure</span> to unlock Level 2–3
-                    buildings, and <span className="text-purple-300">Schools</span> to train skilled
-                    specialists.
+                    Open <span className="text-amber-200 font-semibold">Requests</span> to read what neighbors hope you build next and claim cash rewards once completed.
                   </p>
                 </div>
 
-                <div className="rounded-xl bg-slate-900/80 border border-white/10 p-3 space-y-1">
-                  <div className="font-semibold text-stone-100">3. Click Any 3D Parcel</div>
+                <div className="rounded-xl bg-[#152830] border border-white/10 p-3 space-y-1">
+                  <div className="font-semibold text-stone-100">3. Upgrade & Unlock Plots</div>
                   <p className="text-[11px] text-stone-300 leading-relaxed">
-                    Click any unlocked plot to construct Housing, Markets, Workshops, Clinics,
-                    Schools, Water, Solar, Parks, or Transit Stops—or upgrade and repair damaged
-                    buildings. Drag to pan and scroll to zoom.
+                    Level up buildings to Level 2 and 3, upgrade Town Utilities and Schools below, and grow your Town Level to unlock outer blocks.
                   </p>
                 </div>
 
-                <div className="rounded-xl bg-slate-900/80 border border-white/10 p-3 space-y-1">
-                  <div className="font-semibold text-stone-100">4. AI Council & Chronicle</div>
+                <div className="rounded-xl bg-[#152830] border border-white/10 p-3 space-y-1">
+                  <div className="font-semibold text-stone-100">4. Live Earnings &amp; Town Planner</div>
                   <p className="text-[11px] text-stone-300 leading-relaxed">
-                    Open <span className="text-amber-300 font-semibold">Council</span> to discuss
-                    dilemmas sequentially with The Guild, The Commons, and The Directorate (works
-                    both with Gemini or locally offline), select 3 policies, and review results in{" "}
-                    <span className="text-stone-100 font-semibold">Chronicle</span>.
+                    Money grows continuously every second. Use <span className="text-emerald-300 font-semibold">Pause / 1x / 2x</span> at the top right, and open <span className="text-amber-200 font-semibold">Town Planner</span> anytime for smart AI advice.
                   </p>
                 </div>
               </div>
@@ -208,7 +162,7 @@ export function JudgeMenuModal({
                   onClick={() => setTab("showcase")}
                   className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-amber-200 font-semibold transition"
                 >
-                  Inspect Showcase Cities (Tiers 1–4) →
+                  Preview Town Levels 1–4
                 </button>
               </div>
             </div>
@@ -216,43 +170,43 @@ export function JudgeMenuModal({
 
           {tab === "showcase" && (
             <div className="space-y-3">
-              <div className="rounded-xl border border-emerald-400/30 bg-emerald-950/35 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-emerald-100">
+              <div className="rounded-xl border border-emerald-400/30 bg-emerald-950/40 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-emerald-100">
                 <div className="flex items-center gap-2">
                   <ShieldCheck className="w-4 h-4 text-emerald-300 shrink-0" />
                   <span>
-                    Non-destructive preview: loading a showcase tier runs in memory without
-                    overwriting your saved town.
+                    Preview any town stage safely without overwriting your saved town.
                   </span>
                 </div>
-                {activeJudgeTier !== null && (
+                {activeTier !== null && (
                   <button
                     type="button"
                     onClick={() => {
-                      onExitJudgePreview();
+                      onExitPresetPreview();
                       onClose();
                     }}
                     className="rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold px-2.5 py-1 shrink-0"
                   >
-                    Exit Showcase Preview
+                    Return to My Town
                   </button>
                 )}
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 {SHOWCASE_TIERS.map((item) => {
-                  const isActive = activeJudgeTier === item.tier;
+                  const isActive = activeTier === item.tier;
                   return (
                     <button
                       key={item.tier}
                       type="button"
+                      data-testid={`showcase-tier-${item.tier}`}
                       onClick={() => {
-                        onSelectJudgeTier(item.tier);
+                        onSelectPresetTier(item.tier);
                         onClose();
                       }}
                       className={`rounded-xl border p-3.5 text-left space-y-1.5 transition ${
                         isActive
                           ? "bg-amber-400/20 border-amber-300 text-white"
-                          : "bg-slate-900/90 hover:bg-slate-900 border-white/15 text-stone-200"
+                          : "bg-[#152830] hover:bg-[#1B333D] border-white/15 text-stone-200"
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">

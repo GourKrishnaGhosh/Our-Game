@@ -10,7 +10,6 @@ import type {
 } from "../types/graphics";
 import {
   computeServicesFromGrid,
-  createDefaultCoreMeters,
   getDistrictUpgradeValidation,
   getFacilityOperationalReport,
   MAX_UPGRADE_LEVEL,
@@ -95,7 +94,6 @@ function buildVehicleContracts(region: CityRegionState): GraphicsVehicleEntity[]
   const powerDeficit = services.powerSupply < services.powerDemand;
 
   const w = region.environment.weather;
-  const protestActive = region.factions.commons.resistance === "plaza_protest";
 
   const baseSpecs: Array<{
     kind: "pickup" | "scooter" | "bus" | "tram";
@@ -129,7 +127,6 @@ function buildVehicleContracts(region: CityRegionState): GraphicsVehicleEntity[]
     );
   });
 
-  // Expand live fleet up to region.transit.fleetVehicles (capped cleanly at 24 for smooth 3D rendering)
   const targetFleetCount = Math.min(24, Math.max(unlockedBase.length, region.transit?.fleetVehicles ?? unlockedBase.length));
   const extraCorridors: Array<{
     kind: "pickup" | "scooter" | "bus";
@@ -177,11 +174,9 @@ function buildVehicleContracts(region: CityRegionState): GraphicsVehicleEntity[]
     const operationalState: GraphicsVehicleEntity["operationalState"] =
       spec.kind === "tram" && powerDeficit
         ? "paused_brownout"
-        : protestActive
-          ? "delayed_protest"
-          : w === "storm" || w === "flooding" || w === "rain"
-            ? "delayed_weather"
-            : "active";
+        : w === "storm" || w === "flooding" || w === "rain"
+          ? "delayed_weather"
+          : "active";
 
     return {
       instanceId: `${region.id}:vehicle:${idx}`,
@@ -217,7 +212,6 @@ function buildCitizenContracts(
   const wf = region.workforce;
   const skilledShare =
     wf && wf.totalWorkers > 0 ? wf.skilledWorkers / wf.totalWorkers : 0.3;
-  const protestActive = region.factions.commons.resistance === "plaza_protest";
   const severeWeather =
     region.environment.weather === "storm" ||
     region.environment.weather === "flooding";
@@ -226,10 +220,8 @@ function buildCitizenContracts(
   for (let i = 0; i < targetCount; i++) {
     const pathIndex = i % 4;
     const isSkilled = i / Math.max(1, targetCount) < skilledShare;
-    const isProtester = protestActive && i % 4 === 0;
-    const role: CitizenRoleContract = isProtester
-      ? "protester"
-      : builtWorkplaces.length > 0 && i % 3 !== 2
+    const role: CitizenRoleContract =
+      builtWorkplaces.length > 0 && i % 3 !== 2
         ? isSkilled
           ? "skilled_specialist"
           : "general_worker"
@@ -238,11 +230,7 @@ function buildCitizenContracts(
           : "commuter";
 
     const operationalState: GraphicsWorkerCitizenEntity["operationalState"] =
-      isProtester
-        ? "protesting"
-        : severeWeather
-          ? "sheltered_weather"
-          : "active";
+      severeWeather ? "sheltered_weather" : "active";
 
     citizens.push({
       agentId: `${region.id}:citizen:${i}`,
@@ -284,7 +272,7 @@ function buildInfrastructureNodes(
   return [
     {
       category: "infrastructure",
-      label: `District Infrastructure L${region.upgrades.infrastructure}`,
+      label: `Pipes & Power L${region.upgrades.infrastructure}`,
       currentLevel: region.upgrades.infrastructure,
       maxLevel: MAX_UPGRADE_LEVEL,
       capacity: region.upgrades.infrastructure * 18,
@@ -299,13 +287,13 @@ function buildInfrastructureNodes(
         cost: infraCheck.cost,
         permitted: infraCheck.permitted,
         reason: infraCheck.reason,
-        unlocksLabel: "Unlocks higher L2/L3 buildings & advanced transit",
+        unlocksLabel: "Unlocks Level 2–3 buildings & transit upgrades",
       },
       assetId: `infra.district.l${region.upgrades.infrastructure}`,
     },
     {
       category: "schools",
-      label: `Public Schools L${schoolsLevel}`,
+      label: `Town Schools L${schoolsLevel}`,
       currentLevel: schoolsLevel,
       maxLevel: MAX_UPGRADE_LEVEL,
       capacity: region.services?.educationCapacity ?? 0,
@@ -322,7 +310,7 @@ function buildInfrastructureNodes(
         cost: schoolsCheck.cost,
         permitted: schoolsCheck.permitted,
         reason: schoolsCheck.reason,
-        unlocksLabel: "Expands education seats & skilled workforce",
+        unlocksLabel: "Adds school seats & trains skilled workers",
       },
       assetId: `infra.schools.l${schoolsLevel}`,
     },
@@ -353,7 +341,7 @@ function buildInfrastructureNodes(
     },
     {
       category: "workers",
-      label: `Workforce Training L${region.upgrades.workers}`,
+      label: `Worker Training L${region.upgrades.workers}`,
       currentLevel: region.upgrades.workers,
       maxLevel: MAX_UPGRADE_LEVEL,
       capacity: region.workforce?.skilledWorkers ?? 0,
@@ -370,13 +358,13 @@ function buildInfrastructureNodes(
         cost: workersCheck.cost,
         permitted: workersCheck.permitted,
         reason: workersCheck.reason,
-        unlocksLabel: "Raises skilled worker share & operational efficiency",
+        unlocksLabel: "Trains more skilled workers for upgraded buildings",
       },
       assetId: `infra.workers.l${region.upgrades.workers}`,
     },
     {
       category: "water",
-      label: "Municipal Water Grid",
+      label: "Town Water Supply",
       currentLevel: region.upgrades.infrastructure,
       maxLevel: MAX_UPGRADE_LEVEL,
       capacity: services.waterSupply,
@@ -387,14 +375,14 @@ function buildInfrastructureNodes(
         nextLevel: null,
         cost: 0,
         permitted: false,
-        reason: "Expand via Water Stations or District Infrastructure",
+        reason: "Add Water Stations or upgrade Pipes & Power",
         unlocksLabel: "Water supply capacity",
       },
       assetId: "infra.water_grid",
     },
     {
       category: "power",
-      label: "Municipal Power Grid",
+      label: "Town Power Supply",
       currentLevel: region.upgrades.infrastructure,
       maxLevel: MAX_UPGRADE_LEVEL,
       capacity: services.powerSupply,
@@ -405,7 +393,7 @@ function buildInfrastructureNodes(
         nextLevel: null,
         cost: 0,
         permitted: false,
-        reason: "Expand via Solar Microgrids or District Infrastructure",
+        reason: "Add Solar Power or upgrade Pipes & Power",
         unlocksLabel: "Power supply capacity",
       },
       assetId: "infra.power_grid",
@@ -416,36 +404,41 @@ function buildInfrastructureNodes(
 export function buildGraphicsWorldSnapshot(
   region: CityRegionState
 ): GraphicsWorldContractSnapshot {
-  const coreMeters = region.coreMeters ?? createDefaultCoreMeters();
-  const recoveryActive = Boolean(region.recoveryTurnRequired);
   const w = region.environment.weather;
   const pollution = region.environment.pollution;
+  const services =
+    region.services ??
+    computeServicesFromGrid(
+      region.grid,
+      region.population.total,
+      region.upgrades.infrastructure
+    );
+  const waterDeficit = services.waterSupply < services.waterDemand;
+  const powerDeficit = services.powerSupply < services.powerDemand;
 
-  const skyState: GraphicsWorldContractSnapshot["skyState"] = recoveryActive
-    ? "crisis"
-    : w === "storm" || w === "flooding"
+  const skyState: GraphicsWorldContractSnapshot["skyState"] =
+    w === "storm" || w === "flooding"
       ? "storm"
-      : w === "smog" || coreMeters.environment < 35 || pollution >= 60
+      : w === "smog" || pollution >= 60
         ? "smog"
-        : w === "cloudy" || w === "rain" || coreMeters.environment < 50
+        : w === "cloudy" || w === "rain"
           ? "hazy"
           : "clear";
 
   const foliageHealth: GraphicsWorldContractSnapshot["foliageHealth"] =
-    coreMeters.environment >= 60 && region.environment.greenery >= 50
+    region.environment.greenery >= 50 && pollution < 48
       ? "thriving"
-      : coreMeters.environment < 35 || region.environment.greenery < 38
+      : region.environment.greenery < 35 || pollution >= 65
         ? "wilted"
         : "stressed";
 
-  const activeDisaster: GraphicsWorldContractSnapshot["activeDisaster"] = recoveryActive
-    ? "compound_collapse"
-    : coreMeters.environment < 30 || w === "smog"
-      ? "ecological"
-      : coreMeters.publicHealth < 30
-        ? "health"
-        : coreMeters.order < 30 || region.factions.commons.resistance === "plaza_protest"
-          ? "civic"
+  const activeIssue: GraphicsWorldContractSnapshot["activeIssue"] =
+    waterDeficit || powerDeficit
+      ? "utilities"
+      : pollution >= 65 || w === "smog"
+        ? "smog"
+        : region.environment.publicHealth < 35
+          ? "health"
           : "none";
 
   return {
@@ -455,11 +448,9 @@ export function buildGraphicsWorldSnapshot(
     dayCount: region.dayCount,
     environment: region.environment,
     metrics: region.metrics,
-    coreMeters,
     skyState,
     foliageHealth,
-    activeDisaster,
-    recoveryActive,
+    activeIssue,
     pollution,
     buildings: buildBuildingContract(region),
     vehicles: buildVehicleContracts(region),

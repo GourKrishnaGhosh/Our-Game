@@ -34,10 +34,10 @@ export function DevelopmentPanel({
   const cards = [
     {
       id: "hire_workers",
-      label: "Hire Workers",
+      label: "Hire Staff",
       icon: Users,
       costText: `$${hire.cost}`,
-      impactText: `+${hire.batchSize} Staff · ${wf?.workerEfficiency ?? 100}% Eff`,
+      impactText: `+${hire.batchSize} staff · ${wf?.workerEfficiency ?? 100}% active`,
       permitted: hire.permitted,
       reason: hire.reason,
       accent: "text-emerald-300",
@@ -45,10 +45,10 @@ export function DevelopmentPanel({
     },
     {
       id: "add_vehicles",
-      label: "Add Vehicles",
+      label: "Add Buses",
       icon: Bus,
       costText: `$${vehicles.cost}`,
-      impactText: `+${vehicles.batchSize} Units · Fleet ${tr?.fleetVehicles ?? 4}`,
+      impactText: `+${vehicles.batchSize} buses · ${tr?.fleetVehicles ?? 4} running`,
       permitted: vehicles.permitted,
       reason: vehicles.reason,
       accent: "text-sky-300",
@@ -56,10 +56,10 @@ export function DevelopmentPanel({
     },
     {
       id: "upgrade_infra",
-      label: "Infrastructure",
+      label: "Town Utilities",
       icon: Building2,
       costText: infra.level >= 4 ? "MAX" : `$${infra.cost}`,
-      impactText: `L${infra.level}/4 · Utilities & L2-3`,
+      impactText: `Level ${infra.level}/4 · Unlocks L2–3`,
       permitted: infra.permitted,
       reason: infra.reason,
       accent: "text-amber-300",
@@ -67,13 +67,13 @@ export function DevelopmentPanel({
     },
     {
       id: "upgrade_schools",
-      label: "Schools",
+      label: "School Budget",
       icon: GraduationCap,
       costText: schools.level >= 4 ? "MAX" : `$${schools.cost}`,
-      impactText: `L${schools.level}/4 · ${region.services?.educationCapacity ?? 0}/${region.services?.educationDemand ?? 0} Seats`,
+      impactText: `Level ${schools.level}/4 · ${region.services?.educationCapacity ?? 0} seats`,
       permitted: schools.permitted,
       reason: schools.reason,
-      accent: "text-purple-300",
+      accent: "text-emerald-200",
       onClick: onUpgradeSchools,
     },
   ];
@@ -83,7 +83,7 @@ export function DevelopmentPanel({
       onPointerDown={stopCanvasPropagation}
       onPointerUp={stopCanvasPropagation}
       onWheel={stopCanvasPropagation}
-      className="pointer-events-auto fixed bottom-14 inset-x-3 lg:inset-x-auto lg:bottom-3 lg:left-1/2 lg:-translate-x-1/2 grid grid-cols-2 sm:grid-cols-4 lg:flex items-stretch gap-1.5 rounded-2xl bg-slate-950/90 backdrop-blur-xl border border-white/20 p-1.5 shadow-2xl tabular-nums lg:max-w-[calc(100vw-180px)]"
+      className="pointer-events-auto fixed bottom-14 inset-x-3 lg:inset-x-auto lg:bottom-3 lg:left-1/2 lg:-translate-x-1/2 grid grid-cols-2 sm:grid-cols-4 lg:flex items-stretch gap-1.5 rounded-2xl bg-[#0F1E24]/95 border border-white/15 p-1.5 shadow-2xl tabular-nums lg:max-w-[calc(100vw-190px)]"
     >
       {cards.map((card) => {
         const Icon = card.icon;
@@ -94,18 +94,18 @@ export function DevelopmentPanel({
             disabled={!card.permitted}
             onClick={card.onClick}
             title={card.reason ?? `${card.label}: ${card.impactText} (${card.costText})`}
-            className="flex flex-col justify-between gap-0.5 rounded-xl border border-white/15 bg-slate-900/90 hover:bg-slate-800/95 disabled:opacity-55 disabled:hover:bg-slate-900/90 px-2.5 py-1.5 text-left transition min-w-0 lg:min-w-[138px]"
+            className="flex flex-col justify-between gap-0.5 rounded-xl border border-white/10 bg-[#152830] hover:bg-[#1B333D] disabled:opacity-55 disabled:hover:bg-[#152830] px-2.5 py-1.5 text-left transition min-w-0 lg:min-w-[144px]"
           >
             <div className="flex items-center justify-between gap-2 w-full">
               <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-white whitespace-nowrap min-w-0 truncate">
                 <Icon className={`w-3.5 h-3.5 shrink-0 ${card.accent}`} />
                 <span className="truncate">{card.label}</span>
               </span>
-              <span className="text-[11px] font-semibold text-amber-200 shrink-0">
+              <span className="font-mono text-[11px] font-semibold text-amber-200 shrink-0">
                 {card.costText}
               </span>
             </div>
-            <span className="text-[10px] text-stone-200 truncate">
+            <span className="text-[10px] text-stone-300 truncate">
               {card.reason ? card.reason : card.impactText}
             </span>
           </button>

@@ -1,4 +1,5 @@
 export type CityTier = 1 | 2 | 3 | 4;
+export type TownPresetTierId = 1 | 2 | 3 | 4;
 
 export type RegionId =
   | "sunlit_valley"
@@ -13,14 +14,6 @@ export type QuarterId =
   | "waterfront_sw"
   | "transit_se"
   | "outskirts";
-
-export type FactionId = "guild" | "commons" | "directorate";
-
-export type ResistanceKind =
-  | "none"
-  | "construction_strike"
-  | "plaza_protest"
-  | "maintenance_decay";
 
 export type UpgradeCategory = "infrastructure" | "transit" | "workers" | "schools";
 
@@ -44,7 +37,8 @@ export type FacilityType =
   | "park"
   | "recycling"
   | "workshop"
-  | "transit_hub";
+  | "transit_hub"
+  | "road";
 
 export type FacilityCategory = "civic" | "utilities" | "economy" | "housing";
 
@@ -88,15 +82,6 @@ export interface CityServicesState {
   powerDemand: number;
 }
 
-export interface FactionStanding {
-  id: FactionId;
-  name: string;
-  role: string;
-  loyalty: number;
-  resistance: ResistanceKind;
-  grievance: string;
-}
-
 export type BuildingLevel = 1 | 2 | 3;
 
 export interface WorkforceState {
@@ -121,13 +106,6 @@ export interface TransitState {
   tierLabel: string;
 }
 
-export interface CouncilTurnRecord {
-  role: "governor" | "director";
-  focusAdvisor?: FactionId | "all";
-  message: string;
-  day: number;
-}
-
 export interface CityBlock {
   row: number;
   col: number;
@@ -142,7 +120,6 @@ export interface CityBlock {
   hasSolarRoof: boolean;
   hasBusLane: boolean;
   hasTramTrack: boolean;
-  hasProtest: boolean;
   damaged?: boolean;
   monumentId?: string;
 }
@@ -155,9 +132,7 @@ export type MissionCategory =
   | "water"
   | "energy"
   | "transit"
-  | "economy"
-  | "governance"
-  | "crisis";
+  | "economy";
 
 export type MissionConditionType =
   | "build_facility"
@@ -183,52 +158,16 @@ export interface MissionState {
   category: MissionCategory;
   summary: string;
   context: string;
-  sourceQuestion?: string;
   objective: MissionObjective;
   targetRow?: number;
   targetCol?: number;
   rewardMetrics: Partial<CoreMetrics>;
   rewardEnv: Partial<Omit<EnvironmentState, "weather">>;
-  rewardFactions: Partial<Record<FactionId, number>>;
   penaltyMetrics: Partial<CoreMetrics>;
-  penaltyFactions: Partial<Record<FactionId, number>>;
   startDay: number;
   deadlineDay: number;
   status: "active" | "completed" | "failed";
-  followUpTopic?: string;
 }
-
-export type WorldCommand =
-  | { type: "ADJUST_METRICS"; delta: Partial<CoreMetrics> }
-  | { type: "ADJUST_ENVIRONMENT"; delta: Partial<Omit<EnvironmentState, "weather">> }
-  | { type: "ADJUST_FACTIONS"; delta: Partial<Record<FactionId, number>> }
-  | { type: "SET_WEATHER"; weather: WeatherType }
-  | {
-      type: "START_MISSION";
-      mission: Omit<MissionState, "id" | "startDay" | "deadlineDay" | "status"> & {
-        durationDays: number;
-      };
-    }
-  | {
-      type: "CONSTRUCT_FACILITY";
-      facility: FacilityType;
-      row?: number;
-      col?: number;
-      quarter?: QuarterId;
-      cost?: number;
-    }
-  | {
-      type: "UPGRADE_FACILITY";
-      row: number;
-      col: number;
-    }
-  | {
-      type: "ERECT_MONUMENT";
-      title: string;
-      inscription: string;
-      row?: number;
-      col?: number;
-    };
 
 export interface ChronicleEntry {
   id: string;
@@ -236,18 +175,18 @@ export interface ChronicleEntry {
   timestamp: number;
   regionId: RegionId;
   kind:
-    | "decree"
+    | "construction"
     | "mission_completed"
     | "mission_failed"
-    | "construction"
+    | "request_completed"
+    | "level_up"
+    | "grant"
     | "environment"
     | "day_summary";
-  question: string;
-  chosenStance: string;
-  advisorPushback: string;
-  consequenceSummary: string;
-  pillarDelta: Partial<CoreMetrics>;
-  factionDelta: Partial<Record<FactionId, number>>;
+  title: string;
+  summary: string;
+  detail?: string;
+  cashDelta?: number;
   erectedMonument?: {
     id: string;
     title: string;
@@ -267,12 +206,6 @@ export interface CivicContract {
   row: number;
   col: number;
   completed: boolean;
-}
-
-export interface DailyQuotaState {
-  dateKey: string;
-  questionsUsed: number;
-  maxQuestionsPerDay: number;
 }
 
 export interface DistrictUpgrades {
@@ -295,7 +228,6 @@ export interface CityRegionState {
   services: CityServicesState;
   workforce: WorkforceState;
   transit: TransitState;
-  factions: Record<FactionId, FactionStanding>;
   upgrades: DistrictUpgrades;
   hiredWorkers?: number;
   extraVehicles?: number;
@@ -303,16 +235,22 @@ export interface CityRegionState {
   missions: MissionState[];
   contracts: CivicContract[];
   chronicle: ChronicleEntry[];
-  councilHistory?: CouncilTurnRecord[];
-  coreMeters: CoreFourMeters;
-  recoveryTurnRequired: boolean;
   simSeed: number;
+  simDayProgress?: number;
+  cashAccumulator?: number;
 }
+
+export type SimSpeed = 0 | 1 | 2;
 
 export interface CityEconomySummary {
   dailyRevenue: number;
   dailyUpkeep: number;
   netDailyIncome: number;
+  incomePerSec: number;
+  expensesPerSec: number;
+  wagesPerSec: number;
+  upkeepPerSec: number;
+  netPerSec: number;
   economicHealthPct: number;
   employmentPct: number;
   payrollUpkeep: number;
@@ -331,342 +269,166 @@ export interface WeatherCatalogEntry {
   pedestrianSpeedMult: number;
 }
 
-export type JudgeShowcaseTierId = 1 | 2 | 3 | 4;
-
-export interface GovernorProfile {
+export interface MayorProfile {
   name: string;
   title: string;
-  principle: "people_first" | "pragmatic_strategist" | "relentless_innovator";
   createdAt: number;
+}
+
+// ============================================================================
+// Community Requests (Gemini + Deterministic Validation)
+// ============================================================================
+
+export type CommunityRequestObjectiveType =
+  | "build_facility"
+  | "upgrade_facility"
+  | "reach_residents"
+  | "reach_daily_income"
+  | "reach_homes_available"
+  | "upgrade_infrastructure"
+  | "upgrade_schools"
+  | "reach_greenery"
+  | "resolve_utility_shortage";
+
+export type CommunityRequestSource = "gemini" | "built_in";
+
+export interface CommunityRequest {
+  id: string;
+  residentName: string;
+  residentRole: string;
+  title: string;
+  story: string;
+  reason: string;
+  objectiveType: CommunityRequestObjectiveType;
+  facility?: Exclude<FacilityType, "none">;
+  targetValue: number;
+  rewardCash: number;
+  source: CommunityRequestSource;
+  createdDay: number;
+  status: "active" | "completed";
+  completedDay?: number;
+}
+
+export interface CommunityRequestState {
+  active: CommunityRequest[];
+  completed: CommunityRequest[];
+  completedIds: string[];
+  lastGeneratedAt: number;
+  lastSource: CommunityRequestSource;
+  aiConfigured: boolean;
+  fallbackReason?: string;
+}
+
+export interface BoundedTownSnapshot {
+  regionId: RegionId;
+  regionName: string;
+  townLevel: CityTier;
+  dayCount: number;
+  money: number;
+  dailyIncome: number;
+  residents: number;
+  housingCapacity: number;
+  homesAvailable: number;
+  waterSurplus: number;
+  powerSurplus: number;
+  greenery: number;
+  pollution: number;
+  publicHealth: number;
+  educationCoverage: number;
+  workerEfficiency: number;
+  infrastructureLevel: number;
+  schoolsLevel: number;
+  facilityCounts: Partial<Record<Exclude<FacilityType, "none">, number>>;
+  upgradedBuildingsCount: number;
+  activeRequestTitles: string[];
+  completedRequestIds: string[];
+}
+
+export interface CommunityRequestsStatusResponse {
+  ok: boolean;
+  aiConfigured: boolean;
+  model: string;
+  cooldownSec: number;
+}
+
+export interface CommunityRequestsGenerateResponse {
+  ok: boolean;
+  source: CommunityRequestSource;
+  aiConfigured: boolean;
+  fallbackReason?: string;
+  requests: CommunityRequest[];
+  retryAfterSec?: number;
+  error?: string;
+}
+
+export type TownPlannerSource = "gemini" | "built_in";
+
+export interface TownPlannerSnapshot {
+  regionId: RegionId;
+  regionName: string;
+  townLevel: CityTier;
+  dayCount: number;
+  money: number;
+  incomePerSec: number;
+  expensesPerSec: number;
+  wagesPerSec: number;
+  netPerSec: number;
+  residents: number;
+  housingCapacity: number;
+  employed: number;
+  jobsAvailable: number;
+  workerEfficiency: number;
+  hiredWorkers: number;
+  requiredWorkers: number;
+  requiredSkilledWorkers: number;
+  skilledWorkers: number;
+  waterSurplus: number;
+  powerSurplus: number;
+  greenery: number;
+  pollution: number;
+  publicHealth: number;
+  educationCoverage: number;
+  infrastructureLevel: number;
+  schoolsLevel: number;
+  transitLevel: number;
+  workersLevel: number;
+  weather: WeatherType;
+  damagedCount: number;
+  facilityCounts: Partial<Record<Exclude<FacilityType, "none">, number>>;
+}
+
+export interface TownPlannerRecommendation {
+  title: string;
+  action: string;
+  expectedBenefit: string;
+  costEstimate: string;
+  tradeOff: string;
+}
+
+export interface TownPlannerStatusResponse {
+  ok: boolean;
+  aiConfigured: boolean;
+  model: string;
+  cooldownSec: number;
+}
+
+export interface TownPlannerAskResponse {
+  ok: boolean;
+  source: TownPlannerSource;
+  aiConfigured: boolean;
+  fallbackBanner?: string;
+  diagnosis: string;
+  recommendations: TownPlannerRecommendation[];
+  retryAfterSec?: number;
+  error?: string;
 }
 
 export interface LivingRealmSave {
-  version: 2 | 3;
+  version: 4;
   activeRegionId: RegionId;
-  governor: GovernorProfile;
-  quota: DailyQuotaState;
-  judgeDemoMode: boolean;
+  governor: MayorProfile;
+  showcaseMode: boolean;
   regions: Record<RegionId, CityRegionState>;
-  playerWallet: PlayerWalletState;
+  requests: CommunityRequestState;
   lastSavedAt: number;
-}
-
-// ============================================================================
-// Stage 2: Three-Advisor Single-Call Deliberation Contract
-// ============================================================================
-
-export type CoreMeterKey = "environment" | "publicHealth" | "prosperity" | "order";
-
-export interface CoreFourMeters {
-  environment: number;
-  publicHealth: number;
-  prosperity: number;
-  order: number;
-}
-
-export type CouncilAdvisorId = "guild" | "commons" | "directorate";
-
-export type DeliberationSource = "gemini" | "cache" | "offline_fallback";
-
-export type DilemmaCategory =
-  | "infrastructure"
-  | "healthcare"
-  | "environment"
-  | "economy"
-  | "governance"
-  | "water"
-  | "energy"
-  | "transit"
-  | "housing"
-  | "security";
-
-export interface CouncilRewardInput {
-  category: DilemmaCategory;
-  difficulty: 1 | 2 | 3;
-  estimatedCost: number;
-  recurringUpkeepImpact: number;
-}
-
-export interface CouncilSecondaryEffects {
-  constructFacility?: FacilityType;
-  weatherShift?: WeatherType | "unchanged";
-  cashProjectCost?: number;
-}
-
-export interface CouncilOption {
-  id: string;
-  advisorId: CouncilAdvisorId;
-  label: string;
-  explanation: string;
-  chronicleSnippet: string;
-  meterDeltas: CoreFourMeters;
-  secondaryEffects?: CouncilSecondaryEffects;
-  rewardInput: CouncilRewardInput;
-}
-
-export interface CouncilAdvisor {
-  id: CouncilAdvisorId;
-  name: string;
-  perspective: string;
-  socraticQuestions: string[];
-  options: [CouncilOption, CouncilOption, CouncilOption, CouncilOption];
-}
-
-export interface BoundedWorldSnapshot {
-  regionId: RegionId;
-  regionName: string;
-  tier: CityTier;
-  dayCount: number;
-  coreMeters: CoreFourMeters;
-  treasuryCash: number;
-  populationTotal: number;
-  employedTotal: number;
-  waterSurplus: number;
-  powerSurplus: number;
-  pollution: number;
-  publicHealthEnv: number;
-  floodRisk: number;
-  weather: WeatherType;
-  upgrades: DistrictUpgrades;
-  facilityCounts: Partial<Record<Exclude<FacilityType, "none">, number>>;
-  recentChronicle: Array<{
-    day: number;
-    kind: ChronicleEntry["kind"];
-    chosenStance: string;
-    consequenceSummary: string;
-  }>;
-}
-
-export interface CouncilDeliberationPackage {
-  deliberationId: string;
-  schemaVersion: 2;
-  question: string;
-  normalizedQuestion: string;
-  contextKey: string;
-  councilContext: string;
-  situationSummary: string;
-  chronicleEcho: string | null;
-  source: DeliberationSource;
-  offlineMode: boolean;
-  offlineReason?: string;
-  createdAt: number;
-  advisors: [CouncilAdvisor, CouncilAdvisor, CouncilAdvisor];
-}
-
-// ============================================================================
-// Stage 3 Preparation Interfaces (Contracts Only — Not Implemented in Stage 2)
-// ============================================================================
-
-export interface CouncilSelectionInput {
-  deliberationId: string;
-  selections: Record<CouncilAdvisorId, string>;
-}
-
-export interface MeterResolutionResult {
-  before: CoreFourMeters;
-  combinedRawDeltas: CoreFourMeters;
-  afterBaseClamp: CoreFourMeters;
-  afterSynergy: CoreFourMeters;
-  afterDisasters: CoreFourMeters;
-}
-
-export interface SynergyEvaluationResult {
-  eligible: boolean;
-  bonusPerMeter: number;
-  netDeltaTotal: number;
-  minIndividualDelta: number;
-  deltaSpread: number;
-  minBaseMeterAfter: number;
-  reason: string;
-}
-
-export interface DisasterRiskRoll {
-  meter: Exclude<CoreMeterKey, "prosperity">;
-  meterValue: number;
-  probability: number;
-  roll: number;
-  triggered: boolean;
-  disasterKind: "ecological" | "health" | "civic";
-}
-
-export interface DisasterEvaluationResult {
-  seedUsed: number;
-  riskRolls: DisasterRiskRoll[];
-  compoundCollapseTriggered: boolean;
-  severity: 0 | 1 | 2 | 3;
-  damagedParcels: Array<{ row: number; col: number; facility: FacilityType }>;
-  recoveryTurnRequired: boolean;
-}
-
-export interface PlayerRewardBreakdown {
-  baseReward: number;
-  difficultyMultiplier: number;
-  economicMultiplier: number;
-  effortCostComponent: number;
-  synergyBonus: number;
-  collapsePenaltyMultiplier: number;
-  finalReward: number;
-  reasonCode:
-    | "STANDARD_PAYOUT"
-    | "FLOOR_APPLIED"
-    | "CAP_APPLIED"
-    | "COLLAPSE_REDUCED"
-    | "REJECTED_DUPLICATE"
-    | "REJECTED_INVALID";
-}
-
-export interface RewardLedgerEntry {
-  deliberationId: string;
-  day: number;
-  amount: number;
-  reasonCode: PlayerRewardBreakdown["reasonCode"];
-  timestamp: number;
-}
-
-export interface PlayerWalletState {
-  balance: number;
-  totalEarned: number;
-  completedDeliberationIds: string[];
-  ledger: RewardLedgerEntry[];
-}
-
-export interface ChronicleTransactionRecord {
-  entryId: string;
-  deliberationId: string;
-  question: string;
-  selectedOptionLabels: Record<CouncilAdvisorId, string>;
-  meterDeltaSummary: CoreFourMeters;
-  synergyTriggered: boolean;
-  disasterSummary: string | null;
-  playerRewardEarned: number;
-  treasuryCashDelta: number;
-}
-
-export interface AppliedSimulationChange {
-  kind:
-    | "meter"
-    | "treasury"
-    | "wallet"
-    | "facility_built"
-    | "facility_damaged"
-    | "weather"
-    | "synergy"
-    | "crisis"
-    | "collapse"
-    | "recovery"
-    | "legacy_metric"
-    | "deferred";
-  label: string;
-  detail: string;
-  deltaText?: string;
-  tone: "positive" | "negative" | "neutral" | "warning";
-}
-
-export type CouncilSpeakerRole = "player" | CouncilAdvisorId;
-
-export interface CouncilConversationTurn {
-  id: string;
-  turnIndex: number;
-  speaker: CouncilSpeakerRole;
-  speakerName: string;
-  message: string;
-  followUpQuestion?: string;
-  suggestedReplies?: string[];
-  selectedReplyLabel?: string;
-  source: DeliberationSource;
-  createdAt: number;
-}
-
-export type CouncilSessionPhase = "question" | "dialogue" | "options" | "resolved";
-
-export interface CouncilBudgetState {
-  targetCalls: number;
-  maxCalls: number;
-  geminiCallsUsed: number;
-  offlineFallbackCount: number;
-  budgetExhausted: boolean;
-}
-
-export interface CouncilResolutionNarrative {
-  source: "gemini" | "local_fallback";
-  recommendation: string;
-  summary: string;
-  nextStep: string;
-  offlineDisclosure?: string;
-  generatedAt: number;
-}
-
-export interface CouncilActiveSession {
-  sessionId: string;
-  regionId: RegionId;
-  phase: CouncilSessionPhase;
-  question: string;
-  activeAdvisorIndex: number;
-  turns: CouncilConversationTurn[];
-  budget: CouncilBudgetState;
-  offlineMode: boolean;
-  offlineReason?: string;
-  deliberationPackage: CouncilDeliberationPackage | null;
-  selections: Partial<Record<CouncilAdvisorId, string>>;
-  resolutionResult: DeliberationResolutionResult | null;
-  narrative: CouncilResolutionNarrative | null;
-  updatedAt: number;
-}
-
-export interface DeliberationResolutionResult {
-  ok: boolean;
-  error?: string;
-  save: LivingRealmSave;
-  meters?: MeterResolutionResult;
-  synergy?: SynergyEvaluationResult;
-  disasters?: DisasterEvaluationResult;
-  reward?: PlayerRewardBreakdown;
-  chronicleRecord?: ChronicleTransactionRecord;
-  appliedChanges?: AppliedSimulationChange[];
-  narrative?: CouncilResolutionNarrative;
-}
-
-export interface Stage3SaveMigrationSpec {
-  targetVersion: 3;
-  defaultCoreMeters: CoreFourMeters;
-  defaultPlayerWallet: PlayerWalletState;
-  defaultSimSeedDerivation: (regionId: RegionId, createdAt: number) => number;
-}
-
-export interface CouncilResolveApiResponse {
-  ok: boolean;
-  error?: string;
-  code?: string;
-  deliberationId: string;
-  validatedSelections?: Record<CouncilAdvisorId, string>;
-  resolution?: DeliberationResolutionResult;
-  narrative?: CouncilResolutionNarrative;
-  budget?: CouncilBudgetState;
-}
-
-export interface CouncilTurnApiResponse {
-  ok: boolean;
-  error?: string;
-  code?: string;
-  retryAfterSec?: number;
-  sessionId: string;
-  advisorId: CouncilAdvisorId;
-  advisorName: string;
-  statement: string;
-  followUpQuestion: string;
-  suggestedReplies: string[];
-  readyForOptions: boolean;
-  source: DeliberationSource;
-  offlineMode: boolean;
-  offlineReason?: string;
-  budget: CouncilBudgetState;
-}
-
-export interface CouncilNarrateApiResponse {
-  ok: boolean;
-  error?: string;
-  code?: string;
-  deliberationId: string;
-  narrative?: CouncilResolutionNarrative;
-  budget?: CouncilBudgetState;
 }

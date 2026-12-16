@@ -1,4 +1,4 @@
-const MUTE_STORAGE_KEY = "the_war_room_sfx_muted_v1";
+const MUTE_STORAGE_KEY = "newleaf_sfx_muted_v1";
 
 class ProceduralSoundEngine {
   private ctx: AudioContext | null = null;
@@ -144,10 +144,10 @@ class ProceduralSoundEngine {
     this.playTone(255, 0.16, { type: "sawtooth", gain: 0.035, delaySec: 0.13 });
   }
 
-  playCouncilCommit(): void {
-    this.playTone(329.63, 0.22, { type: "triangle", gain: 0.045 });
-    this.playTone(440, 0.24, { type: "sine", gain: 0.045, delaySec: 0.05 });
-    this.playTone(659.25, 0.3, { type: "sine", gain: 0.05, delaySec: 0.1 });
+  playReward(): void {
+    this.playTone(523.25, 0.14, { type: "triangle", gain: 0.045 });
+    this.playTone(659.25, 0.16, { type: "sine", gain: 0.045, delaySec: 0.06 });
+    this.playTone(783.99, 0.24, { type: "sine", gain: 0.05, delaySec: 0.12 });
   }
 }
 
