@@ -15,13 +15,13 @@ interface TopHudBarProps {
   region: CityRegionState;
   alerts: CityAlertItem[];
   zoningOverlay: boolean;
-  councilOpen?: boolean;
+  communityRequestsOpen?: boolean;
   judgeMenuOpen?: boolean;
   sfxMuted: boolean;
   onToggleMute: () => void;
   onToggleJudgeMenu: () => void;
   onToggleZoning: () => void;
-  onOpenDirector: () => void;
+  onOpenCommunityRequests: () => void;
   onToggleOverview: () => void;
   onAdvanceDay: () => void;
   onOpenAlertOverview: () => void;
@@ -32,13 +32,13 @@ export function TopHudBar({
   region,
   alerts,
   zoningOverlay,
-  councilOpen = false,
+  communityRequestsOpen = false,
   judgeMenuOpen = false,
   sfxMuted,
   onToggleMute,
   onToggleJudgeMenu,
   onToggleZoning,
-  onOpenDirector,
+  onOpenCommunityRequests,
   onToggleOverview,
   onAdvanceDay,
   onOpenAlertOverview,
@@ -106,7 +106,7 @@ export function TopHudBar({
         <button type="button" onClick={onToggleJudgeMenu} className={`flex items-center gap-1.5 rounded-xl border px-2.5 py-2 text-xs font-semibold shadow-lg ${judgeMenuOpen ? "border-amber-200 bg-amber-300 text-slate-950" : "border-white/15 bg-slate-950/90 text-amber-100 hover:bg-slate-800"}`}>
           <Award className="h-3.5 w-3.5" /> Guide
         </button>
-        <button type="button" onClick={onOpenDirector} className={`flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold shadow-lg transition ${councilOpen ? "bg-emerald-300 text-slate-950 ring-2 ring-emerald-200/50" : "bg-emerald-500 text-slate-950 hover:bg-emerald-400"}`}>
+        <button type="button" onClick={onOpenCommunityRequests} className={`flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold shadow-lg transition ${communityRequestsOpen ? "bg-emerald-300 text-slate-950 ring-2 ring-emerald-200/50" : "bg-emerald-500 text-slate-950 hover:bg-emerald-400"}`}>
           <Sparkles className="h-3.5 w-3.5" /> Community Requests
         </button>
         <button type="button" onClick={onToggleOverview} className="rounded-xl border border-white/15 bg-slate-950/90 px-2.5 py-2 text-xs font-semibold text-stone-100 shadow-lg hover:bg-slate-800">
