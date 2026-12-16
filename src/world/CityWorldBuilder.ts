@@ -26,6 +26,13 @@ import { WEATHER_CATALOG } from "../state/cityStore";
 import { gridCellCenter } from "./StreetNetwork";
 import { buildParcelGrassMesh } from "./GrassSystem";
 import {
+  batchTreeInstances,
+  releaseTreeAssetPool,
+  retainTreeAssetPool,
+  updateTreeBatchLod,
+  type TreeBatchCollection,
+} from "./TreeAssets";
+import {
   buildTransitStops,
   createTrafficSimulationState,
   stepTrafficSystem,
@@ -184,6 +191,8 @@ function disposeObjectGeometries(root: THREE.Object3D) {
   root.traverse((child) => {
     child.userData.disposed = true;
     if (child.userData.isSharedGlb) return;
+    if (child instanceof THREE.InstancedMesh) child.dispose();
+    if (child.userData.isSharedGeometry) return;
     if (child instanceof THREE.Mesh || child instanceof THREE.LineSegments) {
       child.geometry?.dispose();
     }
@@ -197,6 +206,7 @@ export function createCityWorld(
 ): CityWorldController {
   const isSoftwareGl = detectSoftwareWebGL();
   const mats: StylizedMaterialSet = createStylizedMaterialSet();
+  retainTreeAssetPool();
 
   const initAtmo = getAtmosphereForRegion(
     initialRegion.id,
@@ -590,6 +600,12 @@ export function createCityWorld(
     }
   };
 
+  let treeBatches: TreeBatchCollection = {
+    groups: [],
+    lastCameraX: Number.NaN,
+    lastCameraZ: Number.NaN,
+  };
+
   const rebuildTown = (region: CityRegionState) => {
     disposeObjectGeometries(townGroup);
     disposeObjectGeometries(zoningOverlayGroup);
@@ -884,7 +900,7 @@ export function createCityWorld(
         }
 
         bGroup.traverse((child) => {
-          if (child instanceof THREE.Mesh) {
+          if (child instanceof THREE.Mesh && !child.userData.noHitTest) {
             child.userData = { row: block.row, col: block.col };
             townHitMeshes.push(child);
           }
@@ -932,6 +948,10 @@ export function createCityWorld(
       }
     }
 
+    treeBatches = batchTreeInstances(
+      townGroup,
+      new Set(popAnimations.map((animation) => animation.target))
+    );
     if (previewTierOverride !== null) {
       rebuildPrototype(region);
     }
@@ -1421,7 +1441,13 @@ export function createCityWorld(
       entry.mesh.rotation.y = agent.yaw;
 
       const cycle = entry.mesh.userData.walkCycle as
-        | { leftArm: THREE.Object3D; rightArm: THREE.Object3D; leftLeg: THREE.Object3D; rightLeg: THREE.Object3D }
+        | {
+            leftArm: THREE.Object3D;
+            rightArm: THREE.Object3D;
+            leftLeg: THREE.Object3D;
+            rightLeg: THREE.Object3D;
+            body?: THREE.Object3D;
+          }
         | undefined;
       if (cycle) {
         if (agent.isWaiting || currentSimSpeed === 0) {
@@ -1436,6 +1462,12 @@ export function createCityWorld(
           cycle.leftLeg.rotation.x = -swing;
           cycle.rightLeg.rotation.x = swing;
         }
+        if (cycle.body) {
+          cycle.body.rotation.z =
+            agent.isWaiting || currentSimSpeed === 0
+              ? cycle.body.rotation.z * 0.82
+              : Math.sin(agent.walkPhase * 2) * 0.025;
+        }
       }
     });
 
@@ -1448,6 +1480,8 @@ export function createCityWorld(
     camera.position.z = THREE.MathUtils.damp(camera.position.z, desiredCamZ, 7, dt);
     camera.lookAt(inspector.position.x, 1.8, inspector.position.z - 6);
 
+    mats.updateVegetationUniforms(now * 0.001, camera.position);
+    updateTreeBatchLod(treeBatches, camera.position);
     renderer.render(scene, camera);
 
     if (disposed) return;
@@ -1550,6 +1584,7 @@ export function createCityWorld(
       currentSimSpeed = speed;
     },
     dispose: () => {
+      if (disposed) return;
       disposed = true;
       cancelAnimationFrame(rafId);
       if (timeoutId !== null) {
@@ -1591,6 +1626,7 @@ export function createCityWorld(
 
       renderer.dispose();
       mats.dispose();
+      releaseTreeAssetPool();
     },
   };
 }

@@ -46,16 +46,48 @@ export interface StylizedMaterialSet {
   zonePark: THREE.MeshStandardMaterial;
   zoneTransit: THREE.MeshStandardMaterial;
   zoneLocked: THREE.MeshStandardMaterial;
+  updateVegetationUniforms: (timeSec: number, camPos: THREE.Vector3) => void;
   dispose: () => void;
 }
 
 export function createStylizedMaterialSet(): StylizedMaterialSet {
   const atlas: TownTextureAtlas = createTownTextureAtlas();
   const materials: THREE.Material[] = [];
+  const vegetationUniforms = {
+    time: { value: 0 },
+    cameraPosition: { value: new THREE.Vector3() },
+  };
 
   const track = <T extends THREE.Material>(m: T): T => {
     materials.push(m);
     return m;
+  };
+  const applyTreeWindShader = (material: THREE.MeshStandardMaterial) => {
+    material.customProgramCacheKey = () => "newleaf_tree_canopy_wind_v1";
+    material.onBeforeCompile = (shader) => {
+      shader.uniforms.uVegTime = vegetationUniforms.time;
+      shader.uniforms.uVegCamPos = vegetationUniforms.cameraPosition;
+      shader.vertexShader =
+        `uniform float uVegTime;\nuniform vec3 uVegCamPos;\n` +
+        shader.vertexShader.replace(
+          "#include <begin_vertex>",
+          `#include <begin_vertex>
+#ifdef USE_INSTANCING
+vec4 treeRootWorld = modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+#else
+vec4 treeRootWorld = modelMatrix * vec4(0.0, 0.0, 0.0, 1.0);
+#endif
+float treeWindFade = 1.0 - smoothstep(100.0, 180.0, length(treeRootWorld.xyz - uVegCamPos));
+float treeCanopyHeight = clamp(position.y / 5.5, 0.2, 1.0);
+float treeSway = (
+  sin(treeRootWorld.x * 0.12 + treeRootWorld.z * 0.18 + uVegTime * 1.1)
+  + 0.4 * cos(treeRootWorld.x * 0.2 - treeRootWorld.z * 0.13 + uVegTime * 1.7)
+) * 0.022 * treeWindFade * treeCanopyHeight;
+transformed.x += treeSway;
+transformed.z += treeSway * 0.68;
+`
+        );
+    };
   };
 
   const groundGrass = track(
@@ -326,6 +358,9 @@ export function createStylizedMaterialSet(): StylizedMaterialSet {
       metalness: 0,
     })
   );
+  applyTreeWindShader(canopyLush);
+  applyTreeWindShader(canopyOlive);
+  applyTreeWindShader(canopyGold);
 
   const clinicCrimson = track(
     new THREE.MeshStandardMaterial({
@@ -504,6 +539,10 @@ export function createStylizedMaterialSet(): StylizedMaterialSet {
     zonePark,
     zoneTransit,
     zoneLocked,
+    updateVegetationUniforms: (timeSec, camPos) => {
+      vegetationUniforms.time.value = timeSec;
+      vegetationUniforms.cameraPosition.value.copy(camPos);
+    },
     dispose: () => {
       materials.forEach((m) => m.dispose());
       atlas.dispose();

@@ -2,6 +2,8 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import type { BuildingLevel, CityBlock, CityTier, FacilityType } from "../types/city";
 import type { StylizedMaterialSet } from "./MaterialLibrary";
+import { buildStylizedTree } from "./TreeAssets";
+export { buildStylizedTree };
 
 export const BLOCK_SIZE = 28;
 
@@ -97,54 +99,6 @@ export function seededRand(seed: number): () => number {
   };
 }
 
-export function buildStylizedTree(
-  mats: StylizedMaterialSet,
-  variant: "starter" | "metro" | "gold" = "starter",
-  scale = 1,
-  seed = 1
-): THREE.Group {
-  const g = new THREE.Group();
-  const fallback = new THREE.Group();
-  const rand = seededRand(seed);
-
-  const trunkH = (1.1 + rand() * 0.35) * scale;
-  const trunk = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.13 * scale, 0.22 * scale, trunkH, 8),
-    mats.woodTimber
-  );
-  trunk.position.y = trunkH / 2;
-  trunk.rotation.z = (rand() - 0.5) * 0.08;
-  fallback.add(trunk);
-
-  const canopyMat =
-    variant === "gold"
-      ? mats.foliageGold
-      : variant === "metro"
-        ? mats.foliageLush
-        : mats.foliageOlive;
-
-  const altMat = variant === "gold" ? mats.foliageOlive : mats.foliageGold;
-
-  const puffs: Array<[number, number, number, number, THREE.Material]> = [
-    [0, trunkH + 0.95 * scale, 0, 1.2 * scale, canopyMat],
-    [-0.68 * scale, trunkH + 0.68 * scale, 0.26 * scale, 0.86 * scale, canopyMat],
-    [0.64 * scale, trunkH + 0.72 * scale, -0.22 * scale, 0.9 * scale, altMat],
-    [0.08 * scale, trunkH + 1.42 * scale, -0.15 * scale, 0.78 * scale, canopyMat],
-    [0.25 * scale, trunkH + 0.58 * scale, 0.45 * scale, 0.65 * scale, altMat],
-  ];
-
-  puffs.forEach(([px, py, pz, r, m]) => {
-    const puff = new THREE.Mesh(new THREE.DodecahedronGeometry(r, 1), m);
-    puff.position.set(px, py, pz);
-    puff.scale.set(1.08, 0.88, 1.02);
-    fallback.add(puff);
-  });
-
-  g.add(fallback);
-  attachGlbModel(g, fallback, "/models/tree_canopy.glb", 4.6 * scale, 3.6 * scale);
-  return shadowMesh(g);
-}
-
 export function buildStreetLamp(mats: StylizedMaterialSet): THREE.Group {
   const g = new THREE.Group();
   const fallback = new THREE.Group();
@@ -162,35 +116,133 @@ export function buildStreetLamp(mats: StylizedMaterialSet): THREE.Group {
   return shadowMesh(g);
 }
 
-export function buildPedestrian(mats: StylizedMaterialSet, seed: number): THREE.Group {
+export function buildPedestrian(
+  mats: Pick<
+    StylizedMaterialSet,
+    | "stuccoCream"
+    | "brickWarm"
+    | "stuccoSand"
+    | "metalSteel"
+    | "brickTerracotta"
+    | "roofSage"
+    | "woodTimber"
+    | "slateRoof"
+  >,
+  seed: number
+): THREE.Group {
   const g = new THREE.Group();
   const rand = seededRand(seed);
-  const shirtMat = rand() > 0.5 ? mats.stuccoCream : mats.brickWarm;
-  const trouserMat = rand() > 0.5 ? mats.metalSteel : mats.glassWindow;
+  const shirts = [
+    mats.stuccoCream,
+    mats.brickWarm,
+    mats.stuccoSand,
+    mats.brickTerracotta,
+    mats.roofSage,
+  ];
+  const trousers = [mats.metalSteel, mats.slateRoof];
+  const shirtMat = shirts[Math.floor(rand() * shirts.length)];
+  const trouserMat = trousers[Math.floor(rand() * trousers.length)];
+  const hairMat = rand() > 0.5 ? mats.woodTimber : mats.slateRoof;
 
-  // Keep pedestrians procedurally modelled so they remain visible even when
-  // optional external character assets are unavailable or poorly scaled.
-  const torso = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.58, 0.27), shirtMat);
-  torso.position.y = 0.98;
+  const torso = new THREE.Group();
+  torso.position.y = 0.9;
   g.add(torso);
 
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.17, 12, 10), mats.stuccoSand);
-  head.position.y = 1.39;
-  g.add(head);
+  const chest = new THREE.Mesh(
+    new THREE.CapsuleGeometry(0.18, 0.42, 4, 10),
+    shirtMat
+  );
+  chest.position.y = 0.2;
+  chest.scale.set(1, 1, 0.8);
+  torso.add(chest);
 
-  const arms: THREE.Mesh[] = [];
-  const legs: THREE.Mesh[] = [];
+  const collar = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.075, 0.085, 0.12, 10),
+    mats.stuccoCream
+  );
+  collar.position.y = 0.57;
+  torso.add(collar);
+
+  const neck = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.055, 0.07, 0.13, 8),
+    mats.stuccoSand
+  );
+  neck.position.y = 0.67;
+  torso.add(neck);
+
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.15, 14, 12), mats.stuccoSand);
+  head.position.y = 0.84;
+  torso.add(head);
+
+  const hair = new THREE.Mesh(
+    new THREE.SphereGeometry(0.155, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.52),
+    hairMat
+  );
+  hair.position.y = 0.9;
+  torso.add(hair);
+
+  const arms: THREE.Group[] = [];
+  const legs: THREE.Group[] = [];
   for (const side of [-1, 1]) {
-    const arm = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.5, 0.16), shirtMat);
-    arm.position.set(side * 0.29, 0.96, 0);
-    arm.rotation.z = side * -0.08;
+    const arm = new THREE.Group();
+    arm.position.set(side * 0.25, 1.16, 0);
+    const upperArm = new THREE.Mesh(
+      new THREE.CapsuleGeometry(0.06, 0.22, 3, 8),
+      shirtMat
+    );
+    upperArm.position.y = -0.16;
+    arm.add(upperArm);
+
+    const forearm = new THREE.Mesh(
+      new THREE.CapsuleGeometry(0.047, 0.2, 3, 8),
+      shirtMat
+    );
+    forearm.position.y = -0.45;
+    arm.add(forearm);
+
+    const hand = new THREE.Mesh(new THREE.SphereGeometry(0.055, 8, 6), mats.stuccoSand);
+    hand.position.y = -0.63;
+    arm.add(hand);
     g.add(arm);
     arms.push(arm);
 
-    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.58, 0.19), trouserMat);
-    leg.position.set(side * 0.11, 0.29, 0);
+    const leg = new THREE.Group();
+    leg.position.set(side * 0.11, 0.72, 0);
+    const thigh = new THREE.Mesh(
+      new THREE.CapsuleGeometry(0.075, 0.16, 3, 8),
+      trouserMat
+    );
+    thigh.position.y = -0.15;
+    leg.add(thigh);
+
+    const knee = new THREE.Mesh(new THREE.SphereGeometry(0.068, 8, 6), trouserMat);
+    knee.position.y = -0.29;
+    leg.add(knee);
+
+    const shin = new THREE.Mesh(
+      new THREE.CapsuleGeometry(0.06, 0.22, 3, 8),
+      trouserMat
+    );
+    shin.position.y = -0.47;
+    leg.add(shin);
+
+    const shoe = new THREE.Mesh(
+      new THREE.BoxGeometry(0.14, 0.09, 0.22),
+      mats.slateRoof
+    );
+    shoe.position.set(0, -0.67, 0.05);
+    leg.add(shoe);
     g.add(leg);
     legs.push(leg);
+  }
+
+  if (rand() > 0.62) {
+    const backpack = new THREE.Mesh(
+      new THREE.BoxGeometry(0.3, 0.38, 0.14),
+      mats.brickTerracotta
+    );
+    backpack.position.set(0, 1.12, -0.2);
+    g.add(backpack);
   }
 
   g.userData.walkCycle = {
@@ -198,6 +250,7 @@ export function buildPedestrian(mats: StylizedMaterialSet, seed: number): THREE.
     rightArm: arms[1],
     leftLeg: legs[0],
     rightLeg: legs[1],
+    body: torso,
   };
 
   // Slight variation prevents the crowd from looking like identical clones.
@@ -2012,6 +2065,8 @@ function addFacadeTrim(
 export type TownBuildingArchetype =
   | "house_stucco"
   | "house_brick"
+  | "house_cottage"
+  | "house_modern"
   | "brick_tall"
   | "flat_block"
   | "shop_awning"
@@ -2033,6 +2088,8 @@ export function buildTownBuilding(
   const isShop = archetype === "shop_awning";
   const isCivic = archetype === "civic_hall";
   const isLuxuryVilla = archetype === "luxury_villa";
+  const isCottage = archetype === "house_cottage";
+  const isModernHouse = archetype === "house_modern";
 
   const w =
     (isCivic
@@ -2041,9 +2098,13 @@ export function buildTownBuilding(
         ? 9.6
         : isLuxuryVilla
           ? 10.2
-          : isFlatBlock
-            ? 9.2
-            : 7.4 + rand() * 1.8) * scaleMult;
+          : isCottage
+            ? 6.6 + rand() * 0.7
+            : isModernHouse
+              ? 8.2 + rand() * 0.8
+              : isFlatBlock
+                ? 9.2
+                : 7.4 + rand() * 1.8) * scaleMult;
   const d =
     (isCivic
       ? 9.4
@@ -2051,9 +2112,13 @@ export function buildTownBuilding(
         ? 8.6
         : isLuxuryVilla
           ? 8.6
-          : isFlatBlock
-            ? 8.0
-            : 6.8 + rand() * 1.5) * scaleMult;
+          : isCottage
+            ? 6.0 + rand() * 0.6
+            : isModernHouse
+              ? 7.2 + rand() * 0.8
+              : isFlatBlock
+                ? 8.0
+                : 6.8 + rand() * 1.5) * scaleMult;
   const h =
     (isCivic
       ? 7.8 + rand() * 2.0
@@ -2061,9 +2126,13 @@ export function buildTownBuilding(
         ? 9.0 + rand() * 2.6
         : isLuxuryVilla
           ? 5.9
-          : isFlatBlock
-            ? 3.9 + rand() * 1.8
-            : 3.7 + rand() * 2.0) * scaleMult;
+          : isCottage
+            ? 3.2 + rand() * 0.6
+            : isModernHouse
+              ? 4.0 + rand() * 0.7
+              : isFlatBlock
+                ? 3.9 + rand() * 1.8
+                : 3.7 + rand() * 2.0) * scaleMult;
 
   const wallMat =
     archetype === "house_brick" || isTallBrick
@@ -2072,7 +2141,7 @@ export function buildTownBuilding(
         ? mats.stuccoSand
         : isLuxuryVilla
           ? mats.stuccoCream
-          : isFlatBlock
+          : isFlatBlock || isModernHouse
             ? rand() > 0.45
               ? mats.stuccoSand
               : mats.sidewalkConcrete
@@ -2119,7 +2188,15 @@ export function buildTownBuilding(
   foundation.position.y = 0.13;
   fallback.add(foundation);
 
-  addFacadeTrim(fallback, w, d, h, mats, isShop, isLuxuryVilla ? 2 : undefined);
+  addFacadeTrim(
+    fallback,
+    w,
+    d,
+    h,
+    mats,
+    isShop,
+    isLuxuryVilla ? 2 : isCottage ? 1 : undefined
+  );
 
   if (isLuxuryVilla) {
     // Covered entrance portico.
@@ -2209,17 +2286,26 @@ export function buildTownBuilding(
     fallback.add(roofPlant);
   }
 
-  if (isFlatBlock || isLuxuryVilla) {
+  if (isFlatBlock || isLuxuryVilla || isModernHouse) {
     const parapet = new THREE.Mesh(
       new THREE.BoxGeometry(w + 0.28, 0.3, d + 0.28),
       isLuxuryVilla ? mats.slateRoof : mats.sidewalkConcrete
     );
     parapet.position.y = h + 0.15;
     fallback.add(parapet);
+    if (isModernHouse) {
+      const solarPanel = new THREE.Mesh(
+        new THREE.BoxGeometry(w * 0.34, 0.08, d * 0.32),
+        mats.solarPanel
+      );
+      solarPanel.position.set(w * 0.2, h + 0.23, -d * 0.16);
+      solarPanel.rotation.x = -0.12;
+      fallback.add(solarPanel);
+    }
   } else {
     addPitchedRoof(fallback, w + 0.36, d + 0.36, roofSlopeH, h, roofMat);
     // Warm chimney & cozy front dormer window on residential pitched roofs
-    if (archetype === "house_stucco" || archetype === "house_brick") {
+    if (archetype === "house_stucco" || archetype === "house_brick" || isCottage) {
       const chimney = new THREE.Mesh(
         new THREE.BoxGeometry(0.62 * scaleMult, 1.45 * scaleMult, 0.62 * scaleMult),
         mats.brickWarm
@@ -2251,7 +2337,43 @@ export function buildTownBuilding(
     }
   }
 
-  if (archetype === "house_stucco" || archetype === "house_brick") {
+  if (isCottage) {
+    const bay = new THREE.Mesh(
+      new THREE.BoxGeometry(1.65 * scaleMult, 1.05 * scaleMult, 0.42 * scaleMult),
+      mats.stuccoSand
+    );
+    bay.position.set(-w * 0.2, 1.12 * scaleMult, d / 2 + 0.18 * scaleMult);
+    fallback.add(bay);
+
+    const bayGlass = new THREE.Mesh(
+      new THREE.BoxGeometry(1.35 * scaleMult, 0.72 * scaleMult, 0.08 * scaleMult),
+      mats.glassWindow
+    );
+    bayGlass.position.set(-w * 0.2, 1.16 * scaleMult, d / 2 + 0.41 * scaleMult);
+    fallback.add(bayGlass);
+  }
+
+  if (isModernHouse) {
+    const ribbon = new THREE.Mesh(
+      new THREE.BoxGeometry(w * 0.58, 0.72 * scaleMult, 0.14 * scaleMult),
+      mats.glassTower
+    );
+    ribbon.position.set(
+      -w * 0.08,
+      Math.min(h - 1.1 * scaleMult, 2.55 * scaleMult),
+      d / 2 + 0.11 * scaleMult
+    );
+    fallback.add(ribbon);
+
+    const canopy = new THREE.Mesh(
+      new THREE.BoxGeometry(w * 0.72, 0.12 * scaleMult, 0.9 * scaleMult),
+      mats.sidewalkConcrete
+    );
+    canopy.position.set(0, h * 0.52, d / 2 + 0.43 * scaleMult);
+    fallback.add(canopy);
+  }
+
+  if (archetype === "house_stucco" || archetype === "house_brick" || isCottage) {
     [-w * 0.27, w * 0.27].forEach((fx, idx) => {
       const planter = new THREE.Mesh(
         new THREE.BoxGeometry(0.95 * scaleMult, 0.22 * scaleMult, 0.32 * scaleMult),
@@ -3322,9 +3444,13 @@ export function buildBuildingForBlock(
         ? "flat_block"
         : block.kind === "commercial" || rand() > 0.35
           ? "shop_awning"
-          : rand() > 0.5
-            ? "house_stucco"
-            : "house_brick";
+          : rand() > 0.78
+            ? "house_cottage"
+            : rand() > 0.56
+              ? "house_modern"
+              : rand() > 0.5
+                ? "house_stucco"
+                : "house_brick";
   const b = buildTownBuilding(arch, mats, cellSeed, 1);
   b.rotation.y = ((block.row + block.col) % 4) * (Math.PI / 2);
   return b;
