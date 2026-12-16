@@ -9,7 +9,6 @@ import {
   Trash2,
   Wrench,
   X,
-  Zap,
 } from "lucide-react";
 import {
   evaluateParcelInfrastructure,
