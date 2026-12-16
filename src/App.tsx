@@ -20,7 +20,6 @@ import { ParcelDrawer } from "./components/ParcelDrawer";
 import { ResolutionGlassWindow } from "./components/ResolutionGlassWindow";
 import { CommunityRequestsPanel } from "./components/CommunityRequestsPanel";
 import { TopHudBar } from "./components/TopHudBar";
-import { WorldDirectorModal } from "./components/WorldDirectorModal";
 import { soundEngine } from "./audio/soundEngine";
 import { deriveCityAlerts } from "./state/cityAlerts";
 import {
@@ -978,39 +977,13 @@ export function App() {
   }
 
   function handleTriageParcel(row: number, col: number) {
-    const block = activeRegion.grid.find((b) => b.row === row && b.col === col);
-    if (!block) return;
-    const services =
-      activeRegion.services ??
-      computeServicesFromGrid(
-        activeRegion.grid,
-        activeRegion.population.total,
-        activeRegion.upgrades.infrastructure
-      );
-    const powerSurplus = services.powerSupply - services.powerDemand;
-    const waterSurplus = services.waterSupply - services.waterDemand;
-
-    let triageQuestion = "How can we improve residents' daily quality of life?";
-    if (powerSurplus < 0) {
-      triageQuestion = `How should we resolve our urgent electric power deficit (${Math.abs(powerSurplus)} P) and restore full workshop output?`;
-    } else if (waterSurplus < 0) {
-      triageQuestion = `What immediate infrastructure projects will resolve the town's water shortage (${Math.abs(waterSurplus)} W)?`;
-    } else if (block.damaged) {
-      triageQuestion = `How should we fund emergency repairs and structural rehabilitation for the damaged facility at (${row + 1}, ${col + 1})?`;
-    } else if (activeRegion.workforce && activeRegion.workforce.workerEfficiency < 90) {
-      triageQuestion = `How can we rapidly upskill workers and expand school capacity for advanced buildings?`;
-    }
-
-    soundEngine.playClick();
     worldCtrlRef.current?.focusBlock(row, col);
-    setTopicInput(triageQuestion);
-    setMissionsOpen(false);
-    setOverviewOpen(false);
-    setChronicleOpen(false);
-    setResolutionWindowOpen(false);
-    setJudgeMenuOpen(false);
+    setSelectedBlock({ row, col });
     setCouncilOpen(true);
-    void handleStartDialogue(triageQuestion);
+    pushNotification("Community Requests", {
+      detail: "Check what your residents would like you to build next.",
+      tone: "neutral",
+    });
   }
 
   function handleExitJudgePreview() {
@@ -1364,13 +1337,9 @@ export function App() {
             onFocusVacantPlot={handleSelectVacantPlot}
             onFocusParcel={handleFocusParcel}
             onCompleteContract={handleCompleteContract}
-            onOpenDirector={(followUpTopic) => {
+            onOpenDirector={() => {
               setMissionsOpen(false);
-              if (followUpTopic) {
-                void handleStartDialogue(followUpTopic);
-              } else {
-                openOnlyCouncil();
-              }
+              setCouncilOpen(true);
             }}
             onClose={() => setMissionsOpen(false)}
             stopCanvasPropagation={stopCanvasPropagation}
