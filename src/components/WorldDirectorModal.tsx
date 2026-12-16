@@ -10,7 +10,6 @@ import {
   Sparkles,
   WifiOff,
   X,
-  Zap,
 } from "lucide-react";
 import { computeServicesFromGrid, FACILITY_CATALOG } from "../state/cityStore";
 import type {
