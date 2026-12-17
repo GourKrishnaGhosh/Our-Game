@@ -531,6 +531,7 @@ export function CityOverviewModal({
                   <button
                     type="button"
                     onClick={onResetRealm}
+                    data-testid="overview-reset-btn"
                     className="px-3 py-1.5 rounded-lg bg-rose-950 hover:bg-rose-900 text-rose-200 font-medium"
                   >
                     Reset

@@ -188,6 +188,7 @@ export interface CityWorldController {
   setMoveInput: (dx: number, dz: number, boost: boolean) => void;
   adjustZoom: (delta: number) => void;
   setPreviewTier?: (tier: PreviewTierOption) => void;
+  resetCamera?: () => void;
   dispose: () => void;
 }
 
@@ -3336,6 +3337,21 @@ export function createCityWorld(
     },
     setPreviewTier: (opt: PreviewTierOption) => {
       setPreviewTierInternal(opt);
+    },
+    resetCamera: () => {
+      inspector.position.set(0, 0, 10);
+      zoomDistance = 104;
+      cameraFocusTarget = null;
+      const { panHalf, maxZoom } = getCameraBoundsForTier(currentRegionState.tier);
+      inspector.position.x = THREE.MathUtils.clamp(inspector.position.x, -panHalf, panHalf);
+      inspector.position.z = THREE.MathUtils.clamp(inspector.position.z, -panHalf, panHalf);
+      zoomDistance = Math.min(maxZoom, Math.max(28, zoomDistance));
+      camera.position.set(
+        inspector.position.x + zoomDistance * 0.72,
+        zoomDistance * 0.65,
+        inspector.position.z + zoomDistance * 0.84
+      );
+      camera.lookAt(inspector.position.x, 1.8, inspector.position.z - 6);
     },
     dispose: () => {
       cancelAnimationFrame(rafId);

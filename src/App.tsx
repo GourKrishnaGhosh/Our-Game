@@ -8,6 +8,7 @@ import { CommunityRequestsModal } from "./components/CommunityRequestsModal";
 import { MissionsDrawer } from "./components/MissionsDrawer";
 import { NotificationToastContainer } from "./components/NotificationToast";
 import { ParcelDrawer } from "./components/ParcelDrawer";
+import { ResetConfirmationModal } from "./components/ResetConfirmationModal";
 import { TopHudBar } from "./components/TopHudBar";
 import { TutorialOverlay } from "./components/TutorialOverlay";
 import { TUTORIAL_STEPS } from "./state/tutorialSteps";
@@ -110,6 +111,7 @@ export function App() {
   const [busStopPreview, setBusStopPreview] = useState<BusStopPreviewFeedback | null>(null);
   const [movePreview, setMovePreview] = useState<MovePreviewFeedback | null>(null);
   const [statusNote, setStatusNote] = useState<string>("");
+  const [resetConfirmOpen, setResetConfirmOpen] = useState<boolean>(false);
 
   const activeRegion = save.regions[save.activeRegionId];
   const activeRegionRef = useRef(activeRegion);
@@ -812,12 +814,43 @@ export function App() {
   }
 
   function handleResetRealm() {
+    // 1. Create canonical starting save preserving the governor profile
     const fresh = createDefaultRealmSave(save.governor);
+    const freshRegion = fresh.regions[fresh.activeRegionId];
+
+    // 2. Immediately update React save state and persist canonical clean save to localStorage
     setSave(fresh);
+    persistRealmSave(fresh);
+
+    // 3. Clear all transient React state, tool previews, and close all drawers/modals
     setSelectedBlock(null);
+    setMissionsOpen(false);
     setOverviewOpen(false);
     setAskTownOpen(false);
-    setStatusNote("City reset");
+    setAskTownInitialPrompt(undefined);
+    setChronicleOpen(false);
+    setRequestsOpen(false);
+    setZoningOverlay(false);
+    setSelectedBlueprint("clinic");
+    setPreviewTier("region");
+    setInteractionMode({ type: "inspect" });
+    setRoadPreview(null);
+    setAirportPreview(null);
+    setBusStopPreview(null);
+    setMovePreview(null);
+    setResetConfirmOpen(false);
+    setStatusNote("City reset to beginning");
+
+    // 4. Clear any active toast notifications
+    notificationStore.clear();
+
+    // 5. Guaranteed world & camera synchronization: cancel drafts -> update region -> reset camera to starting framing
+    worldCtrlRef.current?.cancelRoadDraft();
+    worldCtrlRef.current?.setZoningOverlay(false);
+    worldCtrlRef.current?.setInteractionMode({ type: "inspect" });
+    worldCtrlRef.current?.setPreviewTier?.("region");
+    worldCtrlRef.current?.updateRegion(freshRegion);
+    worldCtrlRef.current?.resetCamera?.();
   }
 
   return (
@@ -1097,11 +1130,19 @@ export function App() {
           }
           onExportSave={handleExportSave}
           onImportFile={handleImportFile}
-          onResetRealm={handleResetRealm}
+          onResetRealm={() => setResetConfirmOpen(true)}
           onClose={() => setOverviewOpen(false)}
           stopCanvasPropagation={stopCanvasPropagation}
         />
       )}
+
+      {/* City Reset Confirmation Dialog */}
+      <ResetConfirmationModal
+        isOpen={resetConfirmOpen}
+        onConfirm={handleResetRealm}
+        onCancel={() => setResetConfirmOpen(false)}
+        stopCanvasPropagation={stopCanvasPropagation}
+      />
 
       {/* Ask My Town Unified Advisor Modal */}
       {askTownOpen && (
