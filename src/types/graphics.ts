@@ -11,10 +11,10 @@ import type {
 
 export type FacilityOperationalStatus =
   | "operational"
-  | "damaged"
   | "understaffed"
   | "brownout"
   | "water_shortage"
+  | "protest_disrupted"
   | "offline";
 
 export type BuildingConstructionStatus =
@@ -42,8 +42,6 @@ export interface GraphicsBuildingEntity {
   constructionStatus: BuildingConstructionStatus;
   operationalStatus: FacilityOperationalStatus;
   efficiencyPct: number;
-  damaged: boolean;
-  buildingCondition: "healthy" | "damaged";
   hasSolarRoof: boolean;
   monumentId?: string;
   /** Semantic asset key decoupled from specific model filenames */
@@ -68,6 +66,7 @@ export interface GraphicsVehicleEntity {
   operationalState:
     | "active"
     | "delayed_weather"
+    | "delayed_protest"
     | "paused_brownout";
   passengerCapacity: number;
   assetId: string;
@@ -77,7 +76,8 @@ export type CitizenRoleContract =
   | "resident"
   | "commuter"
   | "skilled_specialist"
-  | "general_worker";
+  | "general_worker"
+  | "protester";
 
 export interface GraphicsWorkerCitizenEntity {
   agentId: string;
@@ -87,12 +87,12 @@ export interface GraphicsWorkerCitizenEntity {
   pathIndex: number;
   progress: number;
   speed: number;
-  operationalState: "active" | "sheltered_weather";
+  operationalState: "active" | "sheltered_weather" | "protesting";
   assetId: string;
 }
 
 export interface GraphicsInfrastructureNode {
-  category: "infrastructure" | "transit" | "workers" | "schools" | "water" | "power";
+  category: "infrastructure" | "transit" | "workers" | "water" | "power";
   label: string;
   currentLevel: number;
   maxLevel: number;
@@ -116,10 +116,6 @@ export interface GraphicsWorldContractSnapshot {
   dayCount: number;
   environment: EnvironmentState;
   metrics: CoreMetrics;
-  skyState: "clear" | "hazy" | "smog" | "storm";
-  foliageHealth: "thriving" | "stressed" | "wilted";
-  activeIssue: "none" | "smog" | "health" | "utilities";
-  pollution: number;
   buildings: GraphicsBuildingEntity[];
   vehicles: GraphicsVehicleEntity[];
   citizens: GraphicsWorkerCitizenEntity[];

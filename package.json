@@ -1,5 +1,5 @@
 {
-  "name": "newleaf",
+  "name": "temp-vite",
   "private": true,
   "version": "0.0.0",
   "type": "module",
@@ -21,8 +21,7 @@
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "three": "^0.187.0",
-    "tsx": "^4.23.16",
-    "zod": "^4.6.7"
+    "tsx": "^4.23.16"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",

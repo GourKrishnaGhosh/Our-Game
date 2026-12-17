@@ -1,4 +1,4 @@
-﻿import * as THREE from "three";
+import * as THREE from "three";
 
 export interface TownTextureAtlas {
   brickMap: THREE.CanvasTexture;
@@ -13,10 +13,17 @@ export interface TownTextureAtlas {
   sidewalkBump: THREE.CanvasTexture;
   grassMap: THREE.CanvasTexture;
   grassBump: THREE.CanvasTexture;
+  outskirtsGrassMap: THREE.CanvasTexture;
+  outskirtsGrassBump: THREE.CanvasTexture;
   foliageLushMap: THREE.CanvasTexture;
   foliageOliveMap: THREE.CanvasTexture;
   foliageGoldMap: THREE.CanvasTexture;
+  foliageDeepMap: THREE.CanvasTexture;
+  foliageAutumnMap: THREE.CanvasTexture;
+  foliageOrnamentalMap: THREE.CanvasTexture;
   foliageBump: THREE.CanvasTexture;
+  barkMap: THREE.CanvasTexture;
+  barkBump: THREE.CanvasTexture;
   woodMap: THREE.CanvasTexture;
   woodBump: THREE.CanvasTexture;
   windowMap: THREE.CanvasTexture;
@@ -223,7 +230,7 @@ export function createTownTextureAtlas(): TownTextureAtlas {
     )
   );
 
-  // 4. Worn Town Asphalt + Bump
+  // 4. Rich Urban Asphalt + Bump
   const roadSeed = 479909;
   const asphaltMap = reg(
     buildCanvasTex(
@@ -232,12 +239,12 @@ export function createTownTextureAtlas(): TownTextureAtlas {
       2,
       true,
       (ctx, s, rand) => {
-        ctx.fillStyle = "#596069";
+        ctx.fillStyle = "#414750";
         ctx.fillRect(0, 0, s, s);
-        for (let i = 0; i < 3600; i++) {
-          const v = 68 + Math.floor(rand() * 46);
-          ctx.fillStyle = `rgba(${v},${v + 2},${v + 5},0.26)`;
-          ctx.fillRect(rand() * s, rand() * s, 2 + rand() * 3, 2 + rand() * 3);
+        for (let i = 0; i < 4200; i++) {
+          const v = 42 + Math.floor(rand() * 44);
+          ctx.fillStyle = `rgba(${v},${v + 2},${v + 5},0.3)`;
+          ctx.fillRect(rand() * s, rand() * s, 1.5 + rand() * 2.5, 1.5 + rand() * 2.5);
         }
       },
       roadSeed
@@ -272,11 +279,18 @@ export function createTownTextureAtlas(): TownTextureAtlas {
       4,
       true,
       (ctx, s, rand) => {
-        ctx.fillStyle = "#D8D0C0";
+        ctx.fillStyle = "#D4CCB9";
         ctx.fillRect(0, 0, s, s);
         const step = s / 4;
-        ctx.strokeStyle = "rgba(130,120,104,0.35)";
-        ctx.lineWidth = 2;
+        for (let r = 0; r < 4; r++) {
+          for (let c = 0; c < 4; c++) {
+            const shade = rand() > 0.5 ? "rgba(255,252,244,0.12)" : "rgba(115,105,90,0.08)";
+            ctx.fillStyle = shade;
+            ctx.fillRect(c * step + 3, r * step + 3, step - 6, step - 6);
+          }
+        }
+        ctx.strokeStyle = "rgba(105,96,84,0.42)";
+        ctx.lineWidth = 3;
         for (let i = 0; i <= 4; i++) {
           ctx.beginPath();
           ctx.moveTo(i * step, 0);
@@ -287,9 +301,9 @@ export function createTownTextureAtlas(): TownTextureAtlas {
           ctx.lineTo(s, i * step);
           ctx.stroke();
         }
-        for (let i = 0; i < 1400; i++) {
-          ctx.fillStyle = rand() > 0.5 ? "rgba(255,250,240,0.14)" : "rgba(120,110,95,0.12)";
-          ctx.fillRect(rand() * s, rand() * s, 3 + rand() * 6, 3 + rand() * 6);
+        for (let i = 0; i < 1200; i++) {
+          ctx.fillStyle = rand() > 0.5 ? "rgba(255,250,240,0.12)" : "rgba(120,110,95,0.1)";
+          ctx.fillRect(rand() * s, rand() * s, 2 + rand() * 4, 2 + rand() * 4);
         }
       },
       stoneSeed
@@ -315,51 +329,73 @@ export function createTownTextureAtlas(): TownTextureAtlas {
     )
   );
 
-  // 6. Meadow / Park Grass + Bump
+  // 6. Meadow / Park Grass + Soil Variation + Bump (parcel scale + high-repeat outskirts)
   const grassSeed = 746773;
-  const grassMap = reg(
-    buildCanvasTex(
-      512,
-      14,
-      14,
-      true,
-      (ctx, s, rand) => {
-        ctx.fillStyle = "#7D9B4C";
-        ctx.fillRect(0, 0, s, s);
-        const patches = ["#89A654", "#6F8C42", "#97AE5C", "#65803B"];
-        for (let i = 0; i < 2200; i++) {
-          ctx.fillStyle = patches[Math.floor(rand() * patches.length)];
-          ctx.globalAlpha = 0.35;
-          ctx.fillRect(rand() * s, rand() * s, 3 + rand() * 8, 3 + rand() * 8);
-        }
-        ctx.globalAlpha = 1;
-      },
-      grassSeed
-    )
-  );
+  const drawGrassColor = (ctx: CanvasRenderingContext2D, s: number, rand: () => number) => {
+    ctx.fillStyle = "#527834";
+    ctx.fillRect(0, 0, s, s);
 
-  const grassBump = reg(
-    buildCanvasTex(
-      512,
-      14,
-      14,
-      false,
-      (ctx, s, rand) => {
-        ctx.fillStyle = "#707070";
-        ctx.fillRect(0, 0, s, s);
-        for (let i = 0; i < 2800; i++) {
-          const v = 85 + Math.floor(rand() * 105);
-          ctx.fillStyle = `rgb(${v},${v},${v})`;
-          ctx.fillRect(rand() * s, rand() * s, 2, 4 + rand() * 4);
+    // Organic soil / mossy earth patches wrapped seamlessly across edges
+    const earthPatches = ["#4A632C", "#5E6B38", "#657B3A", "#3F5E26", "#749243"];
+    for (let i = 0; i < 420; i++) {
+      const cx = rand() * s;
+      const cy = rand() * s;
+      const rx = 8 + rand() * 24;
+      const ry = 7 + rand() * 20;
+      const ang = rand() * Math.PI;
+      ctx.fillStyle = earthPatches[Math.floor(rand() * earthPatches.length)];
+      ctx.globalAlpha = 0.22 + rand() * 0.22;
+      for (const ox of [-s, 0, s]) {
+        for (const oy of [-s, 0, s]) {
+          if (cx + ox < -rx * 2 || cx + ox > s + rx * 2 || cy + oy < -ry * 2 || cy + oy > s + ry * 2) continue;
+          ctx.beginPath();
+          ctx.ellipse(cx + ox, cy + oy, rx, ry, ang, 0, Math.PI * 2);
+          ctx.fill();
         }
-      },
-      grassSeed
-    )
-  );
+      }
+    }
 
-  // 7. Layered foliage palettes + subtle leaf relief.
-  // Each palette is intentionally low-contrast so individual leaves read as
-  // canopy texture at gameplay scale without turning the trees into noisy dots.
+    // Fine directional grass & clover tufts for grounded close-up depth
+    const bladeShades = ["#3C5C24", "#4E782F", "#628E3B", "#739F46", "#81AB50", "#5B6D36"];
+    ctx.lineCap = "round";
+    for (let i = 0; i < 4200; i++) {
+      const x = rand() * s;
+      const y = rand() * s;
+      const len = 3 + rand() * 7;
+      const lean = (rand() - 0.5) * 4;
+      ctx.strokeStyle = bladeShades[Math.floor(rand() * bladeShades.length)];
+      ctx.globalAlpha = 0.42 + rand() * 0.36;
+      ctx.lineWidth = 0.9 + rand() * 1.1;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + lean, y - len);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+  };
+
+  const drawGrassBump = (ctx: CanvasRenderingContext2D, s: number, rand: () => number) => {
+    ctx.fillStyle = "#6E6E6E";
+    ctx.fillRect(0, 0, s, s);
+    for (let i = 0; i < 3800; i++) {
+      const v = 78 + Math.floor(rand() * 130);
+      ctx.strokeStyle = `rgb(${v},${v},${v})`;
+      ctx.lineWidth = 1.2 + rand() * 1.2;
+      const x = rand() * s;
+      const y = rand() * s;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + (rand() - 0.5) * 3, y - (4 + rand() * 6));
+      ctx.stroke();
+    }
+  };
+
+  const grassMap = reg(buildCanvasTex(512, 4, 4, true, drawGrassColor, grassSeed));
+  const grassBump = reg(buildCanvasTex(512, 4, 4, false, drawGrassBump, grassSeed));
+  const outskirtsGrassMap = reg(buildCanvasTex(512, 64, 64, true, drawGrassColor, grassSeed + 19));
+  const outskirtsGrassBump = reg(buildCanvasTex(512, 64, 64, false, drawGrassBump, grassSeed + 19));
+
+  // 7. Layered foliage palettes + crisp leaf micro-detail & deep interior shadow pockets.
   const makeCanopyMap = (
     seed: number,
     base: string,
@@ -377,35 +413,35 @@ export function createTownTextureAtlas(): TownTextureAtlas {
           ctx.fillStyle = base;
           ctx.fillRect(0, 0, s, s);
 
-          // Soft overlapping masses establish depth beneath the leaf shapes.
-          for (let i = 0; i < 210; i++) {
-            const radius = 10 + rand() * 30;
-            ctx.globalAlpha = 0.16 + rand() * 0.14;
+          // Deep shadow pockets & mid-tone leaf massing
+          for (let i = 0; i < 280; i++) {
+            const radius = 10 + rand() * 28;
+            ctx.globalAlpha = 0.22 + rand() * 0.2;
             ctx.fillStyle = clusterShades[Math.floor(rand() * clusterShades.length)];
             ctx.beginPath();
             ctx.ellipse(rand() * s, rand() * s, radius * 1.35, radius, rand() * Math.PI, 0, Math.PI * 2);
             ctx.fill();
           }
 
-          // Small elliptical leaves with restrained central veins.
-          for (let i = 0; i < 2450; i++) {
+          // Layered organic leaves with clear shadow/sunlight contrast
+          for (let i = 0; i < 3100; i++) {
             const x = rand() * s;
             const y = rand() * s;
-            const rx = 2.4 + rand() * 5.2;
-            const ry = 1.35 + rand() * 2.4;
+            const rx = 2.6 + rand() * 5.6;
+            const ry = 1.45 + rand() * 2.6;
             const rotation = rand() * Math.PI;
             ctx.save();
             ctx.translate(x, y);
             ctx.rotate(rotation);
-            ctx.globalAlpha = 0.68 + rand() * 0.28;
+            ctx.globalAlpha = 0.72 + rand() * 0.26;
             ctx.fillStyle = leafShades[Math.floor(rand() * leafShades.length)];
             ctx.beginPath();
             ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
             ctx.fill();
-            if (rand() > 0.42) {
-              ctx.globalAlpha = 0.24;
+            if (rand() > 0.45) {
+              ctx.globalAlpha = 0.22;
               ctx.strokeStyle = highlight;
-              ctx.lineWidth = 0.7;
+              ctx.lineWidth = 0.75;
               ctx.beginPath();
               ctx.moveTo(-rx * 0.62, 0);
               ctx.lineTo(rx * 0.68, 0);
@@ -421,24 +457,45 @@ export function createTownTextureAtlas(): TownTextureAtlas {
 
   const foliageLushMap = makeCanopyMap(
     178231,
-    "#315B39",
-    ["#3F7042", "#4B7B43", "#315F38"],
-    ["#3F7947", "#4F8D4E", "#5E9856", "#75A763", "#8AB879"],
-    "rgba(205,232,170,0.8)"
+    "#234527",
+    ["#1A361D", "#2E5930", "#396935"],
+    ["#2F5F31", "#3D7239", "#4B8442", "#5D964B", "#72AA58"],
+    "rgba(205,232,162,0.72)"
   );
   const foliageOliveMap = makeCanopyMap(
     178237,
-    "#515D31",
-    ["#68743A", "#596934", "#43542D"],
-    ["#687D3D", "#7B8C45", "#8D9950", "#A0A65B", "#B2AD69"],
-    "rgba(232,226,164,0.72)"
+    "#3B4723",
+    ["#2D381B", "#49562A", "#566330"],
+    ["#4E5F2D", "#5F7135", "#71823F", "#84934A", "#95A256"],
+    "rgba(225,222,158,0.68)"
   );
   const foliageGoldMap = makeCanopyMap(
     178243,
-    "#76572D",
-    ["#8A6731", "#72502A", "#9B7437"],
-    ["#A47A35", "#B68A3C", "#C49A48", "#D1AA59", "#E0BF76"],
-    "rgba(255,235,174,0.76)"
+    "#5E431E",
+    ["#4A3316", "#705024", "#7F5C2A"],
+    ["#845D23", "#986E2B", "#AD7E33", "#BE903F", "#CCA250"],
+    "rgba(255,228,156,0.72)"
+  );
+  const foliageDeepMap = makeCanopyMap(
+    178259,
+    "#183320",
+    ["#122718", "#204128", "#2B5132"],
+    ["#22472A", "#2D5934", "#37693B", "#457A45", "#568B50"],
+    "rgba(182,216,158,0.62)"
+  );
+  const foliageAutumnMap = makeCanopyMap(
+    178267,
+    "#632F18",
+    ["#4B2210", "#773A1D", "#8B4A22"],
+    ["#8F3E1E", "#A64E22", "#BD6329", "#CE7A32", "#DC943E"],
+    "rgba(255,212,135,0.76)"
+  );
+  const foliageOrnamentalMap = makeCanopyMap(
+    178279,
+    "#3A572A",
+    ["#2E4620", "#4A6A34", "#5C7C40"],
+    ["#4C7338", "#5E8644", "#719851", "#85AA5F", "#9EBA72"],
+    "rgba(236,245,198,0.74)"
   );
 
   const foliageBump = reg(
@@ -448,14 +505,14 @@ export function createTownTextureAtlas(): TownTextureAtlas {
       1,
       false,
       (ctx, s, rand) => {
-        ctx.fillStyle = "#777777";
+        ctx.fillStyle = "#6E6E6E";
         ctx.fillRect(0, 0, s, s);
-        for (let i = 0; i < 2850; i++) {
+        for (let i = 0; i < 3000; i++) {
           const x = rand() * s;
           const y = rand() * s;
-          const rx = 2.4 + rand() * 5.2;
-          const ry = 1.3 + rand() * 2.5;
-          const value = 148 + Math.floor(rand() * 78);
+          const rx = 2.6 + rand() * 5.6;
+          const ry = 1.4 + rand() * 2.6;
+          const value = 138 + Math.floor(rand() * 92);
           ctx.fillStyle = `rgb(${value},${value},${value})`;
           ctx.beginPath();
           ctx.ellipse(x, y, rx, ry, rand() * Math.PI, 0, Math.PI * 2);
@@ -463,6 +520,65 @@ export function createTownTextureAtlas(): TownTextureAtlas {
         }
       },
       178249
+    )
+  );
+
+  // 7b. Furrowed Vertical Tree Bark + Bump
+  const barkSeed = 654321;
+  const barkMap = reg(
+    buildCanvasTex(
+      256,
+      2,
+      3,
+      true,
+      (ctx, s, rand) => {
+        ctx.fillStyle = "#4C3A2D";
+        ctx.fillRect(0, 0, s, s);
+        const ridgeTones = ["#3B2C22", "#594536", "#665140", "#2F221A", "#4F4033"];
+        for (let i = 0; i < 720; i++) {
+          const x = rand() * s;
+          const y = rand() * s;
+          const w = 1.4 + rand() * 3.8;
+          const h = 18 + rand() * 54;
+          ctx.fillStyle = ridgeTones[Math.floor(rand() * ridgeTones.length)];
+          ctx.globalAlpha = 0.45 + rand() * 0.4;
+          ctx.fillRect(x, y, w, h);
+          if (y + h > s) ctx.fillRect(x, y - s, w, h);
+        }
+        // Subtle mossy lichen flecks
+        for (let i = 0; i < 90; i++) {
+          ctx.fillStyle = "rgba(86, 108, 56, 0.24)";
+          ctx.beginPath();
+          ctx.ellipse(rand() * s, rand() * s, 2 + rand() * 4, 4 + rand() * 8, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+      },
+      barkSeed
+    )
+  );
+
+  const barkBump = reg(
+    buildCanvasTex(
+      256,
+      2,
+      3,
+      false,
+      (ctx, s, rand) => {
+        ctx.fillStyle = "#767676";
+        ctx.fillRect(0, 0, s, s);
+        for (let i = 0; i < 760; i++) {
+          const v = 50 + Math.floor(rand() * 165);
+          const x = rand() * s;
+          const y = rand() * s;
+          const w = 1.5 + rand() * 3.5;
+          const h = 18 + rand() * 54;
+          ctx.fillStyle = `rgb(${v},${v},${v})`;
+          ctx.fillRect(x, y, w, h);
+          if (y + h > s) ctx.fillRect(x, y - s, w, h);
+        }
+      },
+      barkSeed
     )
   );
 
@@ -505,7 +621,7 @@ export function createTownTextureAtlas(): TownTextureAtlas {
     )
   );
 
-  // 9. Window Panes / Glass
+  // 9. Window Panes / Reflective Architectural Glass
   const windowMap = reg(
     buildCanvasTex(
       256,
@@ -513,46 +629,116 @@ export function createTownTextureAtlas(): TownTextureAtlas {
       1,
       true,
       (ctx, s) => {
-        ctx.fillStyle = "#3E5B6E";
+        const grad = ctx.createLinearGradient(0, 0, s * 0.7, s);
+        grad.addColorStop(0, "#6695B2");
+        grad.addColorStop(0.48, "#3B627D");
+        grad.addColorStop(1, "#253D4F");
+        ctx.fillStyle = grad;
         ctx.fillRect(0, 0, s, s);
-        ctx.strokeStyle = "#EFE9DC";
-        ctx.lineWidth = 10;
-        ctx.strokeRect(5, 5, s - 10, s - 10);
-        ctx.lineWidth = 6;
+
+        // Subtle diagonal sky reflection highlight
+        ctx.fillStyle = "rgba(225, 244, 255, 0.16)";
         ctx.beginPath();
-        ctx.moveTo(s / 2, 8);
-        ctx.lineTo(s / 2, s - 8);
-        ctx.moveTo(8, s / 2);
-        ctx.lineTo(s - 8, s / 2);
+        ctx.moveTo(20, 20);
+        ctx.lineTo(s * 0.62, 20);
+        ctx.lineTo(s * 0.34, s - 20);
+        ctx.lineTo(20, s - 20);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.strokeStyle = "#3A434E";
+        ctx.lineWidth = 12;
+        ctx.strokeRect(6, 6, s - 12, s - 12);
+        ctx.strokeStyle = "#DCE4EA";
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.moveTo(s / 2, 10);
+        ctx.lineTo(s / 2, s - 10);
+        ctx.moveTo(10, s / 2);
+        ctx.lineTo(s - 10, s / 2);
         ctx.stroke();
       },
       919393
     )
   );
 
-  // 10. Solar Panels
+  // 10. Solar Panels (512px monocrystalline silicon cells with chamfered corners & busbars)
   const solarMap = reg(
     buildCanvasTex(
-      256,
+      512,
       1,
       1,
       true,
-      (ctx, s) => {
-        ctx.fillStyle = "#1E3A5F";
+      (ctx, s, rand) => {
+        // Dark anodized inner gasket & silicon substrate
+        ctx.fillStyle = "#161E29";
         ctx.fillRect(0, 0, s, s);
-        ctx.strokeStyle = "#67B3D9";
-        ctx.lineWidth = 2;
-        const step = s / 8;
-        for (let i = 0; i <= 8; i++) {
-          ctx.beginPath();
-          ctx.moveTo(i * step, 0);
-          ctx.lineTo(i * step, s);
-          ctx.stroke();
-          ctx.beginPath();
-          ctx.moveTo(0, i * step);
-          ctx.lineTo(s, i * step);
-          ctx.stroke();
+
+        const pad = 10;
+        const inner = s - pad * 2;
+        const cols = 6;
+        const rows = 10;
+        const cw = inner / cols;
+        const ch = inner / rows;
+        const gap = 2.6;
+        const chamfer = 6.2;
+
+        // Crisp silver-white Tedlar backsheet shows in inter-cell gaps & corner diamonds
+        ctx.fillStyle = "#8DA8C4";
+        ctx.fillRect(pad, pad, inner, inner);
+
+        // Draw individual monocrystalline wafers with subtle per-cell tone & chamfered corners
+        for (let r = 0; r < rows; r++) {
+          for (let c = 0; c < cols; c++) {
+            const x0 = pad + c * cw + gap * 0.5;
+            const y0 = pad + r * ch + gap * 0.5;
+            const w = cw - gap;
+            const h = ch - gap;
+
+            const shade = 0.92 + rand() * 0.16;
+            const rCol = Math.round(13 * shade);
+            const gCol = Math.round(29 * shade);
+            const bCol = Math.round(54 * shade);
+            ctx.fillStyle = `rgb(${rCol}, ${gCol}, ${bCol})`;
+
+            ctx.beginPath();
+            ctx.moveTo(x0 + chamfer, y0);
+            ctx.lineTo(x0 + w - chamfer, y0);
+            ctx.lineTo(x0 + w, y0 + chamfer);
+            ctx.lineTo(x0 + w, y0 + h - chamfer);
+            ctx.lineTo(x0 + w - chamfer, y0 + h);
+            ctx.lineTo(x0 + chamfer, y0 + h);
+            ctx.lineTo(x0, y0 + h - chamfer);
+            ctx.lineTo(x0, y0 + chamfer);
+            ctx.closePath();
+            ctx.fill();
+
+            // Subtle vertical twin silver busbars per wafer column
+            ctx.fillStyle = "rgba(168, 198, 228, 0.34)";
+            ctx.fillRect(x0 + w * 0.31, y0 + 1, 1.3, h - 2);
+            ctx.fillRect(x0 + w * 0.69, y0 + 1, 1.3, h - 2);
+
+            // Micro finger lines across each cell
+            ctx.fillStyle = "rgba(120, 160, 200, 0.14)";
+            for (let f = 1; f <= 3; f++) {
+              ctx.fillRect(x0 + 2, y0 + (h * f) / 4, w - 4, 0.8);
+            }
+          }
         }
+
+        // Subtle diagonal skylight sheen across tempered glass
+        const sheen = ctx.createLinearGradient(0, 0, s, s * 0.85);
+        sheen.addColorStop(0, "rgba(195, 232, 255, 0.14)");
+        sheen.addColorStop(0.35, "rgba(160, 210, 255, 0.04)");
+        sheen.addColorStop(0.7, "rgba(10, 20, 38, 0.02)");
+        sheen.addColorStop(1, "rgba(195, 232, 255, 0.08)");
+        ctx.fillStyle = sheen;
+        ctx.fillRect(pad, pad, inner, inner);
+
+        // Dark outer seal border
+        ctx.strokeStyle = "#1E2632";
+        ctx.lineWidth = pad;
+        ctx.strokeRect(pad * 0.5, pad * 0.5, s - pad, s - pad);
       },
       957689
     )
@@ -593,10 +779,17 @@ export function createTownTextureAtlas(): TownTextureAtlas {
     sidewalkBump,
     grassMap,
     grassBump,
+    outskirtsGrassMap,
+    outskirtsGrassBump,
     foliageLushMap,
     foliageOliveMap,
     foliageGoldMap,
+    foliageDeepMap,
+    foliageAutumnMap,
+    foliageOrnamentalMap,
     foliageBump,
+    barkMap,
+    barkBump,
     woodMap,
     woodBump,
     windowMap,

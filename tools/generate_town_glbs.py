@@ -1,6 +1,7 @@
 import os, json, math, struct, bpy, bmesh
 
-OUT_DIR = r"C:\Users\gourk\the-war-room\public\models"
+ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+OUT_DIR = os.path.join(ROOT_DIR, "public", "models")
 os.makedirs(OUT_DIR, exist_ok=True)
 
 

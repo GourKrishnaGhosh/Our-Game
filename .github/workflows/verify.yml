@@ -1,40 +1,35 @@
-name: Verify
+name: Verify Newleaf Combined Build
 
 on:
   push:
-    branches: [main]
+    branches:
+      - integration/newleaf-staging-combined
   pull_request:
-    branches: [main]
-
-permissions:
-  contents: read
-
-concurrency:
-  group: verify-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+    branches:
+      - integration/newleaf-staging-combined
 
 jobs:
-  quality:
-    name: Tests, lint, and production build
+  verify:
     runs-on: ubuntu-latest
+
     steps:
-      - name: Check out repository
+      - name: Checkout Code
         uses: actions/checkout@v4
 
-      - name: Set up Node.js
+      - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 20
           cache: npm
 
-      - name: Install locked dependencies
+      - name: Install Dependencies
         run: npm ci
 
-      - name: Run automated tests
-        run: npm run test
+      - name: Run Test Suite
+        run: npm test
 
-      - name: Run lint
+      - name: Run Linter
         run: npm run lint
 
-      - name: Build production bundle
+      - name: Production Build
         run: npm run build

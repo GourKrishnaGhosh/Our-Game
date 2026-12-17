@@ -1,320 +1,278 @@
-import { z } from "zod";
-import {
-  computeCityEconomySummary,
-  computeServicesFromGrid,
-  FACILITY_CATALOG,
-} from "./cityStore.ts";
 import type {
   CityRegionState,
   FacilityType,
-  TownPlannerRecommendation,
-  TownPlannerSnapshot,
-} from "../types/city.ts";
+  QuarterId,
+} from "../types/city";
 
-export const TOWN_PLANNER_FALLBACK_BANNER =
-  "AI unavailable — using built-in guidance.";
+export type CityGrade = "A+" | "A" | "B" | "C" | "D" | "F";
 
-export const TOWN_PLANNER_SUGGESTED_QUESTIONS: readonly string[] = [
-  "Why am I earning so little?",
-  "Which business should I build next?",
-  "Should I hire more workers?",
-  "How can I grow to the next Town Level?",
-];
+export interface PlannerActionItem {
+  id: string;
+  priority: "critical" | "high" | "medium" | "low";
+  category: "roads" | "utilities" | "services" | "zoning" | "economy";
+  title: string;
+  description: string;
+  suggestedFacility?: Exclude<FacilityType, "none">;
+  targetParcel?: { row: number; col: number };
+  targetQuarter?: QuarterId;
+}
 
-const FacilityCountsSchema = z
-  .object({
-    housing: z.number().int().min(0).max(144).optional(),
-    market: z.number().int().min(0).max(144).optional(),
-    clinic: z.number().int().min(0).max(144).optional(),
-    school: z.number().int().min(0).max(144).optional(),
-    water_plant: z.number().int().min(0).max(144).optional(),
-    solar_array: z.number().int().min(0).max(144).optional(),
-    park: z.number().int().min(0).max(144).optional(),
-    recycling: z.number().int().min(0).max(144).optional(),
-    workshop: z.number().int().min(0).max(144).optional(),
-    transit_hub: z.number().int().min(0).max(144).optional(),
-  })
-  .default({});
+export interface QuarterDiagnostic {
+  quarter: QuarterId;
+  quarterName: string;
+  totalParcels: number;
+  unlockedParcels: number;
+  builtParcels: number;
+  vacantParcels: number;
+  roadConnectedParcels: number;
+  status: "thriving" | "stable" | "needs_attention" | "critical";
+  keyIssue?: string;
+}
 
-export const TownPlannerSnapshotSchema = z.object({
-  regionId: z.enum(["sunlit_valley", "coastal_harbor", "alpine_hub", "arid_oasis"]),
-  regionName: z.string().min(1).max(60),
-  townLevel: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]),
-  dayCount: z.number().int().min(1).max(10_000),
-  money: z.number().min(-2_000).max(10_000_000),
-  incomePerSec: z.number().min(0).max(50_000),
-  expensesPerSec: z.number().min(0).max(50_000),
-  wagesPerSec: z.number().min(0).max(50_000),
-  netPerSec: z.number().min(-50_000).max(50_000),
-  residents: z.number().int().min(0).max(50_000),
-  housingCapacity: z.number().int().min(0).max(50_000),
-  employed: z.number().int().min(0).max(50_000),
-  jobsAvailable: z.number().int().min(0).max(50_000),
-  workerEfficiency: z.number().min(0).max(100),
-  hiredWorkers: z.number().int().min(0).max(5_000),
-  requiredWorkers: z.number().int().min(0).max(5_000),
-  requiredSkilledWorkers: z.number().int().min(0).max(5_000),
-  skilledWorkers: z.number().int().min(0).max(5_000),
-  waterSurplus: z.number().int().min(-2_000).max(5_000),
-  powerSurplus: z.number().int().min(-2_000).max(5_000),
-  greenery: z.number().min(0).max(100),
-  pollution: z.number().min(0).max(100),
-  publicHealth: z.number().min(0).max(100),
-  educationCoverage: z.number().min(0).max(100),
-  infrastructureLevel: z.number().int().min(0).max(4),
-  schoolsLevel: z.number().int().min(0).max(4),
-  transitLevel: z.number().int().min(0).max(4),
-  workersLevel: z.number().int().min(0).max(4),
-  weather: z.enum(["clear", "cloudy", "rain", "storm", "heatwave", "smog", "flooding"]),
-  damagedCount: z.number().int().min(0).max(144),
-  facilityCounts: FacilityCountsSchema,
-});
-
-export const TownPlannerAskBodySchema = z.object({
-  question: z.string().trim().min(2).max(260),
-  snapshot: TownPlannerSnapshotSchema,
-});
-
-export const GeminiPlannerPayloadSchema = z.object({
-  diagnosis: z.string().trim().min(12).max(420),
-  recommendations: z
-    .array(
-      z.object({
-        title: z.string().trim().min(4).max(70),
-        action: z.string().trim().min(8).max(220),
-        expectedBenefit: z.string().trim().min(4).max(140),
-        costEstimate: z.string().trim().min(2).max(80),
-        tradeOff: z.string().trim().min(4).max(160),
-      })
-    )
-    .min(1)
-    .max(3),
-});
-
-export function buildTownPlannerSnapshot(region: CityRegionState): TownPlannerSnapshot {
-  const economy = computeCityEconomySummary(region);
-  const services =
-    region.services ??
-    computeServicesFromGrid(
-      region.grid,
-      region.population.total,
-      region.upgrades.infrastructure
-    );
-  const wf = region.workforce;
-
-  const facilityCounts: Partial<Record<Exclude<FacilityType, "none">, number>> = {};
-  let damagedCount = 0;
-
-  for (const b of region.grid) {
-    if (!b.unlocked) continue;
-    if (b.damaged) damagedCount += 1;
-    if (b.facility !== "none") {
-      facilityCounts[b.facility] = (facilityCounts[b.facility] ?? 0) + 1;
-    }
-  }
-
-  return {
-    regionId: region.id,
-    regionName: region.name,
-    townLevel: region.tier,
-    dayCount: region.dayCount,
-    money: region.metrics.cash,
-    incomePerSec: economy.incomePerSec,
-    expensesPerSec: economy.expensesPerSec,
-    wagesPerSec: economy.wagesPerSec,
-    netPerSec: economy.netPerSec,
-    residents: region.population.total,
-    housingCapacity: region.population.housingCapacity,
-    employed: region.population.employed,
-    jobsAvailable: region.population.jobsAvailable,
-    workerEfficiency: wf?.workerEfficiency ?? 100,
-    hiredWorkers: region.hiredWorkers ?? 0,
-    requiredWorkers: wf?.requiredWorkers ?? 0,
-    requiredSkilledWorkers: wf?.requiredSkilledWorkers ?? 0,
-    skilledWorkers: wf?.skilledWorkers ?? 0,
-    waterSurplus: services.waterSupply - services.waterDemand,
-    powerSurplus: services.powerSupply - services.powerDemand,
-    greenery: region.environment.greenery,
-    pollution: region.environment.pollution,
-    publicHealth: region.environment.publicHealth,
-    educationCoverage: services.educationCoverage,
-    infrastructureLevel: region.upgrades.infrastructure,
-    schoolsLevel: region.upgrades.schools ?? 0,
-    transitLevel: region.upgrades.transit,
-    workersLevel: region.upgrades.workers,
-    weather: region.environment.weather,
-    damagedCount,
-    facilityCounts,
+export interface TownPlanReport {
+  cityGrade: CityGrade;
+  score: number; // 0..100
+  summary: string;
+  priorities: PlannerActionItem[];
+  quarterDiagnostics: QuarterDiagnostic[];
+  stats: {
+    housingSatisfaction: number;
+    jobBalanceRatio: number;
+    utilitySecurityScore: number;
+    roadConnectivityRate: number;
   };
 }
 
-export function generateBuiltInPlannerAdvice(
-  snapshot: TownPlannerSnapshot,
-  question: string
-): {
-  diagnosis: string;
-  recommendations: TownPlannerRecommendation[];
-} {
-  const q = question.toLowerCase();
-  const recommendations: TownPlannerRecommendation[] = [];
+const QUARTER_NAMES: Record<QuarterId, string> = {
+  civic_square: "Town Square",
+  commercial_nw: "NW Commercial",
+  residential_ne: "NE Residential",
+  waterfront_sw: "SW Parkland",
+  transit_se: "SE Transit & Craft",
+  outskirts: "Outskirts",
+};
 
-  const marketCount = snapshot.facilityCounts.market ?? 0;
-  const housingCount = snapshot.facilityCounts.housing ?? 0;
-  const workshopCount = snapshot.facilityCounts.workshop ?? 0;
-  const openHomes = Math.max(0, snapshot.housingCapacity - snapshot.residents);
-  const workerShortage =
-    snapshot.workerEfficiency < 92 ||
-    snapshot.skilledWorkers < snapshot.requiredSkilledWorkers;
+/**
+ * Analyzes the region's urban layout, utilities, roads, and services to generate
+ * an actionable diagnostic report.
+ */
+export function generateTownPlanReport(region: CityRegionState): TownPlanReport {
+  const priorities: PlannerActionItem[] = [];
 
-  if (snapshot.waterSurplus < 0 || snapshot.powerSurplus < 0) {
-    if (snapshot.powerSurplus < 0) {
-      recommendations.push({
-        title: "Build a Solar Microgrid",
-        action: `Your power balance is ${snapshot.powerSurplus}, cutting business income to 72%. Place a Solar Microgrid on an open plot.`,
-        expectedBenefit: "+55 Power supply · Removes brownout penalty",
-        costEstimate: `$${FACILITY_CATALOG.solar_array.cost}`,
-        tradeOff: "Uses 1 open plot and $0.5/sec upkeep.",
-      });
-    }
-    if (snapshot.waterSurplus < 0) {
-      recommendations.push({
-        title: "Add a Water Station",
-        action: `Your water balance is ${snapshot.waterSurplus}, stalling resident growth. Build a Water Station right away.`,
-        expectedBenefit: "+55 Water supply · Unlocks population move-ins",
-        costEstimate: `$${FACILITY_CATALOG.water_plant.cost}`,
-        tradeOff: "Requires 6 Power and $0.9/sec upkeep.",
-      });
-    }
-  }
+  // 1. Water & Power headroom
+  const waterHeadroom = region.services.waterSupply - region.services.waterDemand;
+  const powerHeadroom = region.services.powerSupply - region.services.powerDemand;
 
-  if (
-    q.includes("worker") ||
-    q.includes("hire") ||
-    q.includes("staff") ||
-    workerShortage
-  ) {
-    if (workerShortage) {
-      recommendations.push({
-        title: "Boost Staffing & Job Training",
-        action: `Staffing is at ${snapshot.workerEfficiency}% (${snapshot.skilledWorkers}/${snapshot.requiredSkilledWorkers} skilled), reducing business revenue. Hire +6 staff or upgrade Public Schools / Job Training.`,
-        expectedBenefit: "Lifts business & service output toward 100%",
-        costEstimate: "$140 hire · $260–$320 upgrade",
-        tradeOff: "Hired workers add +$0.9/sec ongoing wages per 6 staff.",
-      });
-    } else {
-      recommendations.push({
-        title: "Hold Off on Extra Hiring",
-        action: `Your town is already well staffed at ${snapshot.workerEfficiency}% (${snapshot.skilledWorkers}/${snapshot.requiredSkilledWorkers} skilled). Hiring extra idle workers only adds $${(0.9).toFixed(1)}/sec in wages.`,
-        expectedBenefit: "Avoids unnecessary payroll costs",
-        costEstimate: "$0 saved",
-        tradeOff: "Build another business or Housing Block before hiring more staff.",
-      });
-    }
-  }
-
-  if (
-    q.includes("earn") ||
-    q.includes("income") ||
-    q.includes("money") ||
-    q.includes("business") ||
-    q.includes("build next") ||
-    recommendations.length < 2
-  ) {
-    if (snapshot.damagedCount > 0) {
-      recommendations.push({
-        title: "Repair Damaged Buildings",
-        action: `${snapshot.damagedCount} building(s) are running at 50% speed due to damage. Click the flagged plots to repair them.`,
-        expectedBenefit: "Restores full per-second income immediately",
-        costEstimate: "$50–$90 per plot",
-        tradeOff: "Small upfront repair cost pays back quickly.",
-      });
-    }
-
-    if (marketCount * 42 > snapshot.residents + 18 || openHomes < 10) {
-      recommendations.push({
-        title: "Expand Homes for More Customers",
-        action: `You have ${snapshot.residents} residents across ${housingCount} housing blocks (${openHomes} open beds). Adding a Housing Block brings new families who lift shop customer demand.`,
-        expectedBenefit: "+26 homes · Steady tax & higher market demand",
-        costEstimate: `$${FACILITY_CATALOG.housing.cost}`,
-        tradeOff: "Uses 4 Water, 5 Power, and 2 staff.",
-      });
-    } else if (snapshot.pollution < 55 && workshopCount < 3) {
-      recommendations.push({
-        title: "Open a Craft Workshop or Local Market",
-        action: `A Local Market (+$${round1Str(FACILITY_CATALOG.market.dailyRevenue / 20)}/s gross) or Craft Workshop (+$${round1Str(FACILITY_CATALOG.workshop.dailyRevenue / 20)}/s gross) directly raises town earnings per second.`,
-        expectedBenefit: "+$1.7/s to +$2.3/s net cash flow",
-        costEstimate: `$${FACILITY_CATALOG.market.cost}–$${FACILITY_CATALOG.workshop.cost}`,
-        tradeOff: "Workshops add pollution and need 14 workers; Markets rely on customer population.",
-      });
-    }
-  }
-
-  if (
-    (q.includes("level") || q.includes("expand") || q.includes("unlock")) &&
-    recommendations.length < 3
-  ) {
-    recommendations.push({
-      title: "Upgrade Town Utilities for Level 2–3 Buildings",
-      action:
-        snapshot.infrastructureLevel < 2
-          ? `Upgrade Town Utilities (currently L${snapshot.infrastructureLevel}/4) to unlock Level 2 and Level 3 commercial & residential expansions.`
-          : `Build more parks, clinics, or upgraded shops so Reputation and stability climb toward the next Town Level.`,
-      expectedBenefit: "Unlocks higher-earning Level 2–3 buildings & outer plots",
-      costEstimate: `$${320 + snapshot.infrastructureLevel * 280}`,
-      tradeOff: "Adds modest utility upkeep while unlocking high-yield upgrades.",
+  if (waterHeadroom < 0) {
+    const vacantPlot = region.grid.find(
+      (b) => b.unlocked && b.facility === "none" && b.quarter !== "civic_square"
+    );
+    priorities.push({
+      id: "util_water_critical",
+      priority: "critical",
+      category: "utilities",
+      title: "Municipal Water Deficit",
+      description: `Water demand (${region.services.waterDemand}) exceeds pumping capacity (${region.services.waterSupply}). Construct a Water Plant to prevent contamination and illness.`,
+      suggestedFacility: "water_plant",
+      targetParcel: vacantPlot ? { row: vacantPlot.row, col: vacantPlot.col } : undefined,
     });
   }
 
-  if (snapshot.pollution >= 48 && recommendations.length < 3) {
-    recommendations.push({
-      title: "Add a Green Park or Waste & Recycling",
-      action: `Pollution is at ${snapshot.pollution}%. Adding a Green Park or Recycling yard protects Public Health (${snapshot.publicHealth}%) and keeps residents moving in.`,
-      expectedBenefit: "-5% to -9% pollution · Higher health & trust",
-      costEstimate: `$${FACILITY_CATALOG.park.cost}–$${FACILITY_CATALOG.recycling.cost}`,
-      tradeOff: "Parks cost upkeep instead of direct cash revenue.",
+  if (powerHeadroom < 0) {
+    const vacantPlot = region.grid.find(
+      (b) => b.unlocked && b.facility === "none" && b.quarter !== "civic_square"
+    );
+    priorities.push({
+      id: "util_power_critical",
+      priority: "critical",
+      category: "utilities",
+      title: "Electrical Grid Brownout",
+      description: `Power demand (${region.services.powerDemand}) exceeds generation (${region.services.powerSupply}). Build a Solar Array to energize idle buildings.`,
+      suggestedFacility: "solar_array",
+      targetParcel: vacantPlot ? { row: vacantPlot.row, col: vacantPlot.col } : undefined,
     });
   }
 
-  const trimmed = recommendations.slice(0, 3);
-  if (trimmed.length === 0) {
-    trimmed.push({
-      title: "Build a Local Market",
-      action:
-        "Add a Local Market near Maple Homes to turn resident foot traffic into steady per-second revenue.",
-      expectedBenefit: "+$1.7/sec net income · +14 jobs",
-      costEstimate: `$${FACILITY_CATALOG.market.cost}`,
-      tradeOff: "Needs 8 workers, 3 Water, and 5 Power.",
+  // 2. Road Connectivity
+  const disconnectedBuilt = region.roadNetwork?.disconnectedRoadBuildings ?? 0;
+  if (disconnectedBuilt > 0) {
+    const unservedBlock = region.grid.find(
+      (b) => b.unlocked && b.facility !== "none" && b.facility !== "park"
+    );
+    priorities.push({
+      id: "road_disconnected_buildings",
+      priority: "high",
+      category: "roads",
+      title: "Parcels Lacking Street Connections",
+      description: `${disconnectedBuilt} built facility parcels cannot access the road network, preventing service vehicle and worker transit.`,
+      targetParcel: unservedBlock ? { row: unservedBlock.row, col: unservedBlock.col } : undefined,
     });
   }
 
-  const netLabel =
-    snapshot.netPerSec >= 0
-      ? `+$${snapshot.netPerSec.toFixed(1)}/sec`
-      : `-$${Math.abs(snapshot.netPerSec).toFixed(1)}/sec`;
+  // 3. Healthcare & Education
+  if (region.services.healthcareCoverage < 70) {
+    const nePlot = region.grid.find(
+      (b) => b.quarter === "residential_ne" && b.facility === "none" && b.unlocked
+    );
+    priorities.push({
+      id: "service_healthcare_low",
+      priority: "high",
+      category: "services",
+      title: "Healthcare Shortage",
+      description: `Healthcare coverage is at ${Math.round(region.services.healthcareCoverage)}%. Residents require an accessible Clinic to reduce sickness and raise life expectancy.`,
+      suggestedFacility: "clinic",
+      targetParcel: nePlot ? { row: nePlot.row, col: nePlot.col } : undefined,
+      targetQuarter: "residential_ne",
+    });
+  }
 
-  const diagnosisParts: string[] = [
-    `${snapshot.regionName} (Level ${snapshot.townLevel}) is earning $${snapshot.incomePerSec.toFixed(1)}/sec against $${snapshot.expensesPerSec.toFixed(1)}/sec in upkeep & wages (net ${netLabel}).`,
+  if (region.services.educationCoverage < 70) {
+    const plot = region.grid.find(
+      (b) => b.unlocked && b.facility === "none" && b.quarter !== "civic_square"
+    );
+    priorities.push({
+      id: "service_education_low",
+      priority: "medium",
+      category: "services",
+      title: "Education & Skilled Workforce Gap",
+      description: `Education coverage is at ${Math.round(region.services.educationCoverage)}%. Build a School campus to train citizens for advanced commercial and transit positions.`,
+      suggestedFacility: "school",
+      targetParcel: plot ? { row: plot.row, col: plot.col } : undefined,
+    });
+  }
+
+  // 4. Housing vs Jobs Balance
+  const pop = region.population.total;
+  const capacity = region.population.housingCapacity;
+  if (pop >= capacity * 0.95 && capacity > 0) {
+    const resPlot = region.grid.find(
+      (b) => b.unlocked && b.facility === "none" && b.quarter !== "civic_square"
+    );
+    priorities.push({
+      id: "zoning_housing_shortage",
+      priority: "high",
+      category: "zoning",
+      title: "Severe Housing Shortage",
+      description: `Residential occupancy is at ${Math.round((pop / capacity) * 100)}%. Build residential neighborhoods to accommodate newcomers and grow your tax base.`,
+      suggestedFacility: "housing",
+      targetParcel: resPlot ? { row: resPlot.row, col: resPlot.col } : undefined,
+      targetQuarter: "residential_ne",
+    });
+  }
+
+  // 5. Aviation & Long-range Economy
+  const hasAirport = region.grid.some((b) => b.facility === "airport");
+  if (!hasAirport && region.tier >= 2 && region.metrics.cash >= 1500) {
+    priorities.push({
+      id: "infra_airport_opportunity",
+      priority: "low",
+      category: "economy",
+      title: "Aviation Infrastructure Opportunity",
+      description: "Establishing a Regional Airport will initiate passenger air traffic, expand tourism revenue, and create high-wage aviation careers.",
+    });
+  }
+
+  // Compute Diagnostics per Quarter
+  const quarters: QuarterId[] = [
+    "civic_square",
+    "residential_ne",
+    "commercial_nw",
+    "waterfront_sw",
+    "transit_se",
+    "outskirts",
   ];
-  if (snapshot.waterSurplus < 0 || snapshot.powerSurplus < 0) {
-    diagnosisParts.push(
-      `Utility shortfall (Water ${snapshot.waterSurplus}, Power ${snapshot.powerSurplus}) is actively throttling town growth and earnings.`
-    );
-  } else if (workerShortage) {
-    diagnosisParts.push(
-      `Business staffing is ${snapshot.workerEfficiency}% (${snapshot.skilledWorkers}/${snapshot.requiredSkilledWorkers} skilled), holding back shop output.`
-    );
-  } else {
-    diagnosisParts.push(
-      `${snapshot.residents}/${snapshot.housingCapacity} homes are occupied with ${snapshot.workerEfficiency}% staffing efficiency.`
-    );
+
+  const quarterDiagnostics: QuarterDiagnostic[] = quarters.map((qid) => {
+    const blocks = region.grid.filter((b) => b.quarter === qid);
+    const unlocked = blocks.filter((b) => b.unlocked);
+    const built = unlocked.filter((b) => b.facility !== "none");
+    const vacant = unlocked.filter((b) => b.facility === "none");
+
+    let status: QuarterDiagnostic["status"] = "stable";
+    let keyIssue: string | undefined;
+
+    if (unlocked.length === 0) {
+      status = "stable";
+      keyIssue = "Locked territory awaiting city tier expansion.";
+    } else if (built.length === 0 && qid !== "civic_square") {
+      status = "needs_attention";
+      keyIssue = "Vacant plots ready for zoning and construction.";
+    } else if (powerHeadroom < 0 || waterHeadroom < 0) {
+      status = "needs_attention";
+      keyIssue = "Strained municipal utility delivery.";
+    } else {
+      status = "thriving";
+      keyIssue = "Infrastructure and zoning operating smoothly.";
+    }
+
+    return {
+      quarter: qid,
+      quarterName: QUARTER_NAMES[qid],
+      totalParcels: blocks.length,
+      unlockedParcels: unlocked.length,
+      builtParcels: built.length,
+      vacantParcels: vacant.length,
+      roadConnectedParcels: built.length,
+      status,
+      keyIssue,
+    };
+  });
+
+  // Calculate overall score (0..100)
+  let score = 75;
+  if (waterHeadroom < 0) score -= 25;
+  if (powerHeadroom < 0) score -= 25;
+  if (disconnectedBuilt > 0) score -= Math.min(15, disconnectedBuilt * 5);
+  if (region.services.healthcareCoverage < 60) score -= 10;
+  if (region.services.educationCoverage < 60) score -= 10;
+  if (region.environment.pollution > 45) score -= 10;
+  if (region.metrics.cash < 0) score -= 15;
+  if (region.population.satisfaction >= 80) score += 10;
+  if (region.roadNetwork && region.roadNetwork.connectedSegments >= 16) score += 10;
+  score = Math.max(10, Math.min(100, score));
+
+  let cityGrade: CityGrade = "B";
+  if (score >= 93) cityGrade = "A+";
+  else if (score >= 85) cityGrade = "A";
+  else if (score >= 70) cityGrade = "B";
+  else if (score >= 55) cityGrade = "C";
+  else if (score >= 40) cityGrade = "D";
+  else cityGrade = "F";
+
+  let summary = "The city is progressing steadily with balanced development.";
+  if (score >= 90) {
+    summary = "Outstanding municipal management! Infrastructure, roads, and civic utilities are running at peak performance.";
+  } else if (priorities.length > 0 && priorities[0].priority === "critical") {
+    summary = `Urgent intervention needed: ${priorities[0].title}. Address immediate shortages to prevent civil unrest and service breakdown.`;
+  } else if (priorities.length > 0) {
+    summary = `Key opportunity: ${priorities[0].title}. Improving this area will boost citizen satisfaction and city growth.`;
   }
 
-  return {
-    diagnosis: diagnosisParts.join(" "),
-    recommendations: trimmed,
-  };
-}
+  const jobsBalance =
+    region.population.jobsAvailable > 0
+      ? Number((region.population.employed / region.population.jobsAvailable).toFixed(2))
+      : 1.0;
 
-function round1Str(n: number): string {
-  return (Math.round(n * 10) / 10).toFixed(1);
+  const roadConnRate =
+    region.roadNetwork && region.roadNetwork.totalSegments > 0
+      ? Math.round(
+          (region.roadNetwork.connectedSegments / region.roadNetwork.totalSegments) * 100
+        )
+      : 100;
+
+  return {
+    cityGrade,
+    score,
+    summary,
+    priorities,
+    quarterDiagnostics,
+    stats: {
+      housingSatisfaction: Math.round(region.population.satisfaction),
+      jobBalanceRatio: jobsBalance,
+      utilitySecurityScore: Math.round(
+        (region.environment.waterSecurity + region.environment.energySecurity) / 2
+      ),
+      roadConnectivityRate: roadConnRate,
+    },
+  };
 }

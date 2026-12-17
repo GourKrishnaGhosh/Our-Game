@@ -1,5 +1,4 @@
 export type CityTier = 1 | 2 | 3 | 4;
-export type TownPresetTierId = 1 | 2 | 3 | 4;
 
 export type RegionId =
   | "sunlit_valley"
@@ -15,7 +14,15 @@ export type QuarterId =
   | "transit_se"
   | "outskirts";
 
-export type UpgradeCategory = "infrastructure" | "transit" | "workers" | "schools";
+export type FactionId = "guild" | "commons" | "directorate";
+
+export type ResistanceKind =
+  | "none"
+  | "construction_strike"
+  | "plaza_protest"
+  | "maintenance_decay";
+
+export type UpgradeCategory = "infrastructure" | "transit" | "workers";
 
 export type WeatherType =
   | "clear"
@@ -38,8 +45,15 @@ export type FacilityType =
   | "recycling"
   | "workshop"
   | "transit_hub"
-  | "road"
   | "airport";
+
+export interface AirportFootprint {
+  anchorRow: number;
+  anchorCol: number;
+  spanRows: number;
+  spanCols: number;
+  rotationQuarter: 0 | 1 | 2 | 3;
+}
 
 export type FacilityCategory = "civic" | "utilities" | "economy" | "housing";
 
@@ -83,6 +97,15 @@ export interface CityServicesState {
   powerDemand: number;
 }
 
+export interface FactionStanding {
+  id: FactionId;
+  name: string;
+  role: string;
+  loyalty: number;
+  resistance: ResistanceKind;
+  grievance: string;
+}
+
 export type BuildingLevel = 1 | 2 | 3;
 
 export interface WorkforceState {
@@ -107,18 +130,23 @@ export interface TransitState {
   tierLabel: string;
 }
 
+export interface CouncilTurnRecord {
+  role: "governor" | "director";
+  focusAdvisor?: FactionId | "all";
+  message: string;
+  day: number;
+}
+
 export type RoadCategory = "local" | "collector" | "boulevard" | "transit";
 
 export interface RoadSegmentRecord {
   id: string;
   orientation: "h" | "v";
+  /** Grid line index 0..12. For 'h', row line index; for 'v', column line index. */
   line: number;
+  /** Edge span index 0..11 along the perpendicular axis. */
   pos: number;
   category: RoadCategory;
-  hasTramTrack?: boolean;
-  hasProtest?: boolean;
-  monumentId?: string;
-  isStarter?: boolean;
 }
 
 export interface RoadNetworkSummary {
@@ -129,31 +157,10 @@ export interface RoadNetworkSummary {
   tJunctionCount: number;
   fourWayCount: number;
   transitCorridorSegments: number;
-  totalCapacity: number;
-  connectedCapacity: number;
-  transitBonus: number;
   dailyRoadUpkeep: number;
   connectedBuiltBuildings: number;
   unconnectedBuiltBuildings: number;
   disconnectedRoadBuildings: number;
-}
-
-export interface AirportFootprint {
-  anchorRow: number;
-  anchorCol: number;
-  spanRows: number;
-  spanCols: number;
-  rotationQuarter: 0 | 1 | 2 | 3;
-}
-
-export interface AviationSummary {
-  airportCount: number;
-  regionalCount: number;
-  internationalCount: number;
-  activeAircraft: number;
-  activeHelicopters: number;
-  dailyAviationRevenue: number;
-  passengerCapacity: number;
 }
 
 export interface CityBlock {
@@ -170,7 +177,7 @@ export interface CityBlock {
   hasSolarRoof: boolean;
   hasBusLane: boolean;
   hasTramTrack: boolean;
-  damaged?: boolean;
+  hasProtest: boolean;
   monumentId?: string;
   airportFootprint?: AirportFootprint;
 }
@@ -183,7 +190,9 @@ export type MissionCategory =
   | "water"
   | "energy"
   | "transit"
-  | "economy";
+  | "economy"
+  | "governance"
+  | "crisis";
 
 export type MissionConditionType =
   | "build_facility"
@@ -209,16 +218,52 @@ export interface MissionState {
   category: MissionCategory;
   summary: string;
   context: string;
+  sourceQuestion?: string;
   objective: MissionObjective;
   targetRow?: number;
   targetCol?: number;
   rewardMetrics: Partial<CoreMetrics>;
   rewardEnv: Partial<Omit<EnvironmentState, "weather">>;
+  rewardFactions: Partial<Record<FactionId, number>>;
   penaltyMetrics: Partial<CoreMetrics>;
+  penaltyFactions: Partial<Record<FactionId, number>>;
   startDay: number;
   deadlineDay: number;
   status: "active" | "completed" | "failed";
+  followUpTopic?: string;
 }
+
+export type WorldCommand =
+  | { type: "ADJUST_METRICS"; delta: Partial<CoreMetrics> }
+  | { type: "ADJUST_ENVIRONMENT"; delta: Partial<Omit<EnvironmentState, "weather">> }
+  | { type: "ADJUST_FACTIONS"; delta: Partial<Record<FactionId, number>> }
+  | { type: "SET_WEATHER"; weather: WeatherType }
+  | {
+      type: "START_MISSION";
+      mission: Omit<MissionState, "id" | "startDay" | "deadlineDay" | "status"> & {
+        durationDays: number;
+      };
+    }
+  | {
+      type: "CONSTRUCT_FACILITY";
+      facility: FacilityType;
+      row?: number;
+      col?: number;
+      quarter?: QuarterId;
+      cost?: number;
+    }
+  | {
+      type: "UPGRADE_FACILITY";
+      row: number;
+      col: number;
+    }
+  | {
+      type: "ERECT_MONUMENT";
+      title: string;
+      inscription: string;
+      row?: number;
+      col?: number;
+    };
 
 export interface ChronicleEntry {
   id: string;
@@ -226,18 +271,18 @@ export interface ChronicleEntry {
   timestamp: number;
   regionId: RegionId;
   kind:
-    | "construction"
+    | "decree"
     | "mission_completed"
     | "mission_failed"
-    | "request_completed"
-    | "level_up"
-    | "grant"
+    | "construction"
     | "environment"
     | "day_summary";
-  title: string;
-  summary: string;
-  detail?: string;
-  cashDelta?: number;
+  question: string;
+  chosenStance: string;
+  advisorPushback: string;
+  consequenceSummary: string;
+  pillarDelta: Partial<CoreMetrics>;
+  factionDelta: Partial<Record<FactionId, number>>;
   erectedMonument?: {
     id: string;
     title: string;
@@ -259,11 +304,40 @@ export interface CivicContract {
   completed: boolean;
 }
 
+export interface CommunityRequest {
+  id: string;
+  title: string;
+  quarter: QuarterId;
+  category:
+    | "housing"
+    | "parks"
+    | "health"
+    | "education"
+    | "cleanliness"
+    | "transit"
+    | "power"
+    | "roads";
+  requesterGroup: string;
+  description: string;
+  targetDescription: string;
+  cashReward: number;
+  reputationReward: number;
+  satisfactionBonus: number;
+  completed: boolean;
+  claimed: boolean;
+  targetParcel?: { row: number; col: number };
+}
+
+export interface DailyQuotaState {
+  dateKey: string;
+  questionsUsed: number;
+  maxQuestionsPerDay: number;
+}
+
 export interface DistrictUpgrades {
   infrastructure: number;
   transit: number;
   workers: number;
-  schools?: number;
 }
 
 export interface CityRegionState {
@@ -279,210 +353,42 @@ export interface CityRegionState {
   services: CityServicesState;
   workforce: WorkforceState;
   transit: TransitState;
+  factions: Record<FactionId, FactionStanding>;
   upgrades: DistrictUpgrades;
-  hiredWorkers?: number;
-  extraVehicles?: number;
+  grid: CityBlock[];
   roads?: RoadSegmentRecord[];
   roadNetwork?: RoadNetworkSummary;
   aviation?: AviationSummary;
-  grid: CityBlock[];
   missions: MissionState[];
   contracts: CivicContract[];
+  communityRequests?: CommunityRequest[];
   chronicle: ChronicleEntry[];
-  simSeed: number;
-  simDayProgress?: number;
-  cashAccumulator?: number;
+  councilHistory?: CouncilTurnRecord[];
 }
 
-export type SimSpeed = 0 | 1 | 2;
-
-export interface CityEconomySummary {
-  dailyRevenue: number;
-  dailyUpkeep: number;
-  netDailyIncome: number;
-  incomePerSec: number;
-  expensesPerSec: number;
-  wagesPerSec: number;
-  upkeepPerSec: number;
-  netPerSec: number;
-  economicHealthPct: number;
-  employmentPct: number;
-  payrollUpkeep: number;
-  transitNet: number;
+export interface AviationSummary {
+  airportCount: number;
+  regionalCount: number;
+  internationalCount: number;
+  activeAircraft: number;
+  activeHelicopters: number;
+  dailyAviationRevenue: number;
+  passengerCapacity: number;
 }
 
-export type WeatherImpactPolarity = "good" | "neutral" | "bad";
-
-export interface WeatherCatalogEntry {
-  id: WeatherType;
-  label: string;
-  polarity: WeatherImpactPolarity;
-  summary: string;
-  effectsLabel: string;
-  trafficSpeedMult: number;
-  pedestrianSpeedMult: number;
-}
-
-export interface MayorProfile {
+export interface GovernorProfile {
   name: string;
   title: string;
+  principle: "people_first" | "pragmatic_strategist" | "relentless_innovator";
   createdAt: number;
 }
 
-// ============================================================================
-// Community Requests (Gemini + Deterministic Validation)
-// ============================================================================
-
-export type CommunityRequestObjectiveType =
-  | "build_facility"
-  | "upgrade_facility"
-  | "reach_residents"
-  | "reach_daily_income"
-  | "reach_homes_available"
-  | "upgrade_infrastructure"
-  | "upgrade_schools"
-  | "reach_greenery"
-  | "resolve_utility_shortage";
-
-export type CommunityRequestSource = "gemini" | "built_in";
-
-export interface CommunityRequest {
-  id: string;
-  residentName: string;
-  residentRole: string;
-  title: string;
-  story: string;
-  reason: string;
-  objectiveType: CommunityRequestObjectiveType;
-  facility?: Exclude<FacilityType, "none" | "airport">;
-  targetValue: number;
-  rewardCash: number;
-  source: CommunityRequestSource;
-  createdDay: number;
-  status: "active" | "completed";
-  completedDay?: number;
-}
-
-export interface CommunityRequestState {
-  active: CommunityRequest[];
-  completed: CommunityRequest[];
-  completedIds: string[];
-  lastGeneratedAt: number;
-  lastSource: CommunityRequestSource;
-  aiConfigured: boolean;
-  fallbackReason?: string;
-}
-
-export interface BoundedTownSnapshot {
-  regionId: RegionId;
-  regionName: string;
-  townLevel: CityTier;
-  dayCount: number;
-  money: number;
-  dailyIncome: number;
-  residents: number;
-  housingCapacity: number;
-  homesAvailable: number;
-  waterSurplus: number;
-  powerSurplus: number;
-  greenery: number;
-  pollution: number;
-  publicHealth: number;
-  educationCoverage: number;
-  workerEfficiency: number;
-  infrastructureLevel: number;
-  schoolsLevel: number;
-  facilityCounts: Partial<Record<Exclude<FacilityType, "none">, number>>;
-  upgradedBuildingsCount: number;
-  activeRequestTitles: string[];
-  completedRequestIds: string[];
-}
-
-export interface CommunityRequestsStatusResponse {
-  ok: boolean;
-  aiConfigured: boolean;
-  model: string;
-  cooldownSec: number;
-}
-
-export interface CommunityRequestsGenerateResponse {
-  ok: boolean;
-  source: CommunityRequestSource;
-  aiConfigured: boolean;
-  fallbackReason?: string;
-  requests: CommunityRequest[];
-  retryAfterSec?: number;
-  error?: string;
-}
-
-export type TownPlannerSource = "gemini" | "built_in";
-
-export interface TownPlannerSnapshot {
-  regionId: RegionId;
-  regionName: string;
-  townLevel: CityTier;
-  dayCount: number;
-  money: number;
-  incomePerSec: number;
-  expensesPerSec: number;
-  wagesPerSec: number;
-  netPerSec: number;
-  residents: number;
-  housingCapacity: number;
-  employed: number;
-  jobsAvailable: number;
-  workerEfficiency: number;
-  hiredWorkers: number;
-  requiredWorkers: number;
-  requiredSkilledWorkers: number;
-  skilledWorkers: number;
-  waterSurplus: number;
-  powerSurplus: number;
-  greenery: number;
-  pollution: number;
-  publicHealth: number;
-  educationCoverage: number;
-  infrastructureLevel: number;
-  schoolsLevel: number;
-  transitLevel: number;
-  workersLevel: number;
-  weather: WeatherType;
-  damagedCount: number;
-  facilityCounts: Partial<Record<Exclude<FacilityType, "none">, number>>;
-}
-
-export interface TownPlannerRecommendation {
-  title: string;
-  action: string;
-  expectedBenefit: string;
-  costEstimate: string;
-  tradeOff: string;
-}
-
-export interface TownPlannerStatusResponse {
-  ok: boolean;
-  aiConfigured: boolean;
-  model: string;
-  cooldownSec: number;
-}
-
-export interface TownPlannerAskResponse {
-  ok: boolean;
-  source: TownPlannerSource;
-  aiConfigured: boolean;
-  fallbackBanner?: string;
-  diagnosis: string;
-  recommendations: TownPlannerRecommendation[];
-  retryAfterSec?: number;
-  error?: string;
-}
-
 export interface LivingRealmSave {
-  version: 4;
+  version: 2;
   activeRegionId: RegionId;
-  governor: MayorProfile;
-  showcaseMode: boolean;
+  governor: GovernorProfile;
+  quota: DailyQuotaState;
+  judgeDemoMode: boolean;
   regions: Record<RegionId, CityRegionState>;
-  requests: CommunityRequestState;
   lastSavedAt: number;
 }

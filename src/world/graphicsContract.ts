@@ -42,6 +42,14 @@ function buildBuildingContract(
 
     const opReport = getFacilityOperationalReport(region, block);
 
+    const isAirport = block.facility === "airport";
+    const fp = block.airportFootprint;
+    const isAirportAnchor =
+      !isAirport || !fp || (fp.anchorRow === block.row && fp.anchorCol === block.col);
+    const rotY = isAirport && fp
+      ? fp.rotationQuarter * (Math.PI / 2)
+      : ((block.row + block.col) % 4) * (Math.PI / 2);
+
     const assetId = isPlaza
       ? block.monumentId
         ? "civic.plaza.monument"
@@ -49,10 +57,11 @@ function buildBuildingContract(
       : !block.unlocked
         ? "parcel.locked"
         : isBuilt
-          ? `facility.${block.facility}.l${level}`
+          ? isAirport && !isAirportAnchor
+            ? `facility.airport.l${level}.footprint`
+            : `facility.${block.facility}.l${level}`
           : "parcel.vacant";
 
-    const damaged = Boolean(block.damaged);
     return {
       instanceId,
       parcelId,
@@ -61,13 +70,11 @@ function buildBuildingContract(
       quarter: block.quarter,
       facilityType: block.facility,
       position: { x, y: isBuilt ? 0.05 : 0, z },
-      rotationY: ((block.row + block.col) % 4) * (Math.PI / 2),
+      rotationY: rotY,
       currentLevel: level,
       constructionStatus,
       operationalStatus: opReport.operationalStatus,
       efficiencyPct: opReport.efficiencyPct,
-      damaged,
-      buildingCondition: damaged ? "damaged" : "healthy",
       hasSolarRoof: block.hasSolarRoof,
       monumentId: block.monumentId,
       assetId,
@@ -94,6 +101,7 @@ function buildVehicleContracts(region: CityRegionState): GraphicsVehicleEntity[]
   const powerDeficit = services.powerSupply < services.powerDemand;
 
   const w = region.environment.weather;
+  const protestActive = region.factions.commons.resistance === "plaza_protest";
 
   const baseSpecs: Array<{
     kind: "pickup" | "scooter" | "bus" | "tram";
@@ -118,7 +126,7 @@ function buildVehicleContracts(region: CityRegionState): GraphicsVehicleEntity[]
     { kind: "tram", axis: "x", laneCoord: laneOffset, direction: -1, speed: 16.5, minTransitLevel: 4, corridor: "boulevard", startPos: 42, capacity: 76 },
   ];
 
-  const unlockedBase = baseSpecs.filter((spec) => {
+  const activeSpecs = baseSpecs.filter((spec) => {
     if (spec.minTier && region.tier < spec.minTier) return false;
     return (
       spec.minTransitLevel === 0 ||
@@ -127,56 +135,15 @@ function buildVehicleContracts(region: CityRegionState): GraphicsVehicleEntity[]
     );
   });
 
-  const targetFleetCount = Math.min(24, Math.max(unlockedBase.length, region.transit?.fleetVehicles ?? unlockedBase.length));
-  const extraCorridors: Array<{
-    kind: "bus";
-    axis: "x" | "z";
-    laneCoord: number;
-    direction: 1 | -1;
-    speed: number;
-    corridor: "boulevard" | "collector";
-    capacity: number;
-  }> = [
-    { kind: "bus", axis: "z", laneCoord: -laneOffset - 1.35, direction: -1, speed: 12.5, corridor: "boulevard", capacity: 28 },
-    { kind: "bus", axis: "x", laneCoord: -laneOffset + 1.45, direction: 1, speed: 12.2, corridor: "boulevard", capacity: 28 },
-    { kind: "bus", axis: "x", laneCoord: laneOffset + 1.45, direction: 1, speed: 12.8, corridor: "boulevard", capacity: 28 },
-    { kind: "bus", axis: "z", laneCoord: laneOffset - 1.45, direction: -1, speed: 12.5, corridor: "boulevard", capacity: 28 },
-    ...(region.tier >= 2
-      ? [
-          { kind: "bus" as const, axis: "z" as const, laneCoord: collectorOffset - 1.15, direction: -1 as const, speed: 12.4, corridor: "collector" as const, capacity: 28 },
-          { kind: "bus" as const, axis: "x" as const, laneCoord: collectorOffset + 1.15, direction: 1 as const, speed: 12.4, corridor: "collector" as const, capacity: 28 },
-        ]
-      : []),
-  ];
-
-  const activeSpecs: typeof baseSpecs = [...unlockedBase];
-  let extraIdx = 0;
-  while (activeSpecs.length < targetFleetCount) {
-    const template = extraCorridors[extraIdx % extraCorridors.length];
-    const lapRing = Math.floor(extraIdx / extraCorridors.length) + 1;
-    const laneMatches = activeSpecs.filter(
-      (s) =>
-        s.axis === template.axis &&
-        Math.abs(s.laneCoord - template.laneCoord) < 0.05 &&
-        s.direction === template.direction
-    ).length;
-    const span = Math.max(40, roadExtent * 1.6);
-    const startPos = -span * 0.45 + ((laneMatches * 29 + lapRing * 17) % Math.round(span * 0.9));
-    activeSpecs.push({
-      ...template,
-      minTransitLevel: 0,
-      startPos,
-    });
-    extraIdx++;
-  }
-
   return activeSpecs.map((spec, idx) => {
     const operationalState: GraphicsVehicleEntity["operationalState"] =
       spec.kind === "tram" && powerDeficit
         ? "paused_brownout"
-        : w === "storm" || w === "flooding" || w === "rain"
-          ? "delayed_weather"
-          : "active";
+        : protestActive
+          ? "delayed_protest"
+          : w === "storm" || w === "flooding" || w === "rain"
+            ? "delayed_weather"
+            : "active";
 
     return {
       instanceId: `${region.id}:vehicle:${idx}`,
@@ -212,6 +179,7 @@ function buildCitizenContracts(
   const wf = region.workforce;
   const skilledShare =
     wf && wf.totalWorkers > 0 ? wf.skilledWorkers / wf.totalWorkers : 0.3;
+  const protestActive = region.factions.commons.resistance === "plaza_protest";
   const severeWeather =
     region.environment.weather === "storm" ||
     region.environment.weather === "flooding";
@@ -220,8 +188,10 @@ function buildCitizenContracts(
   for (let i = 0; i < targetCount; i++) {
     const pathIndex = i % 4;
     const isSkilled = i / Math.max(1, targetCount) < skilledShare;
-    const role: CitizenRoleContract =
-      builtWorkplaces.length > 0 && i % 3 !== 2
+    const isProtester = protestActive && i % 4 === 0;
+    const role: CitizenRoleContract = isProtester
+      ? "protester"
+      : builtWorkplaces.length > 0 && i % 3 !== 2
         ? isSkilled
           ? "skilled_specialist"
           : "general_worker"
@@ -230,7 +200,11 @@ function buildCitizenContracts(
           : "commuter";
 
     const operationalState: GraphicsWorkerCitizenEntity["operationalState"] =
-      severeWeather ? "sheltered_weather" : "active";
+      isProtester
+        ? "protesting"
+        : severeWeather
+          ? "sheltered_weather"
+          : "active";
 
     citizens.push({
       agentId: `${region.id}:citizen:${i}`,
@@ -261,8 +235,6 @@ function buildInfrastructureNodes(
   const infraCheck = getDistrictUpgradeValidation(region, "infrastructure");
   const transitCheck = getDistrictUpgradeValidation(region, "transit");
   const workersCheck = getDistrictUpgradeValidation(region, "workers");
-  const schoolsCheck = getDistrictUpgradeValidation(region, "schools");
-  const schoolsLevel = region.upgrades.schools ?? 0;
 
   const waterSurplus = services.waterSupply - services.waterDemand;
   const powerSurplus = services.powerSupply - services.powerDemand;
@@ -272,7 +244,7 @@ function buildInfrastructureNodes(
   return [
     {
       category: "infrastructure",
-      label: `Pipes & Power L${region.upgrades.infrastructure}`,
+      label: `District Infrastructure L${region.upgrades.infrastructure}`,
       currentLevel: region.upgrades.infrastructure,
       maxLevel: MAX_UPGRADE_LEVEL,
       capacity: region.upgrades.infrastructure * 18,
@@ -287,32 +259,9 @@ function buildInfrastructureNodes(
         cost: infraCheck.cost,
         permitted: infraCheck.permitted,
         reason: infraCheck.reason,
-        unlocksLabel: "Unlocks Level 2–3 buildings & transit upgrades",
+        unlocksLabel: "Unlocks higher L2/L3 buildings & advanced transit",
       },
       assetId: `infra.district.l${region.upgrades.infrastructure}`,
-    },
-    {
-      category: "schools",
-      label: `Town Schools L${schoolsLevel}`,
-      currentLevel: schoolsLevel,
-      maxLevel: MAX_UPGRADE_LEVEL,
-      capacity: region.services?.educationCapacity ?? 0,
-      demand: region.services?.educationDemand ?? 0,
-      operationalState:
-        (region.services?.educationCapacity ?? 0) < (region.services?.educationDemand ?? 0)
-          ? "strained"
-          : "sufficient",
-      upgradeInfo: {
-        nextLevel:
-          schoolsLevel < MAX_UPGRADE_LEVEL
-            ? schoolsLevel + 1
-            : null,
-        cost: schoolsCheck.cost,
-        permitted: schoolsCheck.permitted,
-        reason: schoolsCheck.reason,
-        unlocksLabel: "Adds school seats & trains skilled workers",
-      },
-      assetId: `infra.schools.l${schoolsLevel}`,
     },
     {
       category: "transit",
@@ -341,7 +290,7 @@ function buildInfrastructureNodes(
     },
     {
       category: "workers",
-      label: `Worker Training L${region.upgrades.workers}`,
+      label: `Workforce Training L${region.upgrades.workers}`,
       currentLevel: region.upgrades.workers,
       maxLevel: MAX_UPGRADE_LEVEL,
       capacity: region.workforce?.skilledWorkers ?? 0,
@@ -358,13 +307,13 @@ function buildInfrastructureNodes(
         cost: workersCheck.cost,
         permitted: workersCheck.permitted,
         reason: workersCheck.reason,
-        unlocksLabel: "Trains more skilled workers for upgraded buildings",
+        unlocksLabel: "Raises skilled worker share & operational efficiency",
       },
       assetId: `infra.workers.l${region.upgrades.workers}`,
     },
     {
       category: "water",
-      label: "Town Water Supply",
+      label: "Municipal Water Grid",
       currentLevel: region.upgrades.infrastructure,
       maxLevel: MAX_UPGRADE_LEVEL,
       capacity: services.waterSupply,
@@ -375,14 +324,14 @@ function buildInfrastructureNodes(
         nextLevel: null,
         cost: 0,
         permitted: false,
-        reason: "Add Water Stations or upgrade Pipes & Power",
+        reason: "Expand via Water Stations or District Infrastructure",
         unlocksLabel: "Water supply capacity",
       },
       assetId: "infra.water_grid",
     },
     {
       category: "power",
-      label: "Town Power Supply",
+      label: "Municipal Power Grid",
       currentLevel: region.upgrades.infrastructure,
       maxLevel: MAX_UPGRADE_LEVEL,
       capacity: services.powerSupply,
@@ -393,7 +342,7 @@ function buildInfrastructureNodes(
         nextLevel: null,
         cost: 0,
         permitted: false,
-        reason: "Add Solar Power or upgrade Pipes & Power",
+        reason: "Expand via Solar Microgrids or District Infrastructure",
         unlocksLabel: "Power supply capacity",
       },
       assetId: "infra.power_grid",
@@ -404,43 +353,6 @@ function buildInfrastructureNodes(
 export function buildGraphicsWorldSnapshot(
   region: CityRegionState
 ): GraphicsWorldContractSnapshot {
-  const w = region.environment.weather;
-  const pollution = region.environment.pollution;
-  const services =
-    region.services ??
-    computeServicesFromGrid(
-      region.grid,
-      region.population.total,
-      region.upgrades.infrastructure
-    );
-  const waterDeficit = services.waterSupply < services.waterDemand;
-  const powerDeficit = services.powerSupply < services.powerDemand;
-
-  const skyState: GraphicsWorldContractSnapshot["skyState"] =
-    w === "storm" || w === "flooding"
-      ? "storm"
-      : w === "smog" || pollution >= 60
-        ? "smog"
-        : w === "cloudy" || w === "rain"
-          ? "hazy"
-          : "clear";
-
-  const foliageHealth: GraphicsWorldContractSnapshot["foliageHealth"] =
-    region.environment.greenery >= 50 && pollution < 48
-      ? "thriving"
-      : region.environment.greenery < 35 || pollution >= 65
-        ? "wilted"
-        : "stressed";
-
-  const activeIssue: GraphicsWorldContractSnapshot["activeIssue"] =
-    waterDeficit || powerDeficit
-      ? "utilities"
-      : pollution >= 65 || w === "smog"
-        ? "smog"
-        : region.environment.publicHealth < 35
-          ? "health"
-          : "none";
-
   return {
     contractVersion: "1.0",
     regionId: region.id,
@@ -448,10 +360,6 @@ export function buildGraphicsWorldSnapshot(
     dayCount: region.dayCount,
     environment: region.environment,
     metrics: region.metrics,
-    skyState,
-    foliageHealth,
-    activeIssue,
-    pollution,
     buildings: buildBuildingContract(region),
     vehicles: buildVehicleContracts(region),
     citizens: buildCitizenContracts(region),

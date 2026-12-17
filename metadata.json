@@ -1,6 +1,6 @@
 {
-  "name": "Newleaf — A Little Town, A Big Future",
-  "description": "Build a charming 3D town, welcome new residents, grow daily income, and fulfill community requests.",
+  "name": "The War Room — Royal Council",
+  "description": "An adversarial 3D city-tycoon and decision-stress-testing simulation backed by a Royal Council.",
   "requestFramePermissions": [],
   "majorCapabilities": [
     "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"

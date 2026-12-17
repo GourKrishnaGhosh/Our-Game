@@ -1,116 +1,120 @@
 import * as THREE from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
-import type {
-  CityRegionState,
-  CityTier,
-  FacilityType,
-  RegionId,
-  RoadCategory,
-  RoadSegmentRecord,
-  WeatherType,
-} from "../types/city";
+import type { CityRegionState, CityTier, RegionId, RoadCategory, WeatherType } from "../types/city";
 import type { GraphicsWorldContractSnapshot } from "../types/graphics";
+import {
+  analyzeRoadNetwork,
+  buildRoadPathSegments,
+  isAirportAnchorBlock,
+  makeRoadEdgeId,
+  makeRoadNodeKey,
+  ROAD_CATEGORY_SPECS,
+  roadNodeToWorld,
+  worldToNearestRoadNode,
+  type RoadNetworkAnalysis,
+  type RoadNodeCoord,
+} from "../state/roadNetwork";
+import {
+  getRegionRoads,
+  validateMultiParcelAirportPlacement,
+  validateRoadPathConstruction,
+  validateRoadRemoval,
+} from "../state/cityStore";
+import {
+  createAirportMaterialSet,
+  buildAirportFacility,
+  type AirportMaterialSet,
+} from "./AirportAssets";
+import {
+  createAviationSystem,
+  type BuiltAirportInstance,
+} from "./AirportSystem";
 import {
   BLOCK_SIZE,
   buildFacilityBuilding,
-  buildFlowerBed,
-  buildGardenHedge,
   buildMonumentObelisk,
   buildParkBench,
   buildPedestrian,
-  buildPlacementGhost,
   buildShrubCluster,
   buildStoneFountain,
   buildStreetLamp,
   buildStylizedTree,
   buildVehicle,
+  getSharedBoxGeo,
+  getSharedCylinderGeo,
+  getSharedGrassMidGeo,
+  getSharedGrassNearGeo,
+  getSharedGroundPlantGeo,
+  getSharedSoilPatchGeo,
+  makeSharedMesh,
+  releaseSharedAssetPools,
+  retainSharedAssetPools,
   seededRand,
+  updatePedestrianAnimation,
+  type PedestrianRig,
+  type TreeBatchMeta,
 } from "./AssetFactory";
 import { createStylizedMaterialSet, type StylizedMaterialSet } from "./MaterialLibrary";
 import { buildSpatialPrototype, type SpatialPrototypeResult } from "./SpatialPrototype";
 import type { PreviewTierOption } from "./PrototypePreviewControl";
 import { buildGraphicsWorldSnapshot } from "./graphicsContract";
-import {
-  validateRoadPathConstruction,
-  validateRoadRemoval,
-  WEATHER_CATALOG,
-} from "../state/cityStore";
 import { gridCellCenter } from "./StreetNetwork";
-import { buildParcelGrassMesh } from "./GrassSystem";
-import {
-  batchTreeInstances,
-  releaseTreeAssetPool,
-  retainTreeAssetPool,
-  updateTreeBatchLod,
-  type TreeBatchCollection,
-} from "./TreeAssets";
-import {
-  buildTransitStops,
-  createTrafficSimulationState,
-  stepTrafficSystem,
-  type TransitStop,
-  type TrafficVehicleState,
-} from "./trafficSystem";
-import {
-  buildPedestrianGraph,
-  createPedestrianAgents,
-  stepPedestrianSystem,
-  type PedestrianAgentState,
-} from "./pedestrianSystem";
-import {
-  analyzeRoadNetwork,
-  buildRoadPathSegments,
-  getRoadEdgeCurveOffset,
-  generateStarterRoadsForTier,
-  isAirportAnchorBlock,
-  normalizeRoadSegments,
-  roadNodeToWorld,
-  ROAD_CATEGORY_SPECS,
-  worldToNearestRoadNode,
-  type RoadNodeCoord,
-} from "../state/roadNetwork.ts";
 
-export type RoadToolMode = "build" | "remove" | null;
+export type WorldInteractionMode =
+  | { type: "inspect" }
+  | { type: "build_road"; category: RoadCategory }
+  | { type: "remove_road" }
+  | { type: "build_airport"; level: 1 | 2; rotation: 0 | 1 | 2 | 3 };
 
-export interface RoadPathPreviewInfo {
-  mode: Exclude<RoadToolMode, null>;
+export interface RoadPreviewFeedback {
+  mode: "build_road" | "remove_road";
+  category?: RoadCategory;
+  startNode: RoadNodeCoord | null;
+  hoverNode: RoadNodeCoord;
+  segmentCount: number;
+  cost: number;
+  refund: number;
   permitted: boolean;
   reason: string | null;
-  segmentCount: number;
-  amount: number;
+}
+
+export interface AirportPreviewFeedback {
+  level: 1 | 2;
+  rotation: 0 | 1 | 2 | 3;
+  anchorRow: number;
+  anchorCol: number;
+  spanRows: number;
+  spanCols: number;
+  cost: number;
+  permitted: boolean;
+  reason: string | null;
 }
 
 export interface CityWorldCallbacks {
   onSelectBlock?: (row: number, col: number) => void;
-  onRoadDraftChange?: (node: RoadNodeCoord | null) => void;
-  onRoadPathPreview?: (preview: RoadPathPreviewInfo | null) => void;
-  onSelectRoadPath?: (
-    start: RoadNodeCoord,
-    end: RoadNodeCoord,
-    mode: Exclude<RoadToolMode, null>,
-    category: RoadCategory
+  onBuildRoadPath?: (start: RoadNodeCoord, end: RoadNodeCoord, category: RoadCategory) => void;
+  onRemoveRoadPath?: (start: RoadNodeCoord, end: RoadNodeCoord) => void;
+  onHoverRoadPreview?: (preview: RoadPreviewFeedback | null) => void;
+  onBuildAirport?: (
+    anchorRow: number,
+    anchorCol: number,
+    level: 1 | 2,
+    rotation: 0 | 1 | 2 | 3
   ) => void;
-}
-
-export interface PlacementPreviewSpec {
-  row: number;
-  col: number;
-  facility: Exclude<FacilityType, "none">;
-  valid: boolean;
+  onHoverAirportPreview?: (preview: AirportPreviewFeedback | null) => void;
 }
 
 export interface CityWorldController {
   updateRegion: (region: CityRegionState) => void;
   getGraphicsSnapshot: () => GraphicsWorldContractSnapshot;
-  setSelectedBlock: (row: number | null, col: number | null) => void;
+  setSelectedBlock: (row: number, col: number) => void;
   focusBlock: (row: number, col: number) => void;
   setZoningOverlay: (enabled: boolean) => void;
-  setPlacementPreview: (spec: PlacementPreviewSpec | null) => void;
-  setRoadToolMode: (mode: RoadToolMode, category?: RoadCategory) => void;
+  setInteractionMode: (mode: WorldInteractionMode) => void;
+  cancelRoadDraft: () => void;
   setMoveInput: (dx: number, dz: number, boost: boolean) => void;
   adjustZoom: (delta: number) => void;
   setPreviewTier?: (tier: PreviewTierOption) => void;
-  setSimSpeed?: (speed: 0 | 1 | 2) => void;
   dispose: () => void;
 }
 
@@ -233,9 +237,7 @@ export function sampleClosedWalkPath(
 function disposeObjectGeometries(root: THREE.Object3D) {
   root.traverse((child) => {
     child.userData.disposed = true;
-    if (child.userData.isSharedGlb) return;
-    if (child instanceof THREE.InstancedMesh) child.dispose();
-    if (child.userData.isSharedGeometry) return;
+    if (child.userData.isSharedGlb || child.userData.isSharedGeometry) return;
     if (child instanceof THREE.Mesh || child instanceof THREE.LineSegments) {
       child.geometry?.dispose();
     }
@@ -247,9 +249,10 @@ export function createCityWorld(
   initialRegion: CityRegionState,
   callbacks: CityWorldCallbacks = {}
 ): CityWorldController {
+  retainSharedAssetPools();
   const isSoftwareGl = detectSoftwareWebGL();
   const mats: StylizedMaterialSet = createStylizedMaterialSet();
-  retainTreeAssetPool();
+  const airMats: AirportMaterialSet = createAirportMaterialSet();
 
   const initAtmo = getAtmosphereForRegion(
     initialRegion.id,
@@ -278,7 +281,7 @@ export function createCityWorld(
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.02;
+  renderer.toneMappingExposure = 1.08;
 
   const pmremGenerator = new THREE.PMREMGenerator(renderer);
   const envTarget = pmremGenerator.fromScene(new RoomEnvironment(), 0.04);
@@ -288,8 +291,12 @@ export function createCityWorld(
   container.innerHTML = "";
   container.appendChild(renderer.domElement);
 
-  const hemiLight = new THREE.HemisphereLight("#FFF5E4", "#7C8A5C", initAtmo.hemiIntensity);
+  const hemiLight = new THREE.HemisphereLight("#FFF6E8", "#74845C", initAtmo.hemiIntensity);
   scene.add(hemiLight);
+
+  const fillLight = new THREE.DirectionalLight("#CBE0F5", 0.36);
+  fillLight.position.set(-105, 85, -120);
+  scene.add(fillLight);
 
   const sunLight = new THREE.DirectionalLight(initAtmo.sunHex, initAtmo.sunIntensity);
   sunLight.position.set(125, 185, 105);
@@ -304,6 +311,7 @@ export function createCityWorld(
   sunLight.shadow.camera.bottom = -bound;
   sunLight.shadow.bias = -0.0005;
   sunLight.shadow.normalBias = 0.02;
+  sunLight.shadow.radius = 2.4;
   scene.add(sunLight);
 
   const worldSpan = BLOCK_SIZE * 12;
@@ -387,48 +395,25 @@ export function createCityWorld(
   hoverRing.visible = false;
   scene.add(hoverRing);
 
+  const parcelPadSize = BLOCK_SIZE - 6.6;
+  const zoneWireBox = new THREE.BoxGeometry(parcelPadSize + 0.7, 0.22, parcelPadSize + 0.7);
+  const zoneWireGeo = new THREE.EdgesGeometry(zoneWireBox);
+  zoneWireBox.dispose();
+  const unlockedWireMat = new THREE.LineBasicMaterial({ color: "#86EFAC" });
+  const lockedWireMat = new THREE.LineBasicMaterial({
+    color: "#94A3B8",
+    transparent: true,
+    opacity: 0.45,
+  });
+  const warnDisconnectedWireMat = new THREE.LineBasicMaterial({ color: "#FB923C" });
+  const warnNoRoadWireMat = new THREE.LineBasicMaterial({ color: "#EF4444" });
+
   const townGroup = new THREE.Group();
   scene.add(townGroup);
 
   const zoningOverlayGroup = new THREE.Group();
   zoningOverlayGroup.visible = false;
   scene.add(zoningOverlayGroup);
-
-  const placementPreviewGroup = new THREE.Group();
-  placementPreviewGroup.visible = false;
-  scene.add(placementPreviewGroup);
-
-  const roadPreviewGroup = new THREE.Group();
-  roadPreviewGroup.visible = false;
-  scene.add(roadPreviewGroup);
-  const roadPreviewGeometry = new THREE.BoxGeometry(1, 0.13, 1);
-  const roadPreviewMaterials = {
-    valid: new THREE.MeshBasicMaterial({
-      color: "#34D399",
-      transparent: true,
-      opacity: 0.68,
-      depthWrite: false,
-    }),
-    invalid: new THREE.MeshBasicMaterial({
-      color: "#FB7185",
-      transparent: true,
-      opacity: 0.68,
-      depthWrite: false,
-    }),
-    remove: new THREE.MeshBasicMaterial({
-      color: "#FBBF24",
-      transparent: true,
-      opacity: 0.72,
-      depthWrite: false,
-    }),
-  };
-  const roadPreviewMeshes = Array.from({ length: 32 }, () => {
-    const mesh = new THREE.Mesh(roadPreviewGeometry, roadPreviewMaterials.valid);
-    mesh.userData.isSharedGeometry = true;
-    mesh.visible = false;
-    roadPreviewGroup.add(mesh);
-    return mesh;
-  });
 
   const blockHitMeshes: THREE.Object3D[] = [];
   const townHitMeshes: THREE.Object3D[] = [];
@@ -438,193 +423,178 @@ export function createCityWorld(
   prototypeGroup.visible = false;
   scene.add(prototypeGroup);
 
+  // Interactive Road Build / Remove Preview Group (reusable pooled meshes, zero per-frame allocations)
+  const roadPreviewGroup = new THREE.Group();
+  scene.add(roadPreviewGroup);
+
+  const previewValidMat = new THREE.MeshBasicMaterial({
+    color: "#34D399",
+    transparent: true,
+    opacity: 0.48,
+    depthWrite: false,
+  });
+  const previewInvalidMat = new THREE.MeshBasicMaterial({
+    color: "#F87171",
+    transparent: true,
+    opacity: 0.5,
+    depthWrite: false,
+  });
+  const previewRemoveMat = new THREE.MeshBasicMaterial({
+    color: "#FB923C",
+    transparent: true,
+    opacity: 0.52,
+    depthWrite: false,
+  });
+  const previewUnitBox = getSharedBoxGeo(1, 1, 1);
+  const previewPool: THREE.Mesh[] = [];
+  for (let i = 0; i < 32; i++) {
+    const pm = new THREE.Mesh(previewUnitBox, previewValidMat);
+    pm.userData.isSharedGeometry = true;
+    pm.visible = false;
+    roadPreviewGroup.add(pm);
+    previewPool.push(pm);
+  }
+
+  const roadCursorGeo = new THREE.RingGeometry(1.45, 2.35, 24);
+  roadCursorGeo.rotateX(-Math.PI / 2);
+  const roadCursorMat = new THREE.MeshBasicMaterial({
+    color: "#38BDF8",
+    transparent: true,
+    opacity: 0.85,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const roadCursorMesh = new THREE.Mesh(roadCursorGeo, roadCursorMat);
+  roadCursorMesh.position.y = 0.24;
+  roadCursorMesh.visible = false;
+  scene.add(roadCursorMesh);
+
+  const roadAnchorGeo = new THREE.CylinderGeometry(1.1, 1.35, 0.45, 16);
+  const roadAnchorMat = new THREE.MeshBasicMaterial({
+    color: "#FBBF24",
+    transparent: true,
+    opacity: 0.9,
+  });
+  const roadAnchorMesh = new THREE.Mesh(roadAnchorGeo, roadAnchorMat);
+  roadAnchorMesh.position.y = 0.26;
+  roadAnchorMesh.visible = false;
+  scene.add(roadAnchorMesh);
+
   let currentRegionState: CityRegionState = initialRegion;
-  let graphicsSnapshot: GraphicsWorldContractSnapshot = buildGraphicsWorldSnapshot(initialRegion);
-  let contractVehicleMap = new Map<string, GraphicsWorldContractSnapshot["vehicles"][number]>(
-    graphicsSnapshot.vehicles.map((v) => [v.instanceId, v])
+  let currentRoadAnalysis: RoadNetworkAnalysis = analyzeRoadNetwork(
+    initialRegion.grid,
+    getRegionRoads(initialRegion)
   );
+  let graphicsSnapshot: GraphicsWorldContractSnapshot = buildGraphicsWorldSnapshot(initialRegion);
   let previewTierOverride: CityTier | null = null;
   let activePrototype: SpatialPrototypeResult | null = null;
-  let selectedCell: { row: number; col: number } | null = { row: 4, col: 6 };
+  let selectedCell = { row: 4, col: 6 };
   let hoveredCell: { row: number; col: number } | null = null;
   let zoningOverlayEnabled = false;
-  let placementPreviewKey: string | null = null;
-  let roadToolMode: RoadToolMode = null;
-  let roadToolCategory: RoadCategory = "local";
+  let interactionMode: WorldInteractionMode = { type: "inspect" };
   let roadDraftStart: RoadNodeCoord | null = null;
-  let hoveredRoadNode: RoadNodeCoord | null = null;
-
-  const updateRoadPathPreview = () => {
-    for (const mesh of roadPreviewMeshes) mesh.visible = false;
-    if (
-      !roadToolMode ||
-      !roadDraftStart ||
-      !hoveredRoadNode ||
-      (roadDraftStart.rLine === hoveredRoadNode.rLine &&
-        roadDraftStart.cLine === hoveredRoadNode.cLine)
-    ) {
-      roadPreviewGroup.visible = false;
-      callbacks.onRoadPathPreview?.(null);
-      return;
-    }
-
-    const path = buildRoadPathSegments(
-      roadDraftStart,
-      hoveredRoadNode,
-      roadToolMode === "build" ? roadToolCategory : "local"
-    );
-    const buildValidation = roadToolMode === "build"
-      ? validateRoadPathConstruction(
-          currentRegionState,
-          roadDraftStart,
-          hoveredRoadNode,
-          roadToolCategory
-        )
-      : null;
-    const removeValidation = roadToolMode === "remove"
-      ? validateRoadRemoval(currentRegionState, roadDraftStart, hoveredRoadNode)
-      : null;
-    const existingRoadMap = new Map(
-      normalizeRoadSegments(currentRegionState.roads).map((segment) => [segment.id, segment])
-    );
-    const existingRoadIds = new Set(existingRoadMap.keys());
-    const segments = roadToolMode === "remove"
-      ? path.segments.filter((segment) => existingRoadIds.has(segment.id))
-      : path.segments;
-    const previewInfo: RoadPathPreviewInfo = roadToolMode === "build"
-      ? {
-          mode: "build",
-          permitted: Boolean(buildValidation?.permitted),
-          reason: buildValidation?.reason ?? path.blockedReason,
-          segmentCount: (buildValidation?.newCount ?? 0) + (buildValidation?.upgradeCount ?? 0),
-          amount: buildValidation?.cost ?? 0,
-        }
-      : {
-          mode: "remove",
-          permitted: Boolean(removeValidation?.permitted),
-          reason: removeValidation?.reason ?? path.blockedReason,
-          segmentCount: removeValidation?.segmentIds.length ?? 0,
-          amount: removeValidation?.refund ?? 0,
-        };
-
-    segments.forEach((segment, index) => {
-      const mesh = roadPreviewMeshes[index];
-      if (!mesh) return;
-      const start = segment.orientation === "h"
-        ? roadNodeToWorld(segment.line, segment.pos)
-        : roadNodeToWorld(segment.pos, segment.line);
-      const end = segment.orientation === "h"
-        ? roadNodeToWorld(segment.line, segment.pos + 1)
-        : roadNodeToWorld(segment.pos + 1, segment.line);
-      const currentRoad = existingRoadMap.get(segment.id);
-      const spec = ROAD_CATEGORY_SPECS[
-        roadToolMode === "build" ? roadToolCategory : currentRoad?.category ?? segment.category
-      ];
-      const isExisting = existingRoadIds.has(segment.id);
-      mesh.material =
-        roadToolMode === "remove"
-          ? previewInfo.permitted && isExisting
-            ? roadPreviewMaterials.remove
-            : roadPreviewMaterials.invalid
-          : previewInfo.permitted ? roadPreviewMaterials.valid : roadPreviewMaterials.invalid;
-      mesh.position.set((start.x + end.x) * 0.5, 0.17, (start.z + end.z) * 0.5);
-      mesh.rotation.set(0, segment.orientation === "h" ? Math.PI / 2 : 0, 0);
-      mesh.scale.set(spec.width + spec.sidewalkWidth * 2, 1, 28);
-      mesh.visible = true;
-    });
-    roadPreviewGroup.visible = segments.length > 0 && previewTierOverride === null;
-    callbacks.onRoadPathPreview?.(previewInfo);
-  };
+  let roadHoverNode: RoadNodeCoord | null = null;
+  let airportHoverCell: { row: number; col: number } | null = null;
 
   const updateSelectionRingPos = () => {
-    if (!selectedCell) {
-      selectionRing.visible = false;
-      return;
+    const blk = currentRegionState.grid[selectedCell.row * 12 + selectedCell.col];
+    if (blk?.facility === "airport" && blk.airportFootprint) {
+      const fp = blk.airportFootprint;
+      const cx = (fp.anchorCol + (fp.spanCols - 1) * 0.5 - 5.5) * BLOCK_SIZE;
+      const cz = (fp.anchorRow + (fp.spanRows - 1) * 0.5 - 5.5) * BLOCK_SIZE;
+      const padUnit = BLOCK_SIZE - 5.2;
+      selectionRing.position.set(cx, 0.52, cz);
+      selectionRing.scale.set(
+        (fp.spanCols * BLOCK_SIZE - 4.8) / padUnit,
+        1,
+        (fp.spanRows * BLOCK_SIZE - 4.8) / padUnit
+      );
+    } else {
+      const { x, z } = gridCellCenter(selectedCell.row, selectedCell.col, BLOCK_SIZE);
+      selectionRing.position.set(x, 0.52, z);
+      selectionRing.scale.set(1, 1, 1);
     }
-    const { x, z } = gridCellCenter(selectedCell.row, selectedCell.col, BLOCK_SIZE);
-    selectionRing.position.set(x, 0.52, z);
-    selectionRing.visible = previewTierOverride === null;
+    selectionRing.visible = previewTierOverride === null && interactionMode.type === "inspect";
   };
   updateSelectionRingPos();
 
-  interface TrafficMeshEntry {
-    instanceId: string;
+  interface TrafficActor {
     mesh: THREE.Group;
-    kind: TrafficVehicleState["kind"];
+    axis: "x" | "z";
+    laneCoord: number;
+    dir: 1 | -1;
+    speed: number;
+    minTransitLevel: number;
+    minTier?: CityTier;
+    kind: "pickup" | "scooter" | "bus" | "tram";
+    contractActive: boolean;
+    brownoutMult: number;
   }
 
-  interface PedestrianMeshEntry {
-    id: string;
+  interface PedestrianActor {
     mesh: THREE.Group;
+    pathIndex: number;
+    progress: number;
+    speed: number;
+    walkPhase: number;
+    heightScale: number;
+    prevX: number;
+    prevZ: number;
+    yaw: number;
+    hasPos: boolean;
+    isFarLod: boolean;
   }
 
-  interface PopAnimation {
-    target: THREE.Group;
-    elapsed: number;
-    duration: number;
+  const trafficActors: TrafficActor[] = [];
+  const pedestrianActors: PedestrianActor[] = [];
+  const pedestrianPaths = buildValidatedPedestrianPaths();
+
+  interface VegChunk {
+    cx: number;
+    cz: number;
+    nearMeshes: THREE.InstancedMesh[];
+    midMeshes: THREE.InstancedMesh[];
+    plantMeshes: THREE.InstancedMesh[];
+    isNear: boolean;
+    isMid: boolean;
+    isPlant: boolean;
   }
 
-  let currentSimSpeed: 0 | 1 | 2 = 1;
-  let trafficStates: TrafficVehicleState[] = [];
-  let transitStops: TransitStop[] = [];
-  let trafficRoadNetwork = analyzeRoadNetwork(
-    initialRegion.grid,
-    initialRegion.roads ?? generateStarterRoadsForTier(initialRegion.tier)
-  );
-  const getRoadNetworkSignature = (region: CityRegionState) =>
-    normalizeRoadSegments(
-      region.roads ?? generateStarterRoadsForTier(region.tier)
-    )
-      .map((segment) => `${segment.id}:${segment.category}:${segment.isStarter ? 1 : 0}`)
-      .sort()
-      .join("|");
-  let lastRoadNetworkSig = getRoadNetworkSignature(initialRegion);
-  const trafficMeshMap = new Map<string, TrafficMeshEntry>();
-  const pedestrianMeshes: PedestrianMeshEntry[] = [];
-  let pedGraph = buildPedestrianGraph(initialRegion);
-  let pedestrianAgents: PedestrianAgentState[] = [];
-  const knownBlockSignatures = new Map<string, string>();
-  const airportAircraft: Array<{
-    mesh: THREE.Group;
-    runwayLength: number;
-    phase: number;
-    runwayX: number;
-  }> = [];
-  const popAnimations: PopAnimation[] = [];
-  let hasBuiltOnce = false;
-  let lastWorldStructureSig = "";
-  let lastVehicleSetSig = "";
+  interface TreeBatchInstance {
+    matrix: THREE.Matrix4;
+    color: THREE.Color;
+    x: number;
+    z: number;
+    isFar: boolean;
+  }
 
-  const computeWorldStructureSig = (
-    reg: CityRegionState,
-    snap: GraphicsWorldContractSnapshot
-  ): string => {
-    const base = `${reg.id}|${reg.tier}|${reg.upgrades.transit}|${reg.environment.greenery < 40 ? 1 : 0}|${(reg.roads ?? []).map((road) => `${road.id}:${road.category}`).join(";")}`;
-    const blocks = reg.grid
-      .map((b, idx) => {
-        const op = snap.buildings[idx]?.operationalStatus ?? "";
-        const footprint = b.airportFootprint
-          ? `${b.airportFootprint.spanRows}x${b.airportFootprint.spanCols}r${b.airportFootprint.rotationQuarter}`
-          : "";
-        return `${b.unlocked ? 1 : 0}${b.facility}${b.facilityLevel ?? 1}${b.damaged ? 1 : 0}${b.monumentId ?? ""}${b.hasSolarRoof ? 1 : 0}${footprint}${op}`;
-      })
-      .join(",");
-    return `${base}::${blocks}`;
+  interface TreeBatchGroup {
+    nearBark: THREE.InstancedMesh;
+    nearFoliage: THREE.InstancedMesh;
+    farBark: THREE.InstancedMesh;
+    farFoliage: THREE.InstancedMesh;
+    instances: TreeBatchInstance[];
+  }
+
+  let vegChunks: VegChunk[] = [];
+  let treeBatchGroups: TreeBatchGroup[] = [];
+  let lastTreeLodCamX = Number.NaN;
+  let lastTreeLodCamZ = Number.NaN;
+
+  const syncTrafficContractCache = () => {
+    for (let i = 0; i < trafficActors.length; i++) {
+      const actor = trafficActors[i];
+      const match = graphicsSnapshot.vehicles.find(
+        (v) =>
+          v.vehicleType === actor.kind &&
+          v.route.axis === actor.axis &&
+          Math.abs(v.route.laneCoord - actor.laneCoord) < 0.01 &&
+          v.route.direction === actor.dir
+      );
+      actor.contractActive = Boolean(match);
+      actor.brownoutMult = match?.operationalState === "paused_brownout" ? 0.25 : 1.0;
+    }
   };
-
-  const computeVehicleSetSig = (snap: GraphicsWorldContractSnapshot): string =>
-    snap.vehicles
-      .map((v) => `${v.instanceId}:${v.vehicleType}:${v.route.roadExtent}:${v.operationalState}`)
-      .join("|");
-
-  const computeTransitStopSig = (snap: GraphicsWorldContractSnapshot): string =>
-    snap.buildings
-      .filter(
-        (b) =>
-          b.constructionStatus === "built" && b.facilityType === "transit_hub"
-      )
-      .map((b) => `${b.instanceId}:${b.position.x}:${b.position.z}`)
-      .join("|");
 
   const syncActiveHitMeshes = () => {
     blockHitMeshes.length = 0;
@@ -639,19 +609,19 @@ export function createCityWorld(
     const inPreviewMode = previewTierOverride !== null;
     townGroup.visible = !inPreviewMode;
     zoningOverlayGroup.visible = !inPreviewMode && zoningOverlayEnabled;
-    placementPreviewGroup.visible =
-      !inPreviewMode && placementPreviewGroup.children.length > 0;
     prototypeGroup.visible = inPreviewMode;
-    selectionRing.visible = !inPreviewMode && selectedCell !== null;
-    hoverRing.visible = !inPreviewMode && hoveredCell !== null;
-    for (const entry of trafficMeshMap.values()) {
-      entry.mesh.visible = !inPreviewMode && contractVehicleMap.has(entry.instanceId);
-    }
+    selectionRing.visible = !inPreviewMode && interactionMode.type === "inspect";
+    hoverRing.visible =
+      !inPreviewMode && interactionMode.type === "inspect" && hoveredCell !== null;
+    roadPreviewGroup.visible = !inPreviewMode && interactionMode.type !== "inspect";
+    trafficActors.forEach((actor) => {
+      actor.mesh.visible = !inPreviewMode && actor.contractActive;
+    });
     const targetActivePeds = Math.min(
-      pedestrianMeshes.length,
+      pedestrianActors.length,
       graphicsSnapshot.citizens.length
     );
-    pedestrianMeshes.forEach((p, idx) => {
+    pedestrianActors.forEach((p, idx) => {
       p.mesh.visible = !inPreviewMode && idx < targetActivePeds;
     });
     syncActiveHitMeshes();
@@ -682,379 +652,419 @@ export function createCityWorld(
     syncActiveHitMeshes();
   };
 
-  const buildRibbonGeometry = (
-    points: readonly THREE.Vector3[],
-    width: number,
-    centerOffset = 0
-  ): THREE.BufferGeometry => {
-    const positions: number[] = [];
-    const uvs: number[] = [];
-    const indices: number[] = [];
-    let distance = 0;
-    for (let i = 0; i < points.length; i++) {
-      const previous = points[Math.max(0, i - 1)];
-      const next = points[Math.min(points.length - 1, i + 1)];
-      const tangentX = next.x - previous.x;
-      const tangentZ = next.z - previous.z;
-      const length = Math.max(0.001, Math.hypot(tangentX, tangentZ));
-      const normalX = tangentZ / length;
-      const normalZ = -tangentX / length;
-      const point = points[i];
-      if (i > 0) distance += point.distanceTo(points[i - 1]);
-      const centerX = point.x + normalX * centerOffset;
-      const centerZ = point.z + normalZ * centerOffset;
-      const half = width * 0.5;
-      positions.push(
-        centerX + normalX * half, 0, centerZ + normalZ * half,
-        centerX - normalX * half, 0, centerZ - normalZ * half
-      );
-      uvs.push(distance, 0, distance, 1);
-      if (i < points.length - 1) {
-        const index = i * 2;
-        indices.push(index, index + 1, index + 2, index + 1, index + 3, index + 2);
-      }
-    }
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
-    geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
-    geometry.setIndex(indices);
-    return geometry;
-  };
-
-  const mergeRibbonGeometries = (
-    geometries: readonly THREE.BufferGeometry[]
-  ): THREE.BufferGeometry => {
-    const positions: number[] = [];
-    const uvs: number[] = [];
-    const indices: number[] = [];
-    let vertexOffset = 0;
-    for (const geometry of geometries) {
-      const position = geometry.getAttribute("position");
-      const uv = geometry.getAttribute("uv");
-      for (let i = 0; i < position.count * 3; i++) {
-        positions.push((position.array as Float32Array)[i]);
-      }
-      for (let i = 0; i < uv.count * 2; i++) {
-        uvs.push((uv.array as Float32Array)[i]);
-      }
-      const index = geometry.getIndex();
-      if (index) {
-        for (let i = 0; i < index.count; i++) indices.push(index.getX(i) + vertexOffset);
-      }
-      vertexOffset += position.count;
-      geometry.dispose();
-    }
-
-    const merged = new THREE.BufferGeometry();
-    merged.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
-    merged.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
-    merged.setIndex(indices);
-    merged.computeVertexNormals();
-    return merged;
-  };
-
-  const getRoadEdgeCenterline = (
-    segment: RoadSegmentRecord,
-    x1: number,
-    z1: number,
-    x2: number,
-    z2: number
+  interface RoadInstanceBatch {
+    asphalt: THREE.Matrix4[];
+    sidewalks: THREE.Matrix4[];
+    curbs: THREE.Matrix4[];
+    busLanes: THREE.Matrix4[];
+    brassLines: THREE.Matrix4[];
+    trackBeds: THREE.Matrix4[];
+    rails: THREE.Matrix4[];
+    joints: THREE.Matrix4[];
+    stripes: THREE.Matrix4[];
+    sleepers: THREE.Matrix4[];
+    drains: THREE.Matrix4[];
+    manholes: THREE.Matrix4[];
+    disconnectedMarkers: THREE.Matrix4[];
+  }
+  const _batchDummy = new THREE.Object3D();
+  const pushBatchItem = (
+    list: THREE.Matrix4[],
+    segPosX: number,
+    segPosZ: number,
+    segYaw: number,
+    lx: number,
+    ly: number,
+    lz: number,
+    sx: number,
+    sy: number,
+    sz: number
   ) => {
-    const dx = x2 - x1;
-    const dz = z2 - z1;
-    const length = Math.hypot(dx, dz);
-    const normalX = dz / length;
-    const normalZ = -dx / length;
-    return Array.from({ length: 17 }, (_, index) => {
-      const t = index / 16;
-      const offset = getRoadEdgeCurveOffset(segment, t);
-      return new THREE.Vector3(
-        x1 + dx * t + normalX * offset,
-        0,
-        z1 + dz * t + normalZ * offset
-      );
-    });
+    const cosY = Math.cos(segYaw);
+    const sinY = Math.sin(segYaw);
+    _batchDummy.position.set(
+      segPosX + lx * cosY + lz * sinY,
+      ly,
+      segPosZ - lx * sinY + lz * cosY
+    );
+    _batchDummy.rotation.set(0, segYaw, 0);
+    _batchDummy.scale.set(sx, sy, sz);
+    _batchDummy.updateMatrix();
+    list.push(_batchDummy.matrix.clone());
   };
 
-  const addRoadSegment = (
+  const addRoadSpan = (
     x1: number,
     z1: number,
     x2: number,
     z2: number,
     roadWidth: number,
     sidewalkWidth: number,
-    kind: "boulevard" | "collector" | "lane",
+    kind: "boulevard" | "collector" | "lane" | "transit",
     withBusLane: boolean,
     withTramTrack: boolean,
-    roadSegment: RoadSegmentRecord
+    crossStart: boolean,
+    crossEnd: boolean,
+    decorateSidewalk: boolean,
+    isDisconnected: boolean,
+    batch: RoadInstanceBatch
   ) => {
     const dx = x2 - x1;
     const dz = z2 - z1;
     const len = Math.hypot(dx, dz);
     if (len < 0.5) return;
 
-    const seg = new THREE.Group();
-    const centerline = getRoadEdgeCenterline(roadSegment, x1, z1, x2, z2);
-    const curbWidth = 0.18;
-    const walkWidth = Math.max(0.45, sidewalkWidth - curbWidth);
-    const ribbonBatches = new Map<THREE.Material, THREE.BufferGeometry[]>();
-    const addRibbon = (
-      points: readonly THREE.Vector3[],
-      width: number,
-      centerOffset: number,
-      material: THREE.Material,
-      height: number
-    ) => {
-      const geometry = buildRibbonGeometry(points, width, centerOffset);
-      geometry.translate(0, height, 0);
-      const batch = ribbonBatches.get(material) ?? [];
-      batch.push(geometry);
-      ribbonBatches.set(material, batch);
-    };
-    addRibbon(centerline, roadWidth, 0, mats.asphaltRoad, 0.048);
+    const segX = (x1 + x2) * 0.5;
+    const segZ = (z1 + z2) * 0.5;
+    const segYaw = Math.atan2(dx, dz);
 
-    for (const side of [-1, 1]) {
-      addRibbon(
-        centerline,
-        walkWidth,
-        side * (roadWidth * 0.5 + curbWidth + walkWidth * 0.5),
-        mats.sidewalkConcrete,
-        0.035
-      );
-      addRibbon(
-        centerline,
-        curbWidth,
-        side * (roadWidth * 0.5 + curbWidth * 0.5),
-        mats.plazaStone,
-        0.058
-      );
-      addRibbon(
-        centerline,
-        0.09,
-        side * (roadWidth * 0.5 - 0.24),
-        kind === "boulevard" ? mats.monumentBrass : mats.crosswalkStripe,
-        0.102
-      );
+    const halfRoad = roadWidth * 0.5;
+    const curbWidth = Math.min(0.24, Math.max(0.16, sidewalkWidth * 0.18));
+    const walkWidth = Math.max(0.6, sidewalkWidth - curbWidth);
+    const walkCenter = halfRoad + curbWidth + walkWidth * 0.5;
 
-      for (const t of [0.34, 0.68]) {
-        const index = Math.round(t * (centerline.length - 1));
-        const point = centerline[index];
-        const previous = centerline[Math.max(0, index - 1)];
-        const next = centerline[Math.min(centerline.length - 1, index + 1)];
-        const tx = next.x - previous.x;
-        const tz = next.z - previous.z;
-        const normalLength = Math.max(0.001, Math.hypot(tx, tz));
-        const normalX = tz / normalLength;
-        const normalZ = -tx / normalLength;
-        const offset = side * (roadWidth * 0.5 + curbWidth + walkWidth * 0.5);
-        const centerX = point.x + normalX * offset;
-        const centerZ = point.z + normalZ * offset;
-        const half = walkWidth * 0.5;
-        const joint = [
-          new THREE.Vector3(centerX + normalX * half, 0, centerZ + normalZ * half),
-          new THREE.Vector3(centerX - normalX * half, 0, centerZ - normalZ * half),
-        ];
-        addRibbon(joint, 0.075, 0, mats.plazaStone, 0.084);
+    // Continuous dark asphalt carriageway (top = 0.100)
+    pushBatchItem(batch.asphalt, segX, segZ, segYaw, 0, 0.05, 0, roadWidth, 0.1, len);
+
+    const edgeTrim = (crossStart ? 1.65 : 0.15) + (crossEnd ? 1.65 : 0.15);
+    const edgeLen = len - edgeTrim;
+    const edgeOffset = ((crossStart ? 1.65 : 0.15) - (crossEnd ? 1.65 : 0.15)) * 0.5;
+
+    ([-1, 1] as const).forEach((side) => {
+      pushBatchItem(batch.sidewalks, segX, segZ, segYaw, side * walkCenter, 0.095, 0, walkWidth, 0.14, len);
+      pushBatchItem(batch.curbs, segX, segZ, segYaw, side * (halfRoad + curbWidth * 0.5), 0.105, 0, curbWidth, 0.19, len);
+
+      for (let jointZ = -len * 0.5 + 2.4; jointZ <= len * 0.5 - 2.0; jointZ += 2.8) {
+        pushBatchItem(batch.joints, segX, segZ, segYaw, side * walkCenter, 0.167, jointZ, walkWidth - 0.06, 0.012, 0.045);
+      }
+
+      if (edgeLen > 1.2) {
+        pushBatchItem(batch.stripes, segX, segZ, segYaw, side * (halfRoad - 0.22), 0.104, edgeOffset, 0.085, 0.014, edgeLen);
+      }
+
+      if (len > 10) {
+        const drainZ = side > 0 ? len * 0.5 - 2.65 : -len * 0.5 + 2.65;
+        pushBatchItem(batch.drains, segX, segZ, segYaw, side * (halfRoad - 0.18), 0.103, drainZ, 0.32, 0.016, 0.62);
+      }
+    });
+
+    const startClear = crossStart ? 2.15 : 0.2;
+    const endClear = crossEnd ? 2.15 : 0.2;
+    const markingLen = len - startClear - endClear;
+    const markingCenterZ = (startClear - endClear) * 0.5;
+
+    if (markingLen > 1.0) {
+      if ((kind === "boulevard" || kind === "transit") && !withTramTrack) {
+        [-0.095, 0.095].forEach((cx) => {
+          pushBatchItem(batch.brassLines, segX, segZ, segYaw, cx, 0.105, markingCenterZ, 0.075, 0.014, markingLen);
+        });
+      } else if (kind === "collector" || kind === "lane") {
+        const pitch = kind === "collector" ? 3.8 : 4.6;
+        const dashLen = kind === "collector" ? 1.7 : 1.35;
+        const zMin = -len * 0.5 + startClear + dashLen * 0.5;
+        const zMax = len * 0.5 - endClear - dashLen * 0.5;
+        for (let dzPos = zMin; dzPos <= zMax; dzPos += pitch) {
+          pushBatchItem(batch.stripes, segX, segZ, segYaw, 0, 0.105, dzPos, 0.11, 0.014, dashLen);
+        }
+      }
+
+      if (withBusLane && (kind === "boulevard" || kind === "transit")) {
+        pushBatchItem(batch.busLanes, segX, segZ, segYaw, roadWidth * 0.31, 0.1025, markingCenterZ, 0.96, 0.012, markingLen);
+        pushBatchItem(batch.stripes, segX, segZ, segYaw, roadWidth * 0.31 - 0.54, 0.105, markingCenterZ, 0.085, 0.014, markingLen);
       }
     }
 
-    if (withBusLane) {
-      const laneCenter = roadWidth * 0.27;
-      addRibbon(centerline, 1.35, laneCenter, mats.busLaneTeal, 0.058);
-      addRibbon(centerline, 0.11, laneCenter - 0.74, mats.crosswalkStripe, 0.105);
-      addRibbon(centerline, 0.11, laneCenter + 0.74, mats.crosswalkStripe, 0.105);
-    }
-
-    if (withTramTrack) {
-      for (const offset of [-0.52, 0.52]) {
-        addRibbon(centerline, 0.13, offset, mats.metalSteel, 0.108);
-      }
-      for (let t = 0.08; t < 0.96; t += 0.15) {
-        const index = Math.round(t * (centerline.length - 1));
-        const point = centerline[index];
-        const previous = centerline[Math.max(0, index - 1)];
-        const next = centerline[Math.min(centerline.length - 1, index + 1)];
-        const tx = next.x - previous.x;
-        const tz = next.z - previous.z;
-        const tangentLength = Math.max(0.001, Math.hypot(tx, tz));
-        const normalX = tz / tangentLength;
-        const normalZ = -tx / tangentLength;
-        const half = roadWidth * 0.43;
-        const sleeper = [
-          new THREE.Vector3(point.x + normalX * half, 0, point.z + normalZ * half),
-          new THREE.Vector3(point.x - normalX * half, 0, point.z - normalZ * half),
-        ];
-        addRibbon(sleeper, 0.12, 0, mats.plazaStone, 0.096);
+    if (isDisconnected) {
+      for (let dzPos = -len * 0.5 + 3.2; dzPos <= len * 0.5 - 3.2; dzPos += 5.2) {
+        pushBatchItem(batch.disconnectedMarkers, segX, segZ, segYaw, -(halfRoad + curbWidth + 0.15), 0.25, dzPos, 0.24, 0.24, 0.24);
+        pushBatchItem(batch.disconnectedMarkers, segX, segZ, segYaw, halfRoad + curbWidth + 0.15, 0.25, dzPos, 0.24, 0.24, 0.24);
       }
     }
 
-    if (len > 10) {
-      for (const start of [0.08, 0.38, 0.68]) {
-        const from = Math.round(start * (centerline.length - 1));
-        const to = Math.round((start + 0.14) * (centerline.length - 1));
-        addRibbon(
-          centerline.slice(from, to + 1),
-          kind === "boulevard" ? 0.18 : 0.13,
-          0,
-          kind === "boulevard" ? mats.monumentBrass : mats.crosswalkStripe,
-          0.102
-        );
-      }
-    }
-
-    for (const [material, geometries] of ribbonBatches) {
-      const mesh = new THREE.Mesh(mergeRibbonGeometries(geometries), material);
-      mesh.receiveShadow = true;
-      seg.add(mesh);
-    }
-    townGroup.add(seg);
-  };
-
-  const addIntersectionPad = (x: number, z: number, roadW: number, walkW: number, addCrosswalk: boolean) => {
-    const walkPad = new THREE.Mesh(
-      new THREE.BoxGeometry(roadW + walkW * 2, 0.074, roadW + walkW * 2),
-      mats.sidewalkConcrete
-    );
-    walkPad.position.set(x, 0.037, z);
-    walkPad.receiveShadow = true;
-    townGroup.add(walkPad);
-
-    const roadPad = new THREE.Mesh(
-      new THREE.BoxGeometry(roadW, 0.094, roadW),
-      mats.asphaltRoad
-    );
-    roadPad.position.set(x, 0.049, z);
-    roadPad.receiveShadow = true;
-    townGroup.add(roadPad);
-
-    if (addCrosswalk) {
-      for (let s = -2; s <= 2; s++) {
-        const barN = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.098, 1.3), mats.crosswalkStripe);
-        barN.position.set(x + s * 0.9, 0.05, z - roadW * 0.5 - 0.8);
-        townGroup.add(barN);
-        const barS = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.098, 1.3), mats.crosswalkStripe);
-        barS.position.set(x + s * 0.9, 0.05, z + roadW * 0.5 + 0.8);
-        townGroup.add(barS);
-        const barW = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.098, 0.38), mats.crosswalkStripe);
-        barW.position.set(x - roadW * 0.5 - 0.8, 0.05, z + s * 0.9);
-        townGroup.add(barW);
-        const barE = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.098, 0.38), mats.crosswalkStripe);
-        barE.position.set(x + roadW * 0.5 + 0.8, 0.05, z + s * 0.9);
-        townGroup.add(barE);
-      }
-    }
-  };
-
-  const buildAirportVisual = (
-    level: number,
-    spanRows: number,
-    spanCols: number
-  ): THREE.Group => {
-    const airport = new THREE.Group();
-    const width = spanCols * BLOCK_SIZE - 4;
-    const depth = spanRows * BLOCK_SIZE - 4;
-    const runwayLength = Math.max(34, depth - 8);
-
-    const apron = new THREE.Mesh(
-      new THREE.BoxGeometry(width, 0.1, depth),
-      mats.sidewalkConcrete
-    );
-    apron.position.y = 0.05;
-    apron.receiveShadow = true;
-    airport.add(apron);
-
-    const runway = new THREE.Mesh(
-      new THREE.BoxGeometry(6.4, 0.12, runwayLength),
-      mats.asphaltRoad
-    );
-    runway.position.set(-width * 0.29, 0.12, 0);
-    runway.receiveShadow = true;
-    airport.add(runway);
-
-    for (let z = -runwayLength * 0.42; z <= runwayLength * 0.42; z += 5.5) {
-      const stripe = new THREE.Mesh(
-        new THREE.BoxGeometry(0.22, 0.14, 2.4),
-        mats.crosswalkStripe
-      );
-      stripe.position.set(-width * 0.29, 0.14, z);
-      airport.add(stripe);
-    }
-
-    const terminalWidth = Math.min(width * 0.58, level >= 2 ? 40 : 30);
-    const terminal = new THREE.Group();
-    const terminalBody = new THREE.Mesh(
-      new THREE.BoxGeometry(terminalWidth, 5.2, 10),
-      mats.stuccoCream
-    );
-    terminalBody.position.y = 2.7;
-    terminal.add(terminalBody);
-    const terminalRoof = new THREE.Mesh(
-      new THREE.BoxGeometry(terminalWidth + 1, 0.65, 11),
-      mats.slateRoof
-    );
-    terminalRoof.position.y = 5.55;
-    terminal.add(terminalRoof);
-    const glassFront = new THREE.Mesh(
-      new THREE.BoxGeometry(terminalWidth * 0.72, 2.4, 0.18),
-      mats.glassWindow
-    );
-    glassFront.position.set(0, 3.25, 5.08);
-    terminal.add(glassFront);
-    terminal.position.set(width * 0.2, 0, depth * 0.31);
-    airport.add(terminal);
-
-    const tower = new THREE.Group();
-    const towerBase = new THREE.Mesh(
-      new THREE.BoxGeometry(3.2, 10, 3.2),
-      mats.stuccoSand
-    );
-    towerBase.position.y = 5.1;
-    tower.add(towerBase);
-    const cab = new THREE.Mesh(
-      new THREE.BoxGeometry(5.2, 2.3, 5.2),
-      mats.glassWindow
-    );
-    cab.position.y = 10.8;
-    tower.add(cab);
-    const cabRoof = new THREE.Mesh(
-      new THREE.BoxGeometry(5.8, 0.55, 5.8),
-      mats.roofCedar
-    );
-    cabRoof.position.y = 12.2;
-    tower.add(cabRoof);
-    tower.position.set(width * 0.38, 0, depth * 0.22);
-    airport.add(tower);
-
-    const aircraftCount = level >= 2 ? 3 : 2;
-    for (let i = 0; i < aircraftCount; i++) {
-      const plane = new THREE.Group();
-      const fuselage = new THREE.Mesh(
-        new THREE.CapsuleGeometry(0.55, 5.6, 3, 7),
-        mats.clinicWhite
-      );
-      fuselage.rotation.x = Math.PI / 2;
-      plane.add(fuselage);
-      const wings = new THREE.Mesh(
-        new THREE.BoxGeometry(8, 0.3, 1.15),
-        mats.busLaneTeal
-      );
-      plane.add(wings);
-      plane.position.set(-width * 0.29, 0.8, -runwayLength * 0.5);
-      airportAircraft.push({
-        mesh: plane,
-        runwayLength,
-        phase: i / aircraftCount,
-        runwayX: -width * 0.29,
+    if (withTramTrack && (kind === "boulevard" || kind === "transit")) {
+      pushBatchItem(batch.trackBeds, segX, segZ, segYaw, 0, 0.078, 0, 1.48, 0.05, len);
+      [-0.52, 0.52].forEach((rx) => {
+        pushBatchItem(batch.rails, segX, segZ, segYaw, rx, 0.09, 0, 0.09, 0.075, len);
       });
-      airport.add(plane);
+
+      const sleeperStart = -len * 0.5 + (crossStart ? 2.1 : 1.0);
+      const sleeperEnd = len * 0.5 - (crossEnd ? 2.1 : 1.0);
+      for (let sz = sleeperStart; sz <= sleeperEnd; sz += 1.9) {
+        pushBatchItem(batch.sleepers, segX, segZ, segYaw, 0, 0.086, sz, 1.32, 0.045, 0.22);
+      }
     }
-    return airport;
+
+    const addApproachCrosswalk = (zSign: -1 | 1) => {
+      const zebraZ = zSign * (len * 0.5 - 0.88);
+      const stopZ = zSign * (len * 0.5 - 1.92);
+      const usableW = roadWidth - 0.8;
+      const stripeCount = Math.max(3, Math.floor(usableW / 0.68));
+      const step = usableW / Math.max(1, stripeCount - 1);
+      for (let i = 0; i < stripeCount; i++) {
+        const sx = -usableW * 0.5 + i * step;
+        pushBatchItem(batch.stripes, segX, segZ, segYaw, sx, 0.106, zebraZ, 0.32, 0.015, 1.15);
+      }
+      pushBatchItem(batch.stripes, segX, segZ, segYaw, -zSign * (halfRoad * 0.5 - 0.06), 0.106, stopZ, halfRoad - 0.42, 0.015, 0.2);
+    };
+
+    if (crossStart && len > 6) addApproachCrosswalk(-1);
+    if (crossEnd && len > 6) addApproachCrosswalk(1);
+
+    if (len > 12) {
+      pushBatchItem(batch.manholes, segX, segZ, segYaw, halfRoad * 0.36, 0.103, 0, 0.6, 0.014, 0.6);
+    }
+
+    if (decorateSidewalk && len > 16) {
+      const cosY = Math.cos(segYaw);
+      const sinY = Math.sin(segYaw);
+      const lamp = buildStreetLamp(mats);
+      const lx = halfRoad + curbWidth + 0.42;
+      lamp.position.set(segX + lx * cosY, 0.165, segZ - lx * sinY);
+      lamp.rotation.y = segYaw + Math.PI;
+      townGroup.add(lamp);
+
+      if (kind === "boulevard" || kind === "transit") {
+        const streetTree = buildStylizedTree(
+          mats,
+          "starter",
+          0.64,
+          Math.round(Math.abs(x1 * 13 + z1 * 17))
+        );
+        const tx = -(halfRoad + curbWidth + walkWidth * 0.54);
+        streetTree.position.set(segX + tx * cosY, 0.165, segZ - tx * sinY);
+        townGroup.add(streetTree);
+      }
+    }
   };
 
-  let treeBatches: TreeBatchCollection = {
-    groups: [],
-    lastCameraX: Number.NaN,
-    lastCameraZ: Number.NaN,
+  const addIntersectionJunction = (
+    cx: number,
+    rz: number,
+    wV: number,
+    wH: number,
+    swV: number,
+    swH: number,
+    arms: {
+      west: { width: number; sw: number; kind: RoadCategory } | null;
+      east: { width: number; sw: number; kind: RoadCategory } | null;
+      north: { width: number; sw: number; kind: RoadCategory } | null;
+      south: { width: number; sw: number; kind: RoadCategory } | null;
+    },
+    tramH: boolean,
+    tramV: boolean,
+    busH: boolean,
+    busV: boolean,
+    straightStyle: { axis: "h" | "v"; kind: RoadCategory } | null,
+    withCornerLamp: boolean,
+    batch: RoadInstanceBatch
+  ) => {
+    const hwV = wV * 0.5;
+    const hwH = wH * 0.5;
+    const curbV = Math.min(0.24, Math.max(0.16, swV * 0.18));
+    const curbH = Math.min(0.24, Math.max(0.16, swH * 0.18));
+    const walkV = Math.max(0.6, swV - curbV);
+    const walkH = Math.max(0.6, swH - curbH);
+
+    // Pure unbroken dark asphalt junction pad (top = 0.100)
+    pushBatchItem(batch.asphalt, cx, rz, 0, 0, 0.05, 0, wV, 0.1, wH);
+
+    if (tramH) {
+      pushBatchItem(batch.trackBeds, cx, rz, 0, 0, 0.078, 0, wV, 0.05, 1.48);
+      [-0.52, 0.52].forEach((offZ) => {
+        pushBatchItem(batch.rails, cx, rz, 0, 0, 0.09, offZ, wV, 0.075, 0.09);
+      });
+    }
+    if (tramV) {
+      pushBatchItem(batch.trackBeds, cx, rz, 0, 0, 0.078, 0, 1.48, 0.05, wH);
+      [-0.52, 0.52].forEach((offX) => {
+        pushBatchItem(batch.rails, cx, rz, 0, offX, 0.09, 0, 0.09, 0.075, wH);
+      });
+    }
+
+    if (straightStyle) {
+      if (straightStyle.axis === "h") {
+        if (busH) {
+          pushBatchItem(batch.busLanes, cx, rz, 0, 0, 0.1025, wH * 0.31, wV, 0.012, 0.96);
+          pushBatchItem(batch.stripes, cx, rz, 0, 0, 0.105, wH * 0.31 - 0.54, wV, 0.014, 0.085);
+        }
+        if ((straightStyle.kind === "boulevard" || straightStyle.kind === "transit") && !tramH) {
+          [-0.095, 0.095].forEach((cz) => {
+            pushBatchItem(batch.brassLines, cx, rz, 0, 0, 0.105, cz, wV, 0.014, 0.075);
+          });
+        } else if (straightStyle.kind === "collector" || straightStyle.kind === "local") {
+          pushBatchItem(batch.stripes, cx, rz, 0, 0, 0.105, 0, Math.min(1.6, wV * 0.55), 0.014, 0.11);
+        }
+        [-1, 1].forEach((sz) => {
+          pushBatchItem(batch.stripes, cx, rz, 0, 0, 0.104, sz * (hwH - 0.22), wV, 0.014, 0.085);
+        });
+      } else {
+        if (busV) {
+          pushBatchItem(batch.busLanes, cx, rz, 0, wV * 0.31, 0.1025, 0, 0.96, 0.012, wH);
+          pushBatchItem(batch.stripes, cx, rz, 0, wV * 0.31 - 0.54, 0.105, 0, 0.085, 0.014, wH);
+        }
+        if ((straightStyle.kind === "boulevard" || straightStyle.kind === "transit") && !tramV) {
+          [-0.095, 0.095].forEach((cxOff) => {
+            pushBatchItem(batch.brassLines, cx, rz, 0, cxOff, 0.105, 0, 0.075, 0.014, wH);
+          });
+        } else if (straightStyle.kind === "collector" || straightStyle.kind === "local") {
+          pushBatchItem(batch.stripes, cx, rz, 0, 0, 0.105, 0, 0.11, 0.014, Math.min(1.6, wH * 0.55));
+        }
+        [-1, 1].forEach((sx) => {
+          pushBatchItem(batch.stripes, cx, rz, 0, sx * (hwV - 0.22), 0.104, 0, 0.085, 0.014, wH);
+        });
+      }
+    }
+
+    ([-1, 1] as const).forEach((sx) => {
+      ([-1, 1] as const).forEach((sz) => {
+        pushBatchItem(batch.sidewalks, cx, rz, 0, sx * (hwV + swV * 0.5), 0.095, sz * (hwH + swH * 0.5), swV, 0.14, swH);
+        pushBatchItem(batch.curbs, cx, rz, 0, sx * (hwV + swV * 0.5), 0.105, sz * (hwH + curbH * 0.5), swV, 0.19, curbH);
+        pushBatchItem(batch.curbs, cx, rz, 0, sx * (hwV + curbV * 0.5), 0.105, sz * (hwH + swH * 0.5), curbV, 0.19, swH);
+      });
+    });
+
+    if (!arms.north) {
+      pushBatchItem(batch.sidewalks, cx, rz, 0, 0, 0.095, -hwH - curbH - walkH * 0.5, wV, 0.14, walkH);
+      pushBatchItem(batch.curbs, cx, rz, 0, 0, 0.105, -hwH - curbH * 0.5, wV, 0.19, curbH);
+    } else if (arms.north.width < wV - 0.15) {
+      const gap = (wV - arms.north.width) * 0.5;
+      ([-1, 1] as const).forEach((sx) => {
+        pushBatchItem(batch.curbs, cx, rz, 0, sx * (arms.north!.width * 0.5 + gap * 0.5), 0.105, -hwH - curbH * 0.5, gap, 0.19, curbH);
+      });
+    }
+    if (!arms.south) {
+      pushBatchItem(batch.sidewalks, cx, rz, 0, 0, 0.095, hwH + curbH + walkH * 0.5, wV, 0.14, walkH);
+      pushBatchItem(batch.curbs, cx, rz, 0, 0, 0.105, hwH + curbH * 0.5, wV, 0.19, curbH);
+    } else if (arms.south.width < wV - 0.15) {
+      const gap = (wV - arms.south.width) * 0.5;
+      ([-1, 1] as const).forEach((sx) => {
+        pushBatchItem(batch.curbs, cx, rz, 0, sx * (arms.south!.width * 0.5 + gap * 0.5), 0.105, hwH + curbH * 0.5, gap, 0.19, curbH);
+      });
+    }
+    if (!arms.west) {
+      pushBatchItem(batch.sidewalks, cx, rz, 0, -hwV - curbV - walkV * 0.5, 0.095, 0, walkV, 0.14, wH);
+      pushBatchItem(batch.curbs, cx, rz, 0, -hwV - curbV * 0.5, 0.105, 0, curbV, 0.19, wH);
+    } else if (arms.west.width < wH - 0.15) {
+      const gap = (wH - arms.west.width) * 0.5;
+      ([-1, 1] as const).forEach((sz) => {
+        pushBatchItem(batch.curbs, cx, rz, 0, -hwV - curbV * 0.5, 0.105, sz * (arms.west!.width * 0.5 + gap * 0.5), curbV, 0.19, gap);
+      });
+    }
+    if (!arms.east) {
+      pushBatchItem(batch.sidewalks, cx, rz, 0, hwV + curbV + walkV * 0.5, 0.095, 0, walkV, 0.14, wH);
+      pushBatchItem(batch.curbs, cx, rz, 0, hwV + curbV * 0.5, 0.105, 0, curbV, 0.19, wH);
+    } else if (arms.east.width < wH - 0.15) {
+      const gap = (wH - arms.east.width) * 0.5;
+      ([-1, 1] as const).forEach((sz) => {
+        pushBatchItem(batch.curbs, cx, rz, 0, hwV + curbV * 0.5, 0.105, sz * (arms.east!.width * 0.5 + gap * 0.5), curbV, 0.19, gap);
+      });
+    }
+
+    if (withCornerLamp) {
+      const lamp = buildStreetLamp(mats);
+      lamp.position.set(cx + hwV + curbV + 0.45, 0.165, rz + hwH + curbH + 0.45);
+      townGroup.add(lamp);
+    }
+  };
+
+  const updateTreeLodBatches = (camX: number, camZ: number, force = false) => {
+    if (!force && Number.isFinite(lastTreeLodCamX)) {
+      const movedSq = (camX - lastTreeLodCamX) ** 2 + (camZ - lastTreeLodCamZ) ** 2;
+      if (movedSq < 9) return;
+    }
+    lastTreeLodCamX = camX;
+    lastTreeLodCamZ = camZ;
+
+    const enterFarSq = 142 * 142;
+    const exitFarSq = 132 * 132;
+
+    for (let g = 0; g < treeBatchGroups.length; g++) {
+      const grp = treeBatchGroups[g];
+      let dirty = force;
+      for (let i = 0; i < grp.instances.length; i++) {
+        const inst = grp.instances[i];
+        const dx = inst.x - camX;
+        const dz = inst.z - camZ;
+        const dSq = dx * dx + dz * dz;
+        if (!inst.isFar && dSq > enterFarSq) {
+          inst.isFar = true;
+          dirty = true;
+        } else if (inst.isFar && dSq < exitFarSq) {
+          inst.isFar = false;
+          dirty = true;
+        }
+      }
+      if (!dirty) continue;
+
+      let nearIdx = 0;
+      let farIdx = 0;
+      for (let i = 0; i < grp.instances.length; i++) {
+        const inst = grp.instances[i];
+        if (inst.isFar) {
+          grp.farBark.setMatrixAt(farIdx, inst.matrix);
+          grp.farBark.setColorAt(farIdx, inst.color);
+          grp.farFoliage.setMatrixAt(farIdx, inst.matrix);
+          grp.farFoliage.setColorAt(farIdx, inst.color);
+          farIdx++;
+        } else {
+          grp.nearBark.setMatrixAt(nearIdx, inst.matrix);
+          grp.nearBark.setColorAt(nearIdx, inst.color);
+          grp.nearFoliage.setMatrixAt(nearIdx, inst.matrix);
+          grp.nearFoliage.setColorAt(nearIdx, inst.color);
+          nearIdx++;
+        }
+      }
+
+      grp.nearBark.count = nearIdx;
+      grp.nearFoliage.count = nearIdx;
+      grp.farBark.count = farIdx;
+      grp.farFoliage.count = farIdx;
+
+      grp.nearBark.visible = nearIdx > 0;
+      grp.nearFoliage.visible = nearIdx > 0;
+      grp.farBark.visible = farIdx > 0;
+      grp.farFoliage.visible = farIdx > 0;
+
+      if (nearIdx > 0) {
+        grp.nearBark.instanceMatrix.needsUpdate = true;
+        grp.nearFoliage.instanceMatrix.needsUpdate = true;
+        if (grp.nearFoliage.instanceColor) grp.nearFoliage.instanceColor.needsUpdate = true;
+      }
+      if (farIdx > 0) {
+        grp.farBark.instanceMatrix.needsUpdate = true;
+        grp.farFoliage.instanceMatrix.needsUpdate = true;
+        if (grp.farFoliage.instanceColor) grp.farFoliage.instanceColor.needsUpdate = true;
+      }
+    }
+  };
+
+  const updateVegChunkLod = (camX: number, camZ: number) => {
+    const nearEnterSq = 128 * 128;
+    const nearExitSq = 138 * 138;
+    const plantEnterSq = 116 * 116;
+    const plantExitSq = 126 * 126;
+    const midEnterSq = 205 * 205;
+    const midExitSq = 218 * 218;
+
+    for (let i = 0; i < vegChunks.length; i++) {
+      const ch = vegChunks[i];
+      const dx = ch.cx - camX;
+      const dz = ch.cz - camZ;
+      const dSq = dx * dx + dz * dz;
+
+      if (!ch.isNear && dSq < nearEnterSq) ch.isNear = true;
+      else if (ch.isNear && dSq > nearExitSq) ch.isNear = false;
+
+      if (!ch.isPlant && dSq < plantEnterSq) ch.isPlant = true;
+      else if (ch.isPlant && dSq > plantExitSq) ch.isPlant = false;
+
+      if (!ch.isMid && dSq < midEnterSq) ch.isMid = true;
+      else if (ch.isMid && dSq > midExitSq) ch.isMid = false;
+
+      for (let m = 0; m < ch.nearMeshes.length; m++) ch.nearMeshes[m].visible = ch.isNear;
+      for (let m = 0; m < ch.midMeshes.length; m++) ch.midMeshes[m].visible = ch.isMid;
+      for (let m = 0; m < ch.plantMeshes.length; m++) ch.plantMeshes[m].visible = ch.isPlant;
+    }
   };
 
   const rebuildTown = (region: CityRegionState) => {
@@ -1067,56 +1077,60 @@ export function createCityWorld(
       zoningOverlayGroup.remove(zoningOverlayGroup.children[0]);
     }
     townHitMeshes.length = 0;
-    airportAircraft.length = 0;
+    vegChunks = [];
+    treeBatchGroups = [];
+    lastTreeLodCamX = Number.NaN;
+    lastTreeLodCamZ = Number.NaN;
 
     const seed =
       region.id.split("").reduce((acc, ch) => acc + ch.charCodeAt(0), 0) +
       region.tier * 37;
     const rand = seededRand(seed);
 
-    // 1. Central Civic Square covering the 4 core plaza cells (rows 5..6, cols 5..6)
-    const sqSize = BLOCK_SIZE * 2 - 6.8;
+    // 1. Central Civic Square tucked strictly inside inner boulevard sidewalks ([-23.3, +23.3])
+    const plazaSpan = (BLOCK_SIZE - BOULEVARD_ROAD_HALF_WIDTH - 1.6) * 2; // 46.6
     const sqWalk = new THREE.Mesh(
-      new THREE.BoxGeometry(sqSize + 3.4, 0.075, sqSize + 3.4),
+      new THREE.BoxGeometry(plazaSpan, 0.14, plazaSpan),
       mats.sidewalkConcrete
     );
-    sqWalk.position.set(0, 0.038, 0);
+    sqWalk.position.set(0, 0.095, 0);
     sqWalk.receiveShadow = true;
     townGroup.add(sqWalk);
 
+    const sqGrassSize = plazaSpan - 4.4; // 42.2
     const sqGrass = new THREE.Mesh(
-      new THREE.BoxGeometry(sqSize, 0.1, sqSize),
+      new THREE.BoxGeometry(sqGrassSize, 0.16, sqGrassSize),
       region.environment.greenery < 40 ? mats.foliageGold : mats.foliageOlive
     );
-    sqGrass.position.set(0, 0.05, 0);
+    sqGrass.position.set(0, 0.1, 0);
     sqGrass.receiveShadow = true;
     townGroup.add(sqGrass);
 
-    const crossA = new THREE.Mesh(new THREE.BoxGeometry(sqSize - 2, 0.115, 3.0), mats.plazaStone);
-    crossA.position.set(0, 0.058, 0);
+    const crossA = new THREE.Mesh(new THREE.BoxGeometry(plazaSpan - 1.2, 0.175, 3.2), mats.plazaStone);
+    crossA.position.set(0, 0.105, 0);
     crossA.receiveShadow = true;
     townGroup.add(crossA);
 
-    const crossB = new THREE.Mesh(new THREE.BoxGeometry(3.0, 0.115, sqSize - 2), mats.plazaStone);
-    crossB.position.set(0, 0.058, 0);
+    const crossB = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.175, plazaSpan - 1.2), mats.plazaStone);
+    crossB.position.set(0, 0.105, 0);
     crossB.receiveShadow = true;
     townGroup.add(crossB);
 
-    const centralHubStone = new THREE.Mesh(new THREE.CylinderGeometry(8.5, 8.8, 0.125, 24), mats.plazaStone);
-    centralHubStone.position.set(0, 0.062, 0);
+    const centralHubStone = new THREE.Mesh(new THREE.CylinderGeometry(8.6, 9.0, 0.19, 28), mats.plazaStone);
+    centralHubStone.position.set(0, 0.11, 0);
     centralHubStone.receiveShadow = true;
     townGroup.add(centralHubStone);
 
     const fountain = buildStoneFountain(mats, region.tier);
-    fountain.position.set(0, 0.12, 0);
+    fountain.position.set(0, 0.2, 0);
     townGroup.add(fountain);
 
-    // Plaza trees, benches & lamps
+    // Plaza corner stone planters, trees, benches & lamps
     const sqTreeOffsets: Array<[number, number, number]> = [
-      [-15, -15, 1.3],
-      [15, -15, 1.2],
-      [-15, 15, 1.25],
-      [15, 15, 1.32],
+      [-16.8, -16.8, 1.3],
+      [16.8, -16.8, 1.2],
+      [-16.8, 16.8, 1.25],
+      [16.8, 16.8, 1.32],
     ];
     sqTreeOffsets.forEach(([tx, tz, sc], idx) => {
       const tree = buildStylizedTree(
@@ -1125,143 +1139,331 @@ export function createCityWorld(
         sc,
         seed + 11 + idx * 7
       );
-      tree.position.set(tx, 0.1, tz);
+      tree.position.set(tx, 0.18, tz);
       townGroup.add(tree);
 
+      const shrub = buildShrubCluster(mats, seed + 81 + idx * 11);
+      shrub.scale.setScalar(0.85);
+      shrub.position.set(tx * 0.78, 0.18, tz * 1.12);
+      townGroup.add(shrub);
+
       const bench = buildParkBench(mats);
-      bench.position.set(tx * 0.55, 0.11, tz * 0.55);
+      bench.position.set(tx * 0.56, 0.19, tz * 0.56);
       bench.rotation.y = Math.atan2(-tx, -tz);
       townGroup.add(bench);
 
-      const flowerBed = buildFlowerBed(mats, seed + 51 + idx * 9);
-      flowerBed.position.set(tx * 0.72, 0.1, tz * 0.92);
-      townGroup.add(flowerBed);
-
-      const hedge = buildGardenHedge(mats, 3.6);
-      hedge.position.set(tx * 0.95, 0.1, tz * 0.62);
-      hedge.rotation.y = Math.PI / 2;
-      townGroup.add(hedge);
+      const lamp = buildStreetLamp(mats);
+      lamp.position.set(tx * 0.68, 0.19, tz * 0.42);
+      townGroup.add(lamp);
     });
 
-    // Road rendering is derived from the same authoritative graph used by construction.
-    const roadSegments = region.roads ?? generateStarterRoadsForTier(region.tier);
-    const roadNodes = new Map<
-      string,
-      {
-        x: number;
-        z: number;
-        width: number;
-        sidewalkWidth: number;
-        category: RoadCategory;
-        degree: number;
-      }
-    >();
-    const addRoadNode = (rLine: number, cLine: number, category: RoadCategory) => {
-      const key = `${rLine},${cLine}`;
-      const point = roadNodeToWorld(rLine, cLine);
-      const spec = ROAD_CATEGORY_SPECS[category];
-      const existing = roadNodes.get(key);
-      if (existing) existing.degree++;
-      if (!existing || spec.width > existing.width) {
-        roadNodes.set(key, {
-          ...point,
-          width: spec.width,
-          sidewalkWidth: spec.sidewalkWidth,
-          category,
-          degree: existing?.degree ?? 1,
-        });
-      }
+    // 2. Dynamic Graph-Backed Segmented Road Network — distinct categories, clean mixed-width intersections & zero sidewalk bleed
+    const regionRoads = getRegionRoads(region);
+    const roadAnalysis = analyzeRoadNetwork(region.grid, regionRoads);
+    currentRoadAnalysis = roadAnalysis;
+
+    const halfSpanIdx = region.tier === 1 ? 3 : region.tier === 2 ? 4 : region.tier === 3 ? 5 : 6;
+    const minLine = 6 - halfSpanIdx;
+    const maxLine = 6 + halfSpanIdx;
+    const minCoord = (minLine - 6) * BLOCK_SIZE;
+    const maxCoord = (maxLine - 6) * BLOCK_SIZE;
+    const upgradeBusLanes = region.upgrades.transit >= 1;
+    const upgradeTramTracks = region.upgrades.transit >= 3;
+
+    const roadBatch: RoadInstanceBatch = {
+      asphalt: [],
+      sidewalks: [],
+      curbs: [],
+      busLanes: [],
+      brassLines: [],
+      trackBeds: [],
+      rails: [],
+      joints: [],
+      stripes: [],
+      sleepers: [],
+      drains: [],
+      manholes: [],
+      disconnectedMarkers: [],
     };
-    for (const segment of roadSegments) {
-      const start =
-        segment.orientation === "h"
-          ? roadNodeToWorld(segment.line, segment.pos)
-          : roadNodeToWorld(segment.pos, segment.line);
-      const end =
-        segment.orientation === "h"
-          ? roadNodeToWorld(segment.line, segment.pos + 1)
-          : roadNodeToWorld(segment.pos + 1, segment.line);
-      const spec = ROAD_CATEGORY_SPECS[segment.category];
-      const style =
-        segment.category === "local"
-          ? "lane"
-          : segment.category === "collector"
-            ? "collector"
-            : "boulevard";
-      addRoadSegment(
-        start.x,
-        start.z,
-        end.x,
-        end.z,
-        spec.width,
-        spec.sidewalkWidth,
-        style,
-        region.upgrades.transit >= 1 && spec.supportsBus,
-        region.upgrades.transit >= 3 && spec.supportsTram,
-        segment
-      );
-      if (segment.orientation === "h") {
-        addRoadNode(segment.line, segment.pos, segment.category);
-        addRoadNode(segment.line, segment.pos + 1, segment.category);
-      } else {
-        addRoadNode(segment.pos, segment.line, segment.category);
-        addRoadNode(segment.pos + 1, segment.line, segment.category);
-      }
+
+    const nodeDims = new Map<string, { wV: number; wH: number; swV: number; swH: number }>();
+    roadAnalysis.nodes.forEach((node, key) => {
+      const nSpec = node.arms.north ? ROAD_CATEGORY_SPECS[node.arms.north.category] : null;
+      const sSpec = node.arms.south ? ROAD_CATEGORY_SPECS[node.arms.south.category] : null;
+      const wSpec = node.arms.west ? ROAD_CATEGORY_SPECS[node.arms.west.category] : null;
+      const eSpec = node.arms.east ? ROAD_CATEGORY_SPECS[node.arms.east.category] : null;
+
+      const maxV = Math.max(nSpec?.width ?? 0, sSpec?.width ?? 0);
+      const maxH = Math.max(wSpec?.width ?? 0, eSpec?.width ?? 0);
+      const wV = maxV > 0 ? maxV : maxH;
+      const wH = maxH > 0 ? maxH : maxV;
+
+      const maxSwV = Math.max(nSpec?.sidewalkWidth ?? 0, sSpec?.sidewalkWidth ?? 0);
+      const maxSwH = Math.max(wSpec?.sidewalkWidth ?? 0, eSpec?.sidewalkWidth ?? 0);
+      const swV = maxSwV > 0 ? maxSwV : maxSwH;
+      const swH = maxSwH > 0 ? maxSwH : maxSwV;
+
+      nodeDims.set(key, { wV, wH, swV, swH });
+    });
+
+    // Regional approach highway connection points on line 7 (z = +28, x = +28)
+    const approachReach = Math.max(maxCoord, 6 * BLOCK_SIZE) + 150;
+    const hasWestApproach = roadAnalysis.nodes.has(makeRoadNodeKey(7, minLine));
+    const hasEastApproach = roadAnalysis.nodes.has(makeRoadNodeKey(7, maxLine));
+    const hasNorthApproach = roadAnalysis.nodes.has(makeRoadNodeKey(minLine, 7));
+    const hasSouthApproach = roadAnalysis.nodes.has(makeRoadNodeKey(maxLine, 7));
+
+    if (hasWestApproach) {
+      const nd = nodeDims.get(makeRoadNodeKey(7, minLine))!;
+      addRoadSpan(-approachReach, BLOCK_SIZE, minCoord - nd.wV * 0.5, BLOCK_SIZE, 5.8, 1.2, "boulevard", false, false, false, false, false, false, roadBatch);
+    }
+    if (hasEastApproach) {
+      const nd = nodeDims.get(makeRoadNodeKey(7, maxLine))!;
+      addRoadSpan(maxCoord + nd.wV * 0.5, BLOCK_SIZE, approachReach, BLOCK_SIZE, 5.8, 1.2, "boulevard", false, false, false, false, false, false, roadBatch);
+    }
+    if (hasNorthApproach) {
+      const nd = nodeDims.get(makeRoadNodeKey(minLine, 7))!;
+      addRoadSpan(BLOCK_SIZE, -approachReach, BLOCK_SIZE, minCoord - nd.wH * 0.5, 5.8, 1.2, "boulevard", false, false, false, false, false, false, roadBatch);
+    }
+    if (hasSouthApproach) {
+      const nd = nodeDims.get(makeRoadNodeKey(maxLine, 7))!;
+      addRoadSpan(BLOCK_SIZE, maxCoord + nd.wH * 0.5, BLOCK_SIZE, approachReach, 5.8, 1.2, "boulevard", false, false, false, false, false, false, roadBatch);
     }
 
-    for (const node of roadNodes.values()) {
-      const nearPlaza = Math.abs(node.x) === BLOCK_SIZE && Math.abs(node.z) === BLOCK_SIZE;
-      addIntersectionPad(
-        node.x,
-        node.z,
-        node.width,
-        node.sidewalkWidth,
-        node.degree >= 3 || nearPlaza
-      );
-      if (
-        node.category === "boulevard" ||
-        node.category === "transit" ||
-        (Math.abs(node.x) <= BLOCK_SIZE * 2 &&
-          Math.abs(node.z) <= BLOCK_SIZE * 2 &&
-          Math.round((node.x + node.z) / BLOCK_SIZE) % 2 === 0)
-      ) {
-        const lamp = buildStreetLamp(mats);
-        lamp.position.set(
-          node.x + node.width * 0.5 + 0.9,
-          0.07,
-          node.z + node.width * 0.5 + 0.9
+    // All built road spans
+    roadAnalysis.segmentsById.forEach((seg) => {
+      const spec = ROAD_CATEGORY_SPECS[seg.category];
+      const kind = seg.category === "local" ? "lane" : seg.category;
+      const isDisconnected = roadAnalysis.disconnectedSegmentIds.has(seg.id);
+      const hasBus = seg.category === "transit" || (seg.category === "boulevard" && upgradeBusLanes);
+      const hasTram = seg.category === "transit" || (seg.category === "boulevard" && upgradeTramTracks);
+
+      if (seg.orientation === "h") {
+        const keyA = makeRoadNodeKey(seg.line, seg.pos);
+        const keyB = makeRoadNodeKey(seg.line, seg.pos + 1);
+        const nodeA = roadAnalysis.nodes.get(keyA);
+        const nodeB = roadAnalysis.nodes.get(keyB);
+        const dimA = nodeDims.get(keyA)!;
+        const dimB = nodeDims.get(keyB)!;
+        const posA = roadNodeToWorld(seg.line, seg.pos);
+        const posB = roadNodeToWorld(seg.line, seg.pos + 1);
+
+        const crossA = Boolean(nodeA && (nodeA.degree >= 3 || (nodeA.junctionKind === "corner" && seg.category !== "local")));
+        const crossB = Boolean(nodeB && (nodeB.degree >= 3 || (nodeB.junctionKind === "corner" && seg.category !== "local")));
+        const decorate =
+          (seg.category === "boulevard" || seg.category === "transit" || (seg.line + seg.pos) % 2 === 0) &&
+          Math.abs(posA.z) <= BLOCK_SIZE * 4;
+
+        addRoadSpan(
+          posA.x + dimA.wV * 0.5,
+          posA.z,
+          posB.x - dimB.wV * 0.5,
+          posB.z,
+          spec.width,
+          spec.sidewalkWidth,
+          kind,
+          hasBus,
+          hasTram,
+          crossA,
+          crossB,
+          decorate,
+          isDisconnected,
+          roadBatch
         );
-        townGroup.add(lamp);
-      }
-    }
+      } else {
+        const keyA = makeRoadNodeKey(seg.pos, seg.line);
+        const keyB = makeRoadNodeKey(seg.pos + 1, seg.line);
+        const nodeA = roadAnalysis.nodes.get(keyA);
+        const nodeB = roadAnalysis.nodes.get(keyB);
+        const dimA = nodeDims.get(keyA)!;
+        const dimB = nodeDims.get(keyB)!;
+        const posA = roadNodeToWorld(seg.pos, seg.line);
+        const posB = roadNodeToWorld(seg.pos + 1, seg.line);
 
-    // 3. Project ALL 144 parcels + conditional Zoning Overlay
-    const padSize = BLOCK_SIZE - 6.6;
-    const parcelGrassGeo = new THREE.BoxGeometry(padSize, 0.04, padSize);
-    const parcelGrassMesh = buildParcelGrassMesh(region.grid, seed, 28);
-    if (parcelGrassMesh) townGroup.add(parcelGrassMesh);
-    const hitPadGeo = new THREE.BoxGeometry(BLOCK_SIZE - 4.0, 0.05, BLOCK_SIZE - 4.0);
-    const zoneOverlayGeo = new THREE.BoxGeometry(padSize + 0.6, 0.1, padSize + 0.6);
-    const zoneWireGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(padSize + 0.7, 0.22, padSize + 0.7));
-    const unlockedWireMat = new THREE.LineBasicMaterial({ color: "#86EFAC" });
-    const lockedWireMat = new THREE.LineBasicMaterial({ color: "#94A3B8", transparent: true, opacity: 0.45 });
+        const crossA = Boolean(nodeA && (nodeA.degree >= 3 || (nodeA.junctionKind === "corner" && seg.category !== "local")));
+        const crossB = Boolean(nodeB && (nodeB.degree >= 3 || (nodeB.junctionKind === "corner" && seg.category !== "local")));
+        const decorate =
+          (seg.category === "boulevard" || seg.category === "transit" || (seg.line + seg.pos) % 2 === 1) &&
+          Math.abs(posA.x) <= BLOCK_SIZE * 4;
+
+        addRoadSpan(
+          posA.x,
+          posA.z + dimA.wH * 0.5,
+          posB.x,
+          posB.z - dimB.wH * 0.5,
+          spec.width,
+          spec.sidewalkWidth,
+          kind,
+          hasBus,
+          hasTram,
+          crossA,
+          crossB,
+          decorate,
+          isDisconnected,
+          roadBatch
+        );
+      }
+    });
+
+    // Clean intersection junctions, corners & dead-end caps (handles mixed road categories!)
+    roadAnalysis.nodes.forEach((node, key) => {
+      if (node.rLine === 6 && node.cLine === 6) return;
+      const { x: cx, z: rz } = roadNodeToWorld(node.rLine, node.cLine);
+      const dims = nodeDims.get(key)!;
+
+      const toArmSpec = (seg: { category: RoadCategory } | null) =>
+        seg
+          ? {
+              width: ROAD_CATEGORY_SPECS[seg.category].width,
+              sw: ROAD_CATEGORY_SPECS[seg.category].sidewalkWidth,
+              kind: seg.category,
+            }
+          : null;
+
+      const wArm =
+        node.arms.west
+          ? toArmSpec(node.arms.west)
+          : node.rLine === 7 && node.cLine === minLine && hasWestApproach
+            ? { width: 5.8, sw: 1.2, kind: "boulevard" as RoadCategory }
+            : null;
+      const eArm =
+        node.arms.east
+          ? toArmSpec(node.arms.east)
+          : node.rLine === 7 && node.cLine === maxLine && hasEastApproach
+            ? { width: 5.8, sw: 1.2, kind: "boulevard" as RoadCategory }
+            : null;
+      const nArm =
+        node.arms.north
+          ? toArmSpec(node.arms.north)
+          : node.cLine === 7 && node.rLine === minLine && hasNorthApproach
+            ? { width: 5.8, sw: 1.2, kind: "boulevard" as RoadCategory }
+            : null;
+      const sArm =
+        node.arms.south
+          ? toArmSpec(node.arms.south)
+          : node.cLine === 7 && node.rLine === maxLine && hasSouthApproach
+            ? { width: 5.8, sw: 1.2, kind: "boulevard" as RoadCategory }
+            : null;
+
+      const tramH = Boolean(
+        (node.arms.west?.category === "transit" || node.arms.east?.category === "transit") ||
+          (upgradeTramTracks &&
+            (node.arms.west?.category === "boulevard" || node.arms.east?.category === "boulevard"))
+      );
+      const tramV = Boolean(
+        (node.arms.north?.category === "transit" || node.arms.south?.category === "transit") ||
+          (upgradeTramTracks &&
+            (node.arms.north?.category === "boulevard" || node.arms.south?.category === "boulevard"))
+      );
+      const busH = Boolean(
+        node.arms.west?.category === "transit" ||
+          node.arms.east?.category === "transit" ||
+          (upgradeBusLanes &&
+            (node.arms.west?.category === "boulevard" || node.arms.east?.category === "boulevard"))
+      );
+      const busV = Boolean(
+        node.arms.north?.category === "transit" ||
+          node.arms.south?.category === "transit" ||
+          (upgradeBusLanes &&
+            (node.arms.north?.category === "boulevard" || node.arms.south?.category === "boulevard"))
+      );
+
+      let straightStyle: { axis: "h" | "v"; kind: RoadCategory } | null = null;
+      if (node.junctionKind === "straight") {
+        if (node.arms.west && node.arms.east) {
+          straightStyle = { axis: "h", kind: node.arms.west.category };
+        } else if (node.arms.north && node.arms.south) {
+          straightStyle = { axis: "v", kind: node.arms.north.category };
+        }
+      }
+
+      const nearPlaza = Math.abs(cx) === BLOCK_SIZE && Math.abs(rz) === BLOCK_SIZE;
+      const withLamp =
+        nearPlaza ||
+        (node.degree >= 3 && Math.abs(cx) <= BLOCK_SIZE * 3 && Math.abs(rz) <= BLOCK_SIZE * 3 && (node.rLine + node.cLine) % 2 === 0);
+
+      addIntersectionJunction(
+        cx,
+        rz,
+        dims.wV,
+        dims.wH,
+        dims.swV,
+        dims.swH,
+        { west: wArm, east: eArm, north: nArm, south: sArm },
+        tramH,
+        tramV,
+        busH,
+        busV,
+        straightStyle,
+        withLamp,
+        roadBatch
+      );
+    });
+
+    // Flush ALL static road spans, junctions & markings (batched InstancedMesh draw calls!)
+    const flushBatch = (
+      matrices: THREE.Matrix4[],
+      geo: THREE.BufferGeometry,
+      mat: THREE.Material,
+      receiveShadow = false
+    ) => {
+      if (matrices.length === 0) return;
+      const im = new THREE.InstancedMesh(geo, mat, matrices.length);
+      im.userData.isSharedGeometry = true;
+      im.castShadow = false;
+      im.receiveShadow = receiveShadow;
+      for (let i = 0; i < matrices.length; i++) {
+        im.setMatrixAt(i, matrices[i]);
+      }
+      im.instanceMatrix.needsUpdate = true;
+      im.computeBoundingSphere();
+      townGroup.add(im);
+    };
+
+    const unitBox = getSharedBoxGeo(1, 1, 1);
+    const unitCyl = getSharedCylinderGeo(0.5, 0.5, 1, 10);
+    flushBatch(roadBatch.asphalt, unitBox, mats.asphaltRoad, true);
+    flushBatch(roadBatch.sidewalks, unitBox, mats.sidewalkConcrete, true);
+    flushBatch(roadBatch.curbs, unitBox, mats.curbStone, true);
+    flushBatch(roadBatch.busLanes, unitBox, mats.busLaneTeal, true);
+    flushBatch(roadBatch.brassLines, unitBox, mats.monumentBrass, false);
+    flushBatch(roadBatch.trackBeds, unitBox, mats.charcoalTrim, true);
+    flushBatch(roadBatch.rails, unitBox, mats.metalSteel, true);
+    flushBatch(roadBatch.joints, unitBox, mats.curbStone, false);
+    flushBatch(roadBatch.stripes, unitBox, mats.crosswalkStripe, false);
+    flushBatch(roadBatch.sleepers, unitBox, mats.woodTimber, true);
+    flushBatch(roadBatch.drains, unitBox, mats.ironDark, false);
+    flushBatch(roadBatch.manholes, unitCyl, mats.ironDark, false);
+    flushBatch(roadBatch.disconnectedMarkers, unitBox, mats.protestCrimson, false);
+
+    // 3. Project ALL 144 parcels + conditional Zoning Overlay (shared geometries!)
+    const padSize = parcelPadSize;
+    const parcelGrassGeo = getSharedBoxGeo(padSize, 0.04, padSize);
+    const hitPadGeo = getSharedBoxGeo(BLOCK_SIZE - 5.2, 0.05, BLOCK_SIZE - 5.2);
+    const zoneOverlayGeo = getSharedBoxGeo(padSize + 0.6, 0.1, padSize + 0.6);
+
+    const parcelWorldBoxes = new Map<string, Array<{ minX: number; maxX: number; minZ: number; maxZ: number }>>();
+    const treePositions: Array<{ x: number; z: number; y: number; scale: number }> = [];
+    const builtAirports: BuiltAirportInstance[] = [];
 
     for (const block of region.grid) {
       const { x, z } = gridCellCenter(block.row, block.col, BLOCK_SIZE);
       const isCenterPlaza = block.quarter === "civic_square";
 
       // Invisible/ground raycast hit pad so every single parcel (even outskirts) is selectable
-      const hitTile = new THREE.Mesh(
+      const hitTile = makeSharedMesh(
         hitPadGeo,
         block.unlocked
           ? block.kind === "park"
             ? mats.foliageLush
             : mats.foliageOlive
-          : mats.groundGrass
+          : mats.groundGrass,
+        false,
+        true
       );
       hitTile.position.set(x, block.unlocked ? 0.015 : -0.01, z);
-      hitTile.receiveShadow = true;
-      hitTile.userData = { row: block.row, col: block.col };
+      hitTile.userData.row = block.row;
+      hitTile.userData.col = block.col;
       townGroup.add(hitTile);
       townHitMeshes.push(hitTile);
 
@@ -1276,7 +1478,7 @@ export function createCityWorld(
               : block.quarter === "waterfront_sw"
                 ? mats.zonePark
                 : mats.zoneTransit;
-        const zonePad = new THREE.Mesh(zoneOverlayGeo, zMat);
+        const zonePad = makeSharedMesh(zoneOverlayGeo, zMat, false, false);
         zonePad.position.set(x, 0.12, z);
         zoningOverlayGroup.add(zonePad);
 
@@ -1284,11 +1486,23 @@ export function createCityWorld(
           zoneWireGeo,
           block.unlocked ? unlockedWireMat : lockedWireMat
         );
+        wire.userData.isSharedGeometry = true;
         wire.position.set(x, 0.16, z);
         zoningOverlayGroup.add(wire);
       }
 
       if (isCenterPlaza) {
+        if (block.hasProtest) {
+          for (let p = 0; p < 3; p++) {
+            const banner = new THREE.Mesh(
+              new THREE.BoxGeometry(1.6, 2.2, 0.2),
+              mats.protestCrimson
+            );
+            banner.position.set(x - 3 + p * 3, 1.1, z + 2);
+            banner.castShadow = true;
+            townGroup.add(banner);
+          }
+        }
         if (block.monumentId) {
           const mon = buildMonumentObelisk(mats);
           mon.position.set(x, 0.12, z);
@@ -1298,15 +1512,17 @@ export function createCityWorld(
       }
 
       if (!block.unlocked) {
-        // Organic countryside groves outside the city limits (no spreadsheet grid lines)
-        if ((block.row * 7 + block.col * 11) % 4 === 0) {
+        // Organic countryside groves outside the city limits (multi-species clusters)
+        if ((block.row * 7 + block.col * 11) % 3 === 0) {
           const wildTree = buildStylizedTree(
             mats,
             region.id === "arid_oasis" ? "gold" : "starter",
-            0.95 + rand() * 0.35,
+            0.92 + rand() * 0.42,
             seed + block.row * 13 + block.col
           );
-          wildTree.position.set(x + (rand() - 0.5) * 9, 0, z + (rand() - 0.5) * 9);
+          const tx = x + (rand() - 0.5) * 10;
+          const tz = z + (rand() - 0.5) * 10;
+          wildTree.position.set(tx, -0.01, tz);
           townGroup.add(wildTree);
         }
         continue;
@@ -1314,38 +1530,59 @@ export function createCityWorld(
 
       // Unlocked urban parcel (position, rotation, level & assetId synced with Graphics Contract)
       const buildingContract = graphicsSnapshot.buildings[block.row * 12 + block.col];
-      const sigKey = `${block.row}:${block.col}`;
-      const nextSig = `${block.facility}:${block.facilityLevel ?? 1}`;
-      const prevSig = knownBlockSignatures.get(sigKey);
-      knownBlockSignatures.set(sigKey, nextSig);
-
       if (block.facility === "airport") {
         if (isAirportAnchorBlock(block)) {
-          const footprint = block.airportFootprint ?? {
+          const fp = block.airportFootprint ?? {
             anchorRow: block.row,
             anchorCol: block.col,
             spanRows: 2,
             spanCols: 2,
             rotationQuarter: 0 as const,
           };
-          const airportVisual = buildAirportVisual(
-            block.facilityLevel ?? 1,
-            footprint.spanRows,
-            footprint.spanCols
-          );
-          const center = gridCellCenter(
-            footprint.anchorRow + (footprint.spanRows - 1) / 2,
-            footprint.anchorCol + (footprint.spanCols - 1) / 2,
-            BLOCK_SIZE
-          );
-          airportVisual.position.set(center.x, 0.1, center.z);
-          airportVisual.rotation.y = (footprint.rotationQuarter * Math.PI) / 2;
-          townGroup.add(airportVisual);
-        }
-        continue;
-      }
+          const apLevel: 1 | 2 = (block.facilityLevel ?? 1) >= 2 ? 2 : 1;
+          const centerX = (fp.anchorCol + (fp.spanCols - 1) * 0.5 - 5.5) * BLOCK_SIZE;
+          const centerZ = (fp.anchorRow + (fp.spanRows - 1) * 0.5 - 5.5) * BLOCK_SIZE;
+          const rotY = (fp.rotationQuarter % 4) * (Math.PI / 2);
 
-      if (block.facility && block.facility !== "none") {
+          const { group: apGroup, anchors } = buildAirportFacility(apLevel, mats, airMats);
+          apGroup.position.set(centerX, 0.01, centerZ);
+          apGroup.rotation.y = rotY;
+          apGroup.userData = {
+            ...apGroup.userData,
+            instanceId: buildingContract?.instanceId,
+            assetId: buildingContract?.assetId,
+            operationalStatus: buildingContract?.operationalStatus,
+          };
+          apGroup.traverse((child) => {
+            if (child instanceof THREE.Mesh && !child.userData.noHitTest) {
+              child.userData.row = block.row;
+              child.userData.col = block.col;
+              townHitMeshes.push(child);
+            }
+          });
+          townGroup.add(apGroup);
+
+          builtAirports.push({
+            id: `${block.row},${block.col}`,
+            level: apLevel,
+            centerX,
+            centerZ,
+            rotationY: rotY,
+            anchors,
+          });
+
+          const pAccess = roadAnalysis.parcelAccess.get(`${block.row},${block.col}`);
+          if (pAccess && !pAccess.isConnectedToNetwork) {
+            const warnPost = new THREE.Mesh(
+              getSharedBoxGeo(0.75, 1.85, 0.75),
+              mats.protestCrimson
+            );
+            warnPost.userData.isSharedGeometry = true;
+            warnPost.position.set(centerX, 1.0, centerZ);
+            townGroup.add(warnPost);
+          }
+        }
+      } else if (block.facility && block.facility !== "none") {
         const bGroup = buildFacilityBuilding(
           block.facility,
           mats,
@@ -1354,68 +1591,70 @@ export function createCityWorld(
           block.hasSolarRoof,
           block.facilityLevel ?? 1
         );
-        bGroup.position.set(x, buildingContract?.position.y ?? 0.05, z);
-        bGroup.rotation.y = buildingContract?.rotationY ?? ((block.row + block.col) % 4) * (Math.PI / 2);
+        const by = buildingContract?.position.y ?? 0.05;
+        const rotY = buildingContract?.rotationY ?? ((block.row + block.col) % 4) * (Math.PI / 2);
+        bGroup.position.set(x, by, z);
+        bGroup.rotation.y = rotY;
         bGroup.userData = {
+          ...bGroup.userData,
           instanceId: buildingContract?.instanceId,
           assetId: buildingContract?.assetId,
           operationalStatus: buildingContract?.operationalStatus,
         };
-
-        // Visible 3D operational & damage markers
-        const opStatus = buildingContract?.operationalStatus;
-        if (opStatus === "damaged") {
-          for (const side of [-1, 1]) {
-            const beam = new THREE.Mesh(
-              new THREE.BoxGeometry(0.28, 3.6, 0.28),
-              mats.woodTimber
-            );
-            beam.position.set(side * 4.2, 1.8, side * 4.2);
-            beam.rotation.z = side * 0.22;
-            bGroup.add(beam);
-          }
-          const hazardBeacon = new THREE.Mesh(
-            new THREE.OctahedronGeometry(0.68, 0),
-            mats.clinicCrimson
-          );
-          hazardBeacon.position.set(0, 6.4 + (block.facilityLevel ?? 1) * 1.1, 0);
-          bGroup.add(hazardBeacon);
-        } else if (opStatus === "brownout") {
-          const outageMarker = new THREE.Mesh(
-            new THREE.BoxGeometry(0.95, 0.95, 0.95),
-            mats.monumentBrass
-          );
-          outageMarker.position.set(2.4, 5.8 + (block.facilityLevel ?? 1) * 1.0, 2.4);
-          outageMarker.rotation.y = Math.PI / 4;
-          bGroup.add(outageMarker);
-        } else if (opStatus === "water_shortage") {
-          const waterMarker = new THREE.Mesh(
-            new THREE.ConeGeometry(0.65, 1.35, 8),
-            mats.waterFountain
-          );
-          waterMarker.position.set(-2.2, 5.9 + (block.facilityLevel ?? 1) * 1.0, 2.2);
-          waterMarker.rotation.x = Math.PI;
-          bGroup.add(waterMarker);
-        } else if (opStatus === "understaffed") {
-          const staffMarker = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.55, 0.55, 0.85, 8),
-            mats.monumentBrass
-          );
-          staffMarker.position.set(0, 5.5 + (block.facilityLevel ?? 1) * 0.9, -2.5);
-          bGroup.add(staffMarker);
-        }
-
         bGroup.traverse((child) => {
           if (child instanceof THREE.Mesh && !child.userData.noHitTest) {
-            child.userData = { row: block.row, col: block.col };
+            child.userData.row = block.row;
+            child.userData.col = block.col;
             townHitMeshes.push(child);
           }
         });
         townGroup.add(bGroup);
 
-        if (hasBuiltOnce && prevSig !== nextSig) {
-          bGroup.scale.setScalar(0.28);
-          popAnimations.push({ target: bGroup, elapsed: 0, duration: 0.36 });
+        const pAccess = roadAnalysis.parcelAccess.get(`${block.row},${block.col}`);
+        if (pAccess && !pAccess.isConnectedToNetwork) {
+          const warnRing = new THREE.LineSegments(
+            zoneWireGeo,
+            pAccess.accessStatus === "disconnected_road"
+              ? warnDisconnectedWireMat
+              : warnNoRoadWireMat
+          );
+          warnRing.userData.isSharedGeometry = true;
+          warnRing.position.set(x, 0.28, z);
+          townGroup.add(warnRing);
+
+          const warnPost = new THREE.Mesh(
+            getSharedBoxGeo(0.55, 1.35, 0.55),
+            mats.protestCrimson
+          );
+          warnPost.userData.isSharedGeometry = true;
+          warnPost.position.set(x + padSize * 0.44, 0.8, z + padSize * 0.44);
+          townGroup.add(warnPost);
+        }
+
+        // Transform parcel local structure footprints into world XZ exclusion AABBs for grass
+        const localObs = bGroup.userData.obstructionBoxes as
+          | Array<{ minX: number; maxX: number; minZ: number; maxZ: number }>
+          | undefined;
+        if (localObs && localObs.length > 0) {
+          const cosR = Math.cos(rotY);
+          const sinR = Math.sin(rotY);
+          const worldBoxes = localObs.map((ob) => {
+            const c0x = ob.minX * cosR + ob.minZ * sinR;
+            const c0z = -ob.minX * sinR + ob.minZ * cosR;
+            const c1x = ob.maxX * cosR + ob.minZ * sinR;
+            const c1z = -ob.maxX * sinR + ob.minZ * cosR;
+            const c2x = ob.minX * cosR + ob.maxZ * sinR;
+            const c2z = -ob.minX * sinR + ob.maxZ * cosR;
+            const c3x = ob.maxX * cosR + ob.maxZ * sinR;
+            const c3z = -ob.maxX * sinR + ob.maxZ * cosR;
+            return {
+              minX: x + Math.min(c0x, c1x, c2x, c3x),
+              maxX: x + Math.max(c0x, c1x, c2x, c3x),
+              minZ: z + Math.min(c0z, c1z, c2z, c3z),
+              maxZ: z + Math.max(c0z, c1z, c2z, c3z),
+            };
+          });
+          parcelWorldBoxes.set(`${block.row},${block.col}`, worldBoxes);
         }
 
         // Boulevard edge street trees along inner parcels
@@ -1426,13 +1665,15 @@ export function createCityWorld(
         }
       } else {
         // Vacant buildable urban parcel: natural grass lot with low shrubs/sapling (no neon grid box!)
-        const vacantLawn = new THREE.Mesh(
+        const vacantLawn = makeSharedMesh(
           parcelGrassGeo,
-          block.kind === "park" ? mats.foliageLush : mats.foliageOlive
+          block.kind === "park" ? mats.foliageLush : mats.foliageOlive,
+          false,
+          true
         );
         vacantLawn.position.set(x, 0.025, z);
-        vacantLawn.receiveShadow = true;
-        vacantLawn.userData = { row: block.row, col: block.col };
+        vacantLawn.userData.row = block.row;
+        vacantLawn.userData.col = block.col;
         townGroup.add(vacantLawn);
         townHitMeshes.push(vacantLawn);
 
@@ -1454,14 +1695,464 @@ export function createCityWorld(
       }
     }
 
-    treeBatches = batchTreeInstances(
-      townGroup,
-      new Set(popAnimations.map((animation) => animation.target))
-    );
+    // 4. Promote ALL trees across plaza, boulevards, parks, yards, and countryside into Near/Far LOD InstancedMesh batches
+    townGroup.updateMatrixWorld(true);
+    const treeGroupsToRemove: THREE.Object3D[] = [];
+    const groupedTrees = new Map<
+      string,
+      {
+        meta: TreeBatchMeta;
+        entries: Array<{ matrix: THREE.Matrix4; color: THREE.Color; x: number; z: number }>;
+      }
+    >();
+    const soilMatrices: THREE.Matrix4[] = [];
+    const soilColors: THREE.Color[] = [];
+    const _treePos = new THREE.Vector3();
+    const _treeQuat = new THREE.Quaternion();
+    const _treeScale = new THREE.Vector3();
+    const _soilDummy = new THREE.Object3D();
+
+    townGroup.traverse((obj) => {
+      if (!obj.userData.isTree) return;
+      const meta = obj.userData.treeBatchMeta as TreeBatchMeta | undefined;
+      if (!meta) return;
+      obj.matrixWorld.decompose(_treePos, _treeQuat, _treeScale);
+      const instMat = new THREE.Matrix4().compose(
+        _treePos,
+        _treeQuat,
+        _treeScale.multiplyScalar(meta.scale)
+      );
+      treePositions.push({ x: _treePos.x, z: _treePos.z, y: _treePos.y, scale: meta.scale });
+
+      const batchKey = `${meta.template.key}|${meta.barkMat.uuid}|${meta.foliageMat.uuid}`;
+      let entryGroup = groupedTrees.get(batchKey);
+      if (!entryGroup) {
+        entryGroup = { meta, entries: [] };
+        groupedTrees.set(batchKey, entryGroup);
+      }
+      entryGroup.entries.push({
+        matrix: instMat,
+        color: new THREE.Color(meta.tintHex),
+        x: _treePos.x,
+        z: _treePos.z,
+      });
+
+      // Soft soil/moss ground ring beneath each tree trunk
+      _soilDummy.position.set(_treePos.x, _treePos.y + 0.008, _treePos.z);
+      _soilDummy.rotation.set(0, 0, 0);
+      _soilDummy.scale.set(0.88 * meta.scale, 1, 0.88 * meta.scale);
+      _soilDummy.updateMatrix();
+      soilMatrices.push(_soilDummy.matrix.clone());
+      soilColors.push(new THREE.Color(region.id === "arid_oasis" ? 0x6f6041 : 0x45522d));
+
+      treeGroupsToRemove.push(obj);
+    });
+
+    treeGroupsToRemove.forEach((node) => node.removeFromParent());
+
+    groupedTrees.forEach(({ meta, entries }) => {
+      const maxCount = entries.length;
+      if (maxCount === 0) return;
+
+      const nearBark = new THREE.InstancedMesh(meta.template.barkNear, meta.barkMat, maxCount);
+      const nearFoliage = new THREE.InstancedMesh(meta.template.foliageNear, meta.foliageMat, maxCount);
+      const farBark = new THREE.InstancedMesh(meta.template.barkFar, meta.barkMat, maxCount);
+      const farFoliage = new THREE.InstancedMesh(meta.template.foliageFar, meta.foliageMat, maxCount);
+
+      [nearBark, nearFoliage, farBark, farFoliage].forEach((im, idx) => {
+        im.userData.isSharedGeometry = true;
+        im.frustumCulled = false;
+        im.castShadow = idx < 2; // selective shadows ONLY on near detailed trees
+        im.receiveShadow = true;
+        townGroup.add(im);
+      });
+
+      const instances: TreeBatchInstance[] = entries.map((e, idx) => {
+        nearBark.setMatrixAt(idx, e.matrix);
+        nearBark.setColorAt(idx, e.color);
+        nearFoliage.setMatrixAt(idx, e.matrix);
+        nearFoliage.setColorAt(idx, e.color);
+        return { matrix: e.matrix, color: e.color, x: e.x, z: e.z, isFar: false };
+      });
+
+      treeBatchGroups.push({
+        nearBark,
+        nearFoliage,
+        farBark,
+        farFoliage,
+        instances,
+      });
+    });
+
+    // 5. Spatial Chunked Procedural Grass, Clover/Wildflowers & Soil Transitions
+    const isClearOfRoads = (wx: number, wz: number, extraMargin = 0.42): boolean => {
+      if (Math.abs(wx) < 23.6 && Math.abs(wz) < 23.6) {
+        return (
+          Math.abs(wx) > 2.05 &&
+          Math.abs(wz) > 2.05 &&
+          Math.abs(wx) < 20.3 &&
+          Math.abs(wz) < 20.3 &&
+          wx * wx + wz * wz > 9.6 * 9.6
+        );
+      }
+
+      // Check built road spans along grid edges
+      let clear = true;
+      roadAnalysis.segmentsById.forEach((seg) => {
+        if (!clear) return;
+        const spec = ROAD_CATEGORY_SPECS[seg.category];
+        const hw = spec.width * 0.5 + spec.sidewalkWidth + extraMargin;
+        if (seg.orientation === "h") {
+          const rz = (seg.line - 6) * BLOCK_SIZE;
+          const xMin = (seg.pos - 6) * BLOCK_SIZE - hw;
+          const xMax = (seg.pos + 1 - 6) * BLOCK_SIZE + hw;
+          if (Math.abs(wz - rz) < hw && wx >= xMin && wx <= xMax) {
+            clear = false;
+          }
+        } else {
+          const cx = (seg.line - 6) * BLOCK_SIZE;
+          const zMin = (seg.pos - 6) * BLOCK_SIZE - hw;
+          const zMax = (seg.pos + 1 - 6) * BLOCK_SIZE + hw;
+          if (Math.abs(wx - cx) < hw && wz >= zMin && wz <= zMax) {
+            clear = false;
+          }
+        }
+      });
+      if (!clear) return false;
+
+      // Check junction corner pads
+      nodeDims.forEach((dims, key) => {
+        if (!clear) return;
+        const node = roadAnalysis.nodes.get(key);
+        if (!node) return;
+        const { x: cx, z: rz } = roadNodeToWorld(node.rLine, node.cLine);
+        if (
+          Math.abs(wx - cx) < dims.wV * 0.5 + dims.swV + extraMargin &&
+          Math.abs(wz - rz) < dims.wH * 0.5 + dims.swH + extraMargin
+        ) {
+          clear = false;
+        }
+      });
+      if (!clear) return false;
+
+      // Check 4 outer approach highways if connected
+      if (hasWestApproach && Math.abs(wz - BLOCK_SIZE) < 4.7 + extraMargin && wx < minCoord) return false;
+      if (hasEastApproach && Math.abs(wz - BLOCK_SIZE) < 4.7 + extraMargin && wx > maxCoord) return false;
+      if (hasNorthApproach && Math.abs(wx - BLOCK_SIZE) < 4.7 + extraMargin && wz < minCoord) return false;
+      if (hasSouthApproach && Math.abs(wx - BLOCK_SIZE) < 4.7 + extraMargin && wz > maxCoord) return false;
+
+      return true;
+    };
+
+    const isClearOfTreeTrunks = (wx: number, wz: number): boolean => {
+      for (let i = 0; i < treePositions.length; i++) {
+        const tp = treePositions[i];
+        const dx = wx - tp.x;
+        const dz = wz - tp.z;
+        const minR = 0.36 * tp.scale;
+        if (dx * dx + dz * dz < minR * minR) return false;
+      }
+      return true;
+    };
+
+    const chunkSize = 72;
+    const chunkHalf = 3; // 6x6 chunks spanning [-216, +216]
+    interface ChunkData {
+      cx: number;
+      cz: number;
+      near0M: THREE.Matrix4[];
+      near0C: THREE.Color[];
+      near1M: THREE.Matrix4[];
+      near1C: THREE.Color[];
+      midM: THREE.Matrix4[];
+      midC: THREE.Color[];
+      plant0M: THREE.Matrix4[];
+      plant0C: THREE.Color[];
+      plant1M: THREE.Matrix4[];
+      plant1C: THREE.Color[];
+    }
+    const chunkMap = new Map<string, ChunkData>();
+    const getChunk = (wx: number, wz: number): ChunkData => {
+      const ix = THREE.MathUtils.clamp(Math.floor((wx + chunkHalf * chunkSize) / chunkSize), 0, chunkHalf * 2 - 1);
+      const iz = THREE.MathUtils.clamp(Math.floor((wz + chunkHalf * chunkSize) / chunkSize), 0, chunkHalf * 2 - 1);
+      const key = `${ix},${iz}`;
+      let c = chunkMap.get(key);
+      if (!c) {
+        c = {
+          cx: -chunkHalf * chunkSize + (ix + 0.5) * chunkSize,
+          cz: -chunkHalf * chunkSize + (iz + 0.5) * chunkSize,
+          near0M: [], near0C: [], near1M: [], near1C: [],
+          midM: [], midC: [],
+          plant0M: [], plant0C: [], plant1M: [], plant1C: [],
+        };
+        chunkMap.set(key, c);
+      }
+      return c;
+    };
+
+    const isDryBiome = region.id === "arid_oasis" || region.environment.greenery < 40;
+    const isCoolBiome = region.id === "coastal_harbor" || region.id === "alpine_hub";
+    const grassPalette = isDryBiome
+      ? [0x768b3d, 0x869444, 0x677c36, 0x96994b, 0x5d7031]
+      : isCoolBiome
+        ? [0x4c7c32, 0x5a8c3c, 0x416c2c, 0x679846, 0x518238]
+        : [0x53812f, 0x619138, 0x6e9e41, 0x477328, 0x7aa848, 0x5a8436];
+    const fernPalette = isDryBiome ? [0xe8dfa8, 0xd8d094] : [0xffffff, 0xf2f7e4, 0xe4eed6];
+    const flowerPalette = isDryBiome
+      ? [0xffe9b5, 0xf5d69b, 0xe6e0b8]
+      : [0xffffff, 0xfff3d4, 0xffe4b8, 0xeef5d8];
+
+    const vegRand = seededRand(seed + 7919);
+    const _vegDummy = new THREE.Object3D();
+
+    const clusterNoise = (x: number, z: number): number =>
+      0.5 +
+      0.3 * Math.sin(x * 0.21 + z * 0.13) +
+      0.2 * Math.cos(x * 0.43 - z * 0.37);
+
+    const pushVeg = (
+      wx: number,
+      wy: number,
+      wz: number,
+      sx: number,
+      sy: number,
+      sz: number,
+      kind: "near" | "mid" | "fern" | "flower"
+    ) => {
+      const ch = getChunk(wx, wz);
+      _vegDummy.position.set(wx, wy, wz);
+      _vegDummy.rotation.set(0, vegRand() * Math.PI * 2, 0);
+      _vegDummy.scale.set(sx, sy, sz);
+      _vegDummy.updateMatrix();
+      const mat = _vegDummy.matrix.clone();
+
+      if (kind === "near") {
+        const col = new THREE.Color(grassPalette[Math.floor(vegRand() * grassPalette.length)]);
+        const patchBoost = 0.92 + clusterNoise(wx, wz) * 0.16;
+        col.multiplyScalar(patchBoost);
+        if (vegRand() > 0.5) {
+          ch.near0M.push(mat);
+          ch.near0C.push(col);
+        } else {
+          ch.near1M.push(mat);
+          ch.near1C.push(col);
+        }
+      } else if (kind === "mid") {
+        const col = new THREE.Color(grassPalette[Math.floor(vegRand() * grassPalette.length)]);
+        ch.midM.push(mat);
+        ch.midC.push(col);
+      } else if (kind === "fern") {
+        const col = new THREE.Color(fernPalette[Math.floor(vegRand() * fernPalette.length)]);
+        ch.plant0M.push(mat);
+        ch.plant0C.push(col);
+      } else {
+        const col = new THREE.Color(flowerPalette[Math.floor(vegRand() * flowerPalette.length)]);
+        ch.plant1M.push(mat);
+        ch.plant1C.push(col);
+      }
+    };
+
+    // 5a. Civic Plaza 4 lush quadrants (y = 0.18)
+    for (let i = 0; i < 1100; i++) {
+      const qx = (i % 2 === 0 ? 1 : -1) * (2.4 + vegRand() * 17.5);
+      const qz = (i % 4 < 2 ? 1 : -1) * (2.4 + vegRand() * 17.5);
+      if (qx * qx + qz * qz < 9.7 * 9.7) continue;
+      if (!isClearOfRoads(qx, qz, 0.3) || !isClearOfTreeTrunks(qx, qz)) continue;
+      if (clusterNoise(qx, qz) < 0.2 && vegRand() > 0.42) continue;
+
+      const s = 0.9 + vegRand() * 0.42;
+      if (i < 820) {
+        pushVeg(qx, 0.18, qz, s, s * (0.72 + vegRand() * 0.3), s, "near");
+      } else if (i < 1000) {
+        pushVeg(qx, 0.18, qz, s * 1.3, s * 0.92, s * 1.3, "mid");
+      } else {
+        pushVeg(qx, 0.18, qz, s * 0.92, s * 0.92, s * 0.92, vegRand() > 0.45 ? "flower" : "fern");
+      }
+    }
+
+    // 5b. All 144 parcels (parks, green facility yards, vacant lots, countryside groves)
+    for (const block of region.grid) {
+      if (block.quarter === "civic_square") continue;
+      const { x, z } = gridCellCenter(block.row, block.col, BLOCK_SIZE);
+
+      if (!block.unlocked) {
+        // Countryside grass clusters & meadow tufts within visible region bounds
+        if (Math.abs(x) > 196 || Math.abs(z) > 196) continue;
+        const count = Math.abs(x) < 135 && Math.abs(z) < 135 ? 36 : 20;
+        for (let i = 0; i < count; i++) {
+          const wx = x + (vegRand() - 0.5) * 23;
+          const wz = z + (vegRand() - 0.5) * 23;
+          if (!isClearOfRoads(wx, wz, 0.65) || !isClearOfTreeTrunks(wx, wz)) continue;
+          if (clusterNoise(wx, wz) < 0.3 && vegRand() > 0.35) continue;
+          const sc = 1.1 + vegRand() * 0.55;
+          if (i < count * 0.45 && Math.abs(wx) < 140 && Math.abs(wz) < 140) {
+            pushVeg(wx, -0.01, wz, sc, sc * (0.95 + vegRand() * 0.38), sc, "near");
+          } else {
+            pushVeg(wx, -0.01, wz, sc * 1.4, sc * 1.1, sc * 1.4, "mid");
+          }
+        }
+        continue;
+      }
+
+      if (!block.facility || block.facility === "none") {
+        // Vacant urban meadow parcel (y = 0.045)
+        for (let i = 0; i < 180; i++) {
+          const lx = (vegRand() - 0.5) * 19.8;
+          const lz = (vegRand() - 0.5) * 19.8;
+          const wx = x + lx;
+          const wz = z + lz;
+          if (!isClearOfRoads(wx, wz, 0.45) || !isClearOfTreeTrunks(wx, wz)) continue;
+          if (clusterNoise(wx, wz) < 0.22 && vegRand() > 0.42) continue;
+
+          const sc = 0.95 + vegRand() * 0.52;
+          if (i < 122) {
+            pushVeg(wx, 0.045, wz, sc, sc * (0.92 + vegRand() * 0.42), sc, "near");
+          } else if (i < 164) {
+            pushVeg(wx, 0.045, wz, sc * 1.35, sc * 1.08, sc * 1.35, "mid");
+          } else {
+            pushVeg(wx, 0.045, wz, sc * 0.95, sc * 0.95, sc * 0.95, vegRand() > 0.45 ? "flower" : "fern");
+          }
+        }
+      } else if (
+        block.facility === "park" ||
+        block.facility === "housing" ||
+        block.facility === "clinic" ||
+        block.facility === "school"
+      ) {
+        const boxes = parcelWorldBoxes.get(`${block.row},${block.col}`) ?? [];
+        const isPark = block.facility === "park";
+        const lawnY = isPark ? 0.15 : 0.14;
+        const sampleAttempts = isPark ? 360 : 165;
+
+        for (let i = 0; i < sampleAttempts; i++) {
+          const lx = (vegRand() - 0.5) * 17.6;
+          const lz = (vegRand() - 0.5) * 17.6;
+          const wx = x + lx;
+          const wz = z + lz;
+          if (!isClearOfRoads(wx, wz, 0.4) || !isClearOfTreeTrunks(wx, wz)) continue;
+
+          let blocked = false;
+          for (let b = 0; b < boxes.length; b++) {
+            const box = boxes[b];
+            if (wx >= box.minX && wx <= box.maxX && wz >= box.minZ && wz <= box.maxZ) {
+              blocked = true;
+              break;
+            }
+          }
+          if (blocked) continue;
+
+          if (isPark && lx * lx + lz * lz < 3.25 * 3.25) continue;
+
+          const sc = (isPark ? 0.92 : 0.85) + vegRand() * 0.42;
+          if (i < sampleAttempts * 0.68) {
+            pushVeg(wx, lawnY, wz, sc, sc * (0.78 + vegRand() * 0.3), sc, "near");
+          } else if (i < sampleAttempts * 0.88) {
+            pushVeg(wx, lawnY, wz, sc * 1.3, sc * 0.96, sc * 1.3, "mid");
+          } else {
+            pushVeg(wx, lawnY, wz, sc * 0.92, sc * 0.92, sc * 0.92, vegRand() > 0.45 ? "flower" : "fern");
+          }
+        }
+      }
+    }
+
+    // 5c. Extra lush grass & woodland ferns clustered organically around tree root zones
+    for (let i = 0; i < treePositions.length; i++) {
+      const tp = treePositions[i];
+      for (let k = 0; k < 6; k++) {
+        const ang = vegRand() * Math.PI * 2;
+        const rad = (0.48 + vegRand() * 1.15) * tp.scale;
+        const gx = tp.x + Math.cos(ang) * rad;
+        const gz = tp.z + Math.sin(ang) * rad;
+        if (!isClearOfRoads(gx, gz, 0.35)) continue;
+        const sc = 0.88 + vegRand() * 0.45;
+        pushVeg(gx, tp.y, gz, sc, sc * 1.1, sc, k < 4 ? "near" : "fern");
+      }
+    }
+
+    // Flush soil base rings (1 single draw call)
+    if (soilMatrices.length > 0) {
+      const soilInst = new THREE.InstancedMesh(getSharedSoilPatchGeo(), mats.soilPatchMat, soilMatrices.length);
+      soilInst.userData.isSharedGeometry = true;
+      soilInst.castShadow = false;
+      soilInst.receiveShadow = true;
+      for (let i = 0; i < soilMatrices.length; i++) {
+        soilInst.setMatrixAt(i, soilMatrices[i]);
+        soilInst.setColorAt(i, soilColors[i]);
+      }
+      soilInst.instanceMatrix.needsUpdate = true;
+      if (soilInst.instanceColor) soilInst.instanceColor.needsUpdate = true;
+      soilInst.computeBoundingSphere();
+      townGroup.add(soilInst);
+    }
+
+    // Build chunked InstancedMeshes with hardware frustum culling + LOD visibility
+    const nearGeo0 = getSharedGrassNearGeo(0);
+    const nearGeo1 = getSharedGrassNearGeo(1);
+    const midGeo = getSharedGrassMidGeo();
+    const plantGeo0 = getSharedGroundPlantGeo(0);
+    const plantGeo1 = getSharedGroundPlantGeo(1);
+
+    const buildChunkMesh = (
+      ms: THREE.Matrix4[],
+      cs: THREE.Color[],
+      geo: THREE.BufferGeometry,
+      mat: THREE.Material
+    ): THREE.InstancedMesh | null => {
+      if (ms.length === 0) return null;
+      const im = new THREE.InstancedMesh(geo, mat, ms.length);
+      im.userData.isSharedGeometry = true;
+      im.castShadow = false;
+      im.receiveShadow = false;
+      for (let i = 0; i < ms.length; i++) {
+        im.setMatrixAt(i, ms[i]);
+        im.setColorAt(i, cs[i]);
+      }
+      im.instanceMatrix.needsUpdate = true;
+      if (im.instanceColor) im.instanceColor.needsUpdate = true;
+      im.computeBoundingSphere();
+      townGroup.add(im);
+      return im;
+    };
+
+    chunkMap.forEach((ch) => {
+      const nearMeshes: THREE.InstancedMesh[] = [];
+      const midMeshes: THREE.InstancedMesh[] = [];
+      const plantMeshes: THREE.InstancedMesh[] = [];
+
+      const n0 = buildChunkMesh(ch.near0M, ch.near0C, nearGeo0, mats.grassBladeMat);
+      const n1 = buildChunkMesh(ch.near1M, ch.near1C, nearGeo1, mats.grassBladeMat);
+      if (n0) nearMeshes.push(n0);
+      if (n1) nearMeshes.push(n1);
+
+      const mid = buildChunkMesh(ch.midM, ch.midC, midGeo, mats.grassBladeMat);
+      if (mid) midMeshes.push(mid);
+
+      const p0 = buildChunkMesh(ch.plant0M, ch.plant0C, plantGeo0, mats.groundPlantMat);
+      const p1 = buildChunkMesh(ch.plant1M, ch.plant1C, plantGeo1, mats.groundPlantMat);
+      if (p0) plantMeshes.push(p0);
+      if (p1) plantMeshes.push(p1);
+
+      if (nearMeshes.length || midMeshes.length || plantMeshes.length) {
+        vegChunks.push({
+          cx: ch.cx,
+          cz: ch.cz,
+          nearMeshes,
+          midMeshes,
+          plantMeshes,
+          isNear: true,
+          isMid: true,
+          isPlant: true,
+        });
+      }
+    });
+
+    updateTreeLodBatches(camera.position.x, camera.position.z, true);
+    updateVegChunkLod(camera.position.x, camera.position.z);
+    aviationSystem.syncAirports(builtAirports);
+
     if (previewTierOverride !== null) {
       rebuildPrototype(region);
     }
-    hasBuiltOnce = true;
     applyPreviewModeVisibility();
   };
 
@@ -1480,35 +2171,17 @@ export function createCityWorld(
 
     // Distinct regional landscape biome tint for outskirts & horizon hills
     if (region.id === "coastal_harbor") {
-      mats.groundGrass.color.set("#DCEEE8");
-      mats.outskirtsSoil.color.set("#84A8A1");
+      mats.groundGrass.color.set("#C5DED6");
+      mats.outskirtsSoil.color.set("#7F9F98");
     } else if (region.id === "alpine_hub") {
-      mats.groundGrass.color.set("#D3E6DD");
-      mats.outskirtsSoil.color.set("#7E978B");
+      mats.groundGrass.color.set("#BDD6C9");
+      mats.outskirtsSoil.color.set("#738C80");
     } else if (region.id === "arid_oasis") {
-      mats.groundGrass.color.set("#E9D2A2");
-      mats.outskirtsSoil.color.set("#D1AE74");
+      mats.groundGrass.color.set("#E2CA96");
+      mats.outskirtsSoil.color.set("#C6A369");
     } else {
-      mats.groundGrass.color.set("#FFFFFF");
-      mats.outskirtsSoil.color.set("#9BAA72");
-    }
-
-    // Foliage health tinting responds visibly to environmental score & greenery
-    if (graphicsSnapshot.foliageHealth === "thriving") {
-      mats.canopyLush.color.set("#FFFFFF");
-      mats.canopyOlive.color.set("#FFFFFF");
-      mats.canopyGold.color.set("#FFFFFF");
-      mats.foliageLush.color.set("#679C48");
-    } else if (graphicsSnapshot.foliageHealth === "wilted") {
-      mats.canopyLush.color.set("#B6A16B");
-      mats.canopyOlive.color.set("#AE9761");
-      mats.canopyGold.color.set("#B89854");
-      mats.foliageLush.color.set("#9E8E52");
-    } else {
-      mats.canopyLush.color.set("#DEE4BC");
-      mats.canopyOlive.color.set("#DCE0B4");
-      mats.canopyGold.color.set("#EBDFB2");
-      mats.foliageLush.color.set("#7C9D4E");
+      mats.groundGrass.color.set("#9EB878");
+      mats.outskirtsSoil.color.set("#758A4E");
     }
 
     const w = region.environment.weather;
@@ -1535,66 +2208,89 @@ export function createCityWorld(
 
   let cameraFocusTarget: { x: number; z: number } | null = null;
 
-  const syncTrafficActors = () => {
-    contractVehicleMap = new Map(
-      graphicsSnapshot.vehicles.map((v) => [v.instanceId, v])
-    );
-    transitStops = buildTransitStops(
-      graphicsSnapshot.buildings,
-      graphicsSnapshot.vehicles
-    );
-    trafficStates = createTrafficSimulationState(graphicsSnapshot.vehicles, trafficStates);
-    const desiredIds = new Set(trafficStates.map((st) => st.instanceId));
-
-    for (const [id, entry] of trafficMeshMap.entries()) {
-      const targetState = trafficStates.find((st) => st.instanceId === id);
-      if (!desiredIds.has(id) || !targetState || entry.kind !== targetState.kind) {
-        scene.remove(entry.mesh);
-        disposeObjectGeometries(entry.mesh);
-        trafficMeshMap.delete(id);
-      }
-    }
-
-    for (const st of trafficStates) {
-      if (!trafficMeshMap.has(st.instanceId)) {
-        const mesh = buildVehicle(mats, st.kind);
-        mesh.position.set(st.x, 0.1, st.z);
-        mesh.rotation.y = st.yaw;
-        scene.add(mesh);
-        trafficMeshMap.set(st.instanceId, {
-          instanceId: st.instanceId,
-          mesh,
-          kind: st.kind,
-        });
-      }
-    }
-  };
-
   const spawnActors = () => {
-    syncTrafficActors();
+    const laneOffset = BLOCK_SIZE; // +/- 28 civic boulevards
+    const collectorOffset = BLOCK_SIZE * 2; // +/- 56 collector avenues
+    const configs: Array<{
+      kind: "pickup" | "scooter" | "bus" | "tram";
+      axis: "x" | "z";
+      laneCoord: number;
+      dir: 1 | -1;
+      speed: number;
+      minTransitLevel: number;
+      minTier?: CityTier;
+      startPos: number;
+    }> = [
+      { kind: "pickup", axis: "x", laneCoord: laneOffset + 1.45, dir: 1, speed: 12, minTransitLevel: 0, startPos: -40 },
+      { kind: "pickup", axis: "z", laneCoord: laneOffset - 1.45, dir: -1, speed: 11, minTransitLevel: 0, startPos: 45 },
+      { kind: "scooter", axis: "x", laneCoord: -laneOffset - 1.35, dir: -1, speed: 15, minTransitLevel: 0, startPos: 28 },
+      { kind: "pickup", axis: "z", laneCoord: -laneOffset + 1.45, dir: 1, speed: 12.5, minTransitLevel: 0, startPos: -22 },
+      { kind: "bus", axis: "x", laneCoord: laneOffset - 1.5, dir: -1, speed: 14, minTransitLevel: 1, startPos: 65 },
+      { kind: "bus", axis: "z", laneCoord: laneOffset + 1.5, dir: 1, speed: 13.5, minTransitLevel: 2, startPos: -50 },
+      { kind: "bus", axis: "x", laneCoord: -collectorOffset + 1.15, dir: 1, speed: 13, minTransitLevel: 2, minTier: 2, startPos: -30 },
+      { kind: "tram", axis: "z", laneCoord: -laneOffset, dir: 1, speed: 16, minTransitLevel: 3, startPos: -55 },
+      { kind: "tram", axis: "x", laneCoord: laneOffset, dir: -1, speed: 16.5, minTransitLevel: 4, startPos: 42 },
+    ];
 
-    const pedInit = createPedestrianAgents(initialRegion, 22);
-    pedGraph = pedInit.graph;
-    pedestrianAgents = pedInit.agents;
-
-    pedestrianAgents.forEach((agent, i) => {
-      const ped = buildPedestrian(mats, 500 + i * 31);
-      ped.position.set(agent.x, 0.12, agent.z);
-      ped.rotation.y = agent.yaw;
-      scene.add(ped);
-      pedestrianMeshes.push({
-        id: agent.id,
-        mesh: ped,
+    configs.forEach((cfg) => {
+      const mesh = buildVehicle(mats, cfg.kind);
+      if (cfg.axis === "x") {
+        mesh.position.set(cfg.startPos, 0.1, cfg.laneCoord);
+        mesh.rotation.y = cfg.dir > 0 ? Math.PI / 2 : -Math.PI / 2;
+      } else {
+        mesh.position.set(cfg.laneCoord, 0.1, cfg.startPos);
+        mesh.rotation.y = cfg.dir > 0 ? 0 : Math.PI;
+      }
+      scene.add(mesh);
+      trafficActors.push({
+        mesh,
+        axis: cfg.axis,
+        laneCoord: cfg.laneCoord,
+        dir: cfg.dir,
+        speed: cfg.speed,
+        minTransitLevel: cfg.minTransitLevel,
+        minTier: cfg.minTier,
+        kind: cfg.kind,
+        contractActive: true,
+        brownoutMult: 1.0,
       });
     });
+
+    for (let i = 0; i < 18; i++) {
+      const ped = buildPedestrian(mats, 500 + i * 31);
+      scene.add(ped);
+      const pathIndex = i % pedestrianPaths.length;
+      const speed = (pathIndex <= 1 ? 0.036 : 0.022) + (i % 4) * 0.004;
+      const progress = (i / 18 + pathIndex * 0.17) % 1;
+      const initSample = sampleClosedWalkPath(pedestrianPaths[pathIndex], progress);
+      const initYaw = Math.atan2(initSample.dx, initSample.dz);
+      const rig = ped.userData.pedestrianRig as PedestrianRig | undefined;
+      ped.position.set(initSample.x, 0.168, initSample.z);
+      ped.rotation.y = initYaw;
+      pedestrianActors.push({
+        mesh: ped,
+        pathIndex,
+        progress,
+        speed,
+        walkPhase: rig?.walkPhase ?? i * 0.85,
+        heightScale: rig?.heightScale ?? 1.0,
+        prevX: initSample.x,
+        prevZ: initSample.z,
+        yaw: initYaw,
+        hasPos: true,
+        isFarLod: false,
+      });
+    }
   };
+  const aviationSystem = createAviationSystem(scene, airMats);
   spawnActors();
+  syncTrafficContractCache();
 
   applyEnvironmentAtmosphere(initialRegion);
   rebuildTown(initialRegion);
-  lastWorldStructureSig = computeWorldStructureSig(initialRegion, graphicsSnapshot);
-  lastVehicleSetSig = computeVehicleSetSig(graphicsSnapshot);
-  let lastTransitStopSig = computeTransitStopSig(graphicsSnapshot);
+  if (!isSoftwareGl) {
+    renderer.compile(scene, camera);
+  }
 
   const setPreviewTierInternal = (opt: PreviewTierOption) => {
     if (!import.meta.env.DEV) {
@@ -1636,7 +2332,227 @@ export function createCityWorld(
 
   const raycaster = new THREE.Raycaster();
   const pointer = new THREE.Vector2();
+  const roadGroundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.1);
+  const _planeHit = new THREE.Vector3();
   const halfLimit = worldSpan / 2 - 14;
+
+  const updateRoadPreviewVisuals = () => {
+    for (let i = 0; i < previewPool.length; i++) {
+      previewPool[i].visible = false;
+      previewPool[i].rotation.set(0, 0, 0);
+    }
+
+    if (interactionMode.type === "inspect" || previewTierOverride !== null) {
+      roadCursorMesh.visible = false;
+      roadAnchorMesh.visible = false;
+      callbacks.onHoverRoadPreview?.(null);
+      callbacks.onHoverAirportPreview?.(null);
+      return;
+    }
+
+    if (interactionMode.type === "build_airport") {
+      roadCursorMesh.visible = false;
+      roadAnchorMesh.visible = false;
+      callbacks.onHoverRoadPreview?.(null);
+
+      if (!airportHoverCell) {
+        callbacks.onHoverAirportPreview?.(null);
+        return;
+      }
+
+      const validation = validateMultiParcelAirportPlacement(
+        currentRegionState,
+        airportHoverCell.row,
+        airportHoverCell.col,
+        interactionMode.level,
+        interactionMode.rotation
+      );
+      const blockingCellKeys = new Set(
+        validation.blockingParcels.map((c) => `${c.row},${c.col}`)
+      );
+
+      let poolIdx = 0;
+      for (let i = 0; i < validation.parcels.length && poolIdx < previewPool.length; i++) {
+        const cell = validation.parcels[i];
+        const mesh = previewPool[poolIdx++];
+        const { x, z } = gridCellCenter(cell.row, cell.col, BLOCK_SIZE);
+        const outOfBounds = cell.row < 0 || cell.col < 0 || cell.row >= 12 || cell.col >= 12;
+        const isBlockingCell = outOfBounds || blockingCellKeys.has(`${cell.row},${cell.col}`);
+        mesh.material = validation.permitted
+          ? previewValidMat
+          : isBlockingCell || validation.blockingEdgeIds.length === 0
+            ? previewInvalidMat
+            : previewRemoveMat;
+        mesh.position.set(x, 0.24, z);
+        mesh.scale.set(BLOCK_SIZE - 4.4, 0.24, BLOCK_SIZE - 4.4);
+        mesh.visible = true;
+      }
+
+      // Runway orientation directional indicator bar
+      if (poolIdx < previewPool.length) {
+        const fp = validation.footprint;
+        const cx = (fp.anchorCol + (fp.spanCols - 1) * 0.5 - 5.5) * BLOCK_SIZE;
+        const cz = (fp.anchorRow + (fp.spanRows - 1) * 0.5 - 5.5) * BLOCK_SIZE;
+        const bar = previewPool[poolIdx++];
+        bar.material = validation.permitted ? previewValidMat : previewInvalidMat;
+        bar.position.set(cx, 0.44, cz);
+        bar.rotation.set(0, interactionMode.rotation * (Math.PI / 2), 0);
+        bar.scale.set(interactionMode.level === 2 ? 72 : 44, 0.26, 6.2);
+        bar.visible = true;
+      }
+
+      // Highlight interior road edges that must be cleared
+      for (let i = 0; i < validation.blockingEdgeIds.length && poolIdx < previewPool.length; i++) {
+        const parts = validation.blockingEdgeIds[i].split(":");
+        const ori = parts[0];
+        const line = Number(parts[1]);
+        const pos = Number(parts[2]);
+        const mesh = previewPool[poolIdx++];
+        mesh.material = previewInvalidMat;
+        if (ori === "H") {
+          const pA = roadNodeToWorld(line, pos);
+          const pB = roadNodeToWorld(line, pos + 1);
+          mesh.position.set((pA.x + pB.x) * 0.5, 0.42, pA.z);
+          mesh.scale.set(BLOCK_SIZE, 0.28, 6.2);
+        } else {
+          const pA = roadNodeToWorld(pos, line);
+          const pB = roadNodeToWorld(pos + 1, line);
+          mesh.position.set(pA.x, 0.42, (pA.z + pB.z) * 0.5);
+          mesh.scale.set(6.2, 0.28, BLOCK_SIZE);
+        }
+        mesh.visible = true;
+      }
+
+      callbacks.onHoverAirportPreview?.({
+        level: interactionMode.level,
+        rotation: interactionMode.rotation,
+        anchorRow: airportHoverCell.row,
+        anchorCol: airportHoverCell.col,
+        spanRows: validation.footprint.spanRows,
+        spanCols: validation.footprint.spanCols,
+        cost: validation.cost,
+        permitted: validation.permitted,
+        reason: validation.reason,
+      });
+      return;
+    }
+
+    callbacks.onHoverAirportPreview?.(null);
+
+    if (roadDraftStart) {
+      const anchorPos = roadNodeToWorld(roadDraftStart.rLine, roadDraftStart.cLine);
+      roadAnchorMesh.position.set(anchorPos.x, 0.26, anchorPos.z);
+      roadAnchorMesh.visible = true;
+    } else {
+      roadAnchorMesh.visible = false;
+    }
+
+    if (!roadHoverNode) {
+      roadCursorMesh.visible = false;
+      callbacks.onHoverRoadPreview?.(null);
+      return;
+    }
+
+    const cursorPos = roadNodeToWorld(roadHoverNode.rLine, roadHoverNode.cLine);
+    roadCursorMesh.position.set(cursorPos.x, 0.24, cursorPos.z);
+    roadCursorMesh.visible = true;
+    roadCursorMat.color.set(interactionMode.type === "remove_road" ? "#FB923C" : "#38BDF8");
+
+    if (!roadDraftStart) {
+      callbacks.onHoverRoadPreview?.({
+        mode: interactionMode.type,
+        category: interactionMode.type === "build_road" ? interactionMode.category : undefined,
+        startNode: null,
+        hoverNode: roadHoverNode,
+        segmentCount: 0,
+        cost: 0,
+        refund: 0,
+        permitted: true,
+        reason: null,
+      });
+      return;
+    }
+
+    if (interactionMode.type === "build_road") {
+      const validation = validateRoadPathConstruction(
+        currentRegionState,
+        roadDraftStart,
+        roadHoverNode,
+        interactionMode.category
+      );
+      const spec = ROAD_CATEGORY_SPECS[interactionMode.category];
+      const mat = validation.permitted ? previewValidMat : previewInvalidMat;
+
+      validation.segments.slice(0, previewPool.length).forEach((seg, idx) => {
+        const mesh = previewPool[idx];
+        mesh.material = mat;
+        const wTotal = spec.width + spec.sidewalkWidth * 2;
+        if (seg.orientation === "h") {
+          const pA = roadNodeToWorld(seg.line, seg.pos);
+          const pB = roadNodeToWorld(seg.line, seg.pos + 1);
+          mesh.position.set((pA.x + pB.x) * 0.5, 0.24, pA.z);
+          mesh.scale.set(BLOCK_SIZE, 0.16, wTotal);
+        } else {
+          const pA = roadNodeToWorld(seg.pos, seg.line);
+          const pB = roadNodeToWorld(seg.pos + 1, seg.line);
+          mesh.position.set(pA.x, 0.24, (pA.z + pB.z) * 0.5);
+          mesh.scale.set(wTotal, 0.16, BLOCK_SIZE);
+        }
+        mesh.visible = true;
+      });
+
+      callbacks.onHoverRoadPreview?.({
+        mode: "build_road",
+        category: interactionMode.category,
+        startNode: roadDraftStart,
+        hoverNode: roadHoverNode,
+        segmentCount: validation.segments.length,
+        cost: validation.cost,
+        refund: 0,
+        permitted: validation.permitted,
+        reason: validation.reason,
+      });
+    } else {
+      const path = buildRoadPathSegments(roadDraftStart, roadHoverNode, "local");
+      const validation = validateRoadRemoval(currentRegionState, roadDraftStart, roadHoverNode);
+      const removeIds = new Set(validation.segmentIds);
+      const mat = validation.permitted ? previewRemoveMat : previewInvalidMat;
+
+      path.segments.slice(0, previewPool.length).forEach((seg, idx) => {
+        const mesh = previewPool[idx];
+        const exists = removeIds.has(seg.id);
+        mesh.material = exists ? mat : previewInvalidMat;
+        const existingSeg = currentRoadAnalysis.segmentsById.get(seg.id);
+        const wTotal = existingSeg
+          ? ROAD_CATEGORY_SPECS[existingSeg.category].width +
+            ROAD_CATEGORY_SPECS[existingSeg.category].sidewalkWidth * 2
+          : 4.8;
+        if (seg.orientation === "h") {
+          const pA = roadNodeToWorld(seg.line, seg.pos);
+          const pB = roadNodeToWorld(seg.line, seg.pos + 1);
+          mesh.position.set((pA.x + pB.x) * 0.5, 0.24, pA.z);
+          mesh.scale.set(BLOCK_SIZE, 0.16, wTotal);
+        } else {
+          const pA = roadNodeToWorld(seg.pos, seg.line);
+          const pB = roadNodeToWorld(seg.pos + 1, seg.line);
+          mesh.position.set(pA.x, 0.24, (pA.z + pB.z) * 0.5);
+          mesh.scale.set(wTotal, 0.16, BLOCK_SIZE);
+        }
+        mesh.visible = true;
+      });
+
+      callbacks.onHoverRoadPreview?.({
+        mode: "remove_road",
+        startNode: roadDraftStart,
+        hoverNode: roadHoverNode,
+        segmentCount: validation.segmentIds.length,
+        cost: 0,
+        refund: validation.refund,
+        permitted: validation.permitted,
+        reason: validation.reason,
+      });
+    }
+  };
 
   // Click-to-select + drag-to-pan camera support (strictly gated to canvas target)
   let pointerDownPos: { x: number; y: number } | null = null;
@@ -1658,19 +2574,43 @@ export function createCityWorld(
     pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
     pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
   };
-  const pickRoadNodeAtPointer = (): RoadNodeCoord | null => {
-    const point = new THREE.Vector3();
-    const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
-    if (!raycaster.ray.intersectPlane(plane, point)) return null;
-    const node = worldToNearestRoadNode(point.x, point.z);
-    const worldNode = roadNodeToWorld(node.rLine, node.cLine);
-    return Math.hypot(point.x - worldNode.x, point.z - worldNode.z) <= 11.5
-      ? node
-      : null;
+
+  const pickRoadNodeFromPointer = (clientX: number, clientY: number): RoadNodeCoord | null => {
+    updatePointerNdc(clientX, clientY);
+    raycaster.setFromCamera(pointer, camera);
+    const hit = raycaster.ray.intersectPlane(roadGroundPlane, _planeHit);
+    if (!hit) return null;
+    return worldToNearestRoadNode(hit.x, hit.z);
+  };
+
+  const pickParcelFromPointer = (
+    clientX: number,
+    clientY: number
+  ): { row: number; col: number } | null => {
+    updatePointerNdc(clientX, clientY);
+    raycaster.setFromCamera(pointer, camera);
+    const hit = raycaster.ray.intersectPlane(roadGroundPlane, _planeHit);
+    if (!hit) return null;
+    const col = Math.max(0, Math.min(11, Math.floor(hit.x / BLOCK_SIZE + 6)));
+    const row = Math.max(0, Math.min(11, Math.floor(hit.z / BLOCK_SIZE + 6)));
+    return { row, col };
+  };
+
+  const onContextMenu = (e: MouseEvent) => {
+    if (interactionMode.type !== "inspect" && roadDraftStart) {
+      e.preventDefault();
+      roadDraftStart = null;
+      updateRoadPreviewVisuals();
+    }
   };
 
   const onPointerDown = (e: PointerEvent) => {
     if (e.target !== renderer.domElement) return;
+    if (e.button === 2 && interactionMode.type !== "inspect" && roadDraftStart) {
+      roadDraftStart = null;
+      updateRoadPreviewVisuals();
+      return;
+    }
     startedOnCanvas = true;
     pointerDownPos = { x: e.clientX, y: e.clientY };
     lastDragPos = { x: e.clientX, y: e.clientY };
@@ -1703,11 +2643,38 @@ export function createCityWorld(
     }
 
     if (e.target !== renderer.domElement) {
-      if (hoveredCell !== null || hoverRing.visible) {
+      if (
+        hoveredCell !== null ||
+        hoverRing.visible ||
+        roadHoverNode !== null ||
+        airportHoverCell !== null
+      ) {
         hoveredCell = null;
         hoverRing.visible = false;
+        roadHoverNode = null;
+        airportHoverCell = null;
+        updateRoadPreviewVisuals();
         renderer.domElement.style.cursor = "default";
       }
+      return;
+    }
+
+    if (interactionMode.type === "build_airport" && previewTierOverride === null) {
+      airportHoverCell = pickParcelFromPointer(e.clientX, e.clientY);
+      roadHoverNode = null;
+      hoverRing.visible = false;
+      updateRoadPreviewVisuals();
+      renderer.domElement.style.cursor = "crosshair";
+      return;
+    }
+
+    if (interactionMode.type !== "inspect" && previewTierOverride === null) {
+      const node = pickRoadNodeFromPointer(e.clientX, e.clientY);
+      roadHoverNode = node;
+      airportHoverCell = null;
+      hoverRing.visible = false;
+      updateRoadPreviewVisuals();
+      renderer.domElement.style.cursor = "crosshair";
       return;
     }
 
@@ -1717,14 +2684,6 @@ export function createCityWorld(
 
     updatePointerNdc(e.clientX, e.clientY);
     raycaster.setFromCamera(pointer, camera);
-    if (roadToolMode) {
-      hoveredRoadNode = pickRoadNodeAtPointer();
-      updateRoadPathPreview();
-      hoveredCell = null;
-      hoverRing.visible = false;
-      renderer.domElement.style.cursor = hoveredRoadNode ? "pointer" : "crosshair";
-      return;
-    }
     const hits = raycaster.intersectObjects(blockHitMeshes, false);
     if (hits.length > 0) {
       const data = hits[0].object.userData as { row?: number; col?: number };
@@ -1747,31 +2706,56 @@ export function createCityWorld(
     const wasCanvasOrigin = startedOnCanvas;
     resetPointerState();
 
-    if (wasDrag || !wasCanvasOrigin || e.target !== renderer.domElement || !callbacks.onSelectBlock) {
+    if (wasDrag || !wasCanvasOrigin || e.target !== renderer.domElement || e.button !== 0) {
       return;
     }
-    updatePointerNdc(e.clientX, e.clientY);
-    raycaster.setFromCamera(pointer, camera);
-    if (roadToolMode) {
-      const node = pickRoadNodeAtPointer();
+
+    if (interactionMode.type === "build_airport" && previewTierOverride === null) {
+      const cell = pickParcelFromPointer(e.clientX, e.clientY);
+      if (!cell) return;
+      airportHoverCell = cell;
+      callbacks.onBuildAirport?.(
+        cell.row,
+        cell.col,
+        interactionMode.level,
+        interactionMode.rotation
+      );
+      updateRoadPreviewVisuals();
+      return;
+    }
+
+    if (interactionMode.type !== "inspect" && previewTierOverride === null) {
+      const node = pickRoadNodeFromPointer(e.clientX, e.clientY);
       if (!node) return;
-      hoveredRoadNode = node;
+      roadHoverNode = node;
+
       if (!roadDraftStart) {
         roadDraftStart = node;
-        callbacks.onRoadDraftChange?.(node);
-        updateRoadPathPreview();
+        updateRoadPreviewVisuals();
+        return;
+      }
+
+      if (roadDraftStart.rLine === node.rLine && roadDraftStart.cLine === node.cLine) {
+        // Clicking the same intersection cancels anchor cleanly
+        roadDraftStart = null;
+        updateRoadPreviewVisuals();
         return;
       }
 
       const start = roadDraftStart;
-      const mode = roadToolMode;
-      const category = roadToolCategory;
       roadDraftStart = null;
-      callbacks.onRoadDraftChange?.(null);
-      updateRoadPathPreview();
-      callbacks.onSelectRoadPath?.(start, node, mode, category);
+      if (interactionMode.type === "build_road") {
+        callbacks.onBuildRoadPath?.(start, node, interactionMode.category);
+      } else {
+        callbacks.onRemoveRoadPath?.(start, node);
+      }
+      updateRoadPreviewVisuals();
       return;
     }
+
+    if (!callbacks.onSelectBlock) return;
+    updatePointerNdc(e.clientX, e.clientY);
+    raycaster.setFromCamera(pointer, camera);
     const hits = raycaster.intersectObjects(blockHitMeshes, false);
     if (hits.length > 0) {
       const data = hits[0].object.userData as { row?: number; col?: number };
@@ -1784,6 +2768,7 @@ export function createCityWorld(
   };
 
   renderer.domElement.addEventListener("pointerdown", onPointerDown);
+  renderer.domElement.addEventListener("contextmenu", onContextMenu);
   window.addEventListener("pointermove", onPointerMove);
   window.addEventListener("pointerup", onPointerUp);
   window.addEventListener("pointercancel", resetPointerState);
@@ -1791,7 +2776,7 @@ export function createCityWorld(
 
   const onWheel = (e: WheelEvent) => {
     e.preventDefault();
-    zoomDistance = Math.max(42, Math.min(230, zoomDistance + e.deltaY * 0.05));
+    zoomDistance = Math.max(28, Math.min(230, zoomDistance + e.deltaY * 0.05));
   };
   renderer.domElement.addEventListener("wheel", onWheel, { passive: false });
 
@@ -1805,44 +2790,12 @@ export function createCityWorld(
   window.addEventListener("resize", onResize);
 
   let rafId = 0;
-  let timeoutId: ReturnType<typeof setTimeout> | null = null;
-  let disposed = false;
   let lastNow = performance.now();
 
-  const afterDraw = (cb: () => void) => {
-    const gl = renderer.getContext() as WebGL2RenderingContext | null;
-    if (!gl || typeof gl.fenceSync !== "function") {
-      timeoutId = window.setTimeout(cb, 80);
-      return;
-    }
-    const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-    gl.flush();
-    const poll = () => {
-      if (disposed) {
-        if (sync) gl.deleteSync(sync);
-        return;
-      }
-      const state = sync ? gl.getSyncParameter(sync, gl.SYNC_STATUS) : gl.SIGNALED;
-      if (state === gl.UNSIGNALED) {
-        timeoutId = window.setTimeout(poll, 5);
-      } else {
-        if (sync) gl.deleteSync(sync);
-        timeoutId = window.setTimeout(cb, 80);
-      }
-    };
-    timeoutId = window.setTimeout(poll, 5);
-  };
-
   const animate = (now: number) => {
-    if (disposed) return;
+    rafId = requestAnimationFrame(animate);
     const dt = Math.min((now - lastNow) / 1000, 0.05);
     lastNow = now;
-    for (const aircraft of airportAircraft) {
-      const phase = (now * 0.000012 + aircraft.phase) % 1;
-      aircraft.mesh.position.x = aircraft.runwayX;
-      aircraft.mesh.position.y = 0.8;
-      aircraft.mesh.position.z = (phase - 0.5) * aircraft.runwayLength;
-    }
 
     let ix = extMove.dx;
     let iz = extMove.dz;
@@ -1913,114 +2866,107 @@ export function createCityWorld(
       posAttr.needsUpdate = true;
     }
 
-    for (let i = popAnimations.length - 1; i >= 0; i--) {
-      const anim = popAnimations[i];
-      anim.elapsed += dt;
-      const t = Math.min(1, anim.elapsed / anim.duration);
-      const eased = 1 - Math.pow(1 - t, 3);
-      anim.target.scale.setScalar(0.28 + 0.72 * eased);
-      if (t >= 1) {
-        anim.target.scale.setScalar(1);
-        popAnimations.splice(i, 1);
-      }
-    }
+    const protestSlowdown =
+      currentRegionState.factions.commons.resistance === "plaza_protest" ? 0.55 : 1.0;
+    const weatherSlowdown =
+      w === "storm" || w === "flooding" ? 0.5 : w === "rain" ? 0.78 : 1.0;
+    const transitReliabilityScale =
+      0.65 + 0.35 * ((currentRegionState.transit?.reliability ?? 50) / 100);
+    const roadExtent = BLOCK_SIZE * getHalfSpanIdxForTier(currentRegionState.tier);
 
-    const weatherCatalogEntry = WEATHER_CATALOG[w];
-    const weatherSlowdown = weatherCatalogEntry?.trafficSpeedMult ?? 1.0;
-    const targetActivePeds = Math.min(
-      pedestrianMeshes.length,
-      graphicsSnapshot.citizens.length
-    );
-
-    const activePedObstacles = pedestrianAgents
-      .slice(0, targetActivePeds)
-      .map((p) => ({ x: p.x, z: p.z, crossingRoad: p.crossingRoad }));
-
-    stepTrafficSystem(trafficStates, {
-      dt,
-      weatherSpeedMult: weatherSlowdown,
-      transitReliability: currentRegionState.transit?.reliability ?? 50,
-      simSpeedMultiplier: currentSimSpeed,
-      pedestrians: activePedObstacles,
-      transitStops,
-      roadNetwork: trafficRoadNetwork,
-    });
-
-    for (const st of trafficStates) {
-      const entry = trafficMeshMap.get(st.instanceId);
-      if (!entry) continue;
-      const contractVehicle = contractVehicleMap.get(st.instanceId);
-      entry.mesh.visible = previewTierOverride === null && Boolean(contractVehicle);
-      if (!entry.mesh.visible) continue;
-
-      entry.mesh.position.set(st.x, 0.1, st.z);
-      entry.mesh.rotation.y = st.yaw;
-
-      const motionSpeed = st.currentSpeed * currentSimSpeed;
-      const wheels = entry.mesh.userData.wheels as
-        | Array<{ obj: THREE.Object3D; radius: number }>
-        | undefined;
-      if (wheels && motionSpeed > 0.1) {
-        for (const wItem of wheels) {
-          wItem.obj.rotation.x += (motionSpeed * dt) / Math.max(0.15, wItem.radius);
-        }
-      }
-      const chassis = entry.mesh.userData.chassis as THREE.Object3D | undefined;
-      if (chassis) {
-        chassis.position.y =
-          motionSpeed > 0.8
-            ? Math.sin(now * 0.013 + st.phaseOffset) * 0.016
-            : 0;
-      }
-    }
-
-    const pedWeatherMult = weatherCatalogEntry?.pedestrianSpeedMult ?? 1.0;
-    const activeVehicleHazards = trafficStates.map((v) => ({ x: v.x, z: v.z }));
-    stepPedestrianSystem(
-      pedestrianAgents,
-      pedGraph,
-      dt,
-      pedWeatherMult,
-      currentSimSpeed,
-      activeVehicleHazards
-    );
-
-    pedestrianMeshes.forEach((entry, idx) => {
-      const agent = pedestrianAgents[idx];
-      if (!agent || !entry.mesh.visible) return;
-      entry.mesh.position.set(agent.x, 0.12, agent.z);
-      entry.mesh.rotation.y = agent.yaw;
-
-      const cycle = entry.mesh.userData.walkCycle as
-        | {
-            leftArm: THREE.Object3D;
-            rightArm: THREE.Object3D;
-            leftLeg: THREE.Object3D;
-            rightLeg: THREE.Object3D;
-            body?: THREE.Object3D;
+    const inPreview = previewTierOverride !== null;
+    for (let i = 0; i < trafficActors.length; i++) {
+      const actor = trafficActors[i];
+      let active = !inPreview && actor.contractActive;
+      let onRoadNow = false;
+      if (active) {
+        const lineIdx = Math.max(0, Math.min(12, Math.round(actor.laneCoord / BLOCK_SIZE + 6)));
+        const coordPos = actor.axis === "x" ? actor.mesh.position.x : actor.mesh.position.z;
+        const spanIdx = Math.max(0, Math.min(11, Math.floor(coordPos / BLOCK_SIZE + 6)));
+        const segId = makeRoadEdgeId(actor.axis === "x" ? "h" : "v", lineIdx, spanIdx);
+        onRoadNow = currentRoadAnalysis.connectedSegmentIds.has(segId);
+        if (!onRoadNow) {
+          // Skip gaps where roads don't exist; wrap only if corridor has at least 1 connected segment
+          let hasAnyOnLine = false;
+          for (let s = 0; s < 12; s++) {
+            const candidateId = makeRoadEdgeId(actor.axis === "x" ? "h" : "v", lineIdx, s);
+            if (currentRoadAnalysis.connectedSegmentIds.has(candidateId)) {
+              hasAnyOnLine = true;
+              break;
+            }
           }
-        | undefined;
-      if (cycle) {
-        if (agent.isWaiting || currentSimSpeed === 0) {
-          cycle.leftArm.rotation.x *= 0.82;
-          cycle.rightArm.rotation.x *= 0.82;
-          cycle.leftLeg.rotation.x *= 0.82;
-          cycle.rightLeg.rotation.x *= 0.82;
-        } else {
-          const swing = Math.sin(agent.walkPhase) * 0.34;
-          cycle.leftArm.rotation.x = swing;
-          cycle.rightArm.rotation.x = -swing;
-          cycle.leftLeg.rotation.x = -swing;
-          cycle.rightLeg.rotation.x = swing;
-        }
-        if (cycle.body) {
-          cycle.body.rotation.z =
-            agent.isWaiting || currentSimSpeed === 0
-              ? cycle.body.rotation.z * 0.82
-              : Math.sin(agent.walkPhase * 2) * 0.025;
+          if (!hasAnyOnLine) active = false;
         }
       }
-    });
+      actor.mesh.visible = active && onRoadNow;
+      if (!active) continue;
+
+      const effectiveSpeed =
+        actor.speed * transitReliabilityScale * protestSlowdown * weatherSlowdown * actor.brownoutMult;
+      if (actor.axis === "x") {
+        actor.mesh.position.x += actor.dir * effectiveSpeed * dt;
+        if (actor.mesh.position.x > roadExtent) {
+          actor.mesh.position.x = -roadExtent;
+        } else if (actor.mesh.position.x < -roadExtent) {
+          actor.mesh.position.x = roadExtent;
+        }
+      } else {
+        actor.mesh.position.z += actor.dir * effectiveSpeed * dt;
+        if (actor.mesh.position.z > roadExtent) {
+          actor.mesh.position.z = -roadExtent;
+        } else if (actor.mesh.position.z < -roadExtent) {
+          actor.mesh.position.z = roadExtent;
+        }
+      }
+    }
+
+    const pedWeatherMult = w === "storm" || w === "flooding" ? 0.35 : 1.0;
+    const camX = camera.position.x;
+    const camY = camera.position.y;
+    const camZ = camera.position.z;
+    const turnAlpha = 1 - Math.exp(-9.5 * dt);
+    const lodEnterFarSq = 140 * 140;
+    const lodExitFarSq = 132 * 132;
+
+    for (let i = 0; i < pedestrianActors.length; i++) {
+      const p = pedestrianActors[i];
+      if (!p.mesh.visible) continue;
+      p.progress = (p.progress + p.speed * pedWeatherMult * dt) % 1;
+      const sample = sampleClosedWalkPath(pedestrianPaths[p.pathIndex], p.progress);
+
+      const worldDist = p.hasPos
+        ? Math.hypot(sample.x - p.prevX, sample.z - p.prevZ)
+        : 0;
+      p.prevX = sample.x;
+      p.prevZ = sample.z;
+      p.hasPos = true;
+
+      const strideCycleMeters = 1.44 * p.heightScale;
+      p.walkPhase = (p.walkPhase + (worldDist / strideCycleMeters) * Math.PI * 2) % (Math.PI * 2);
+
+      const targetYaw = Math.atan2(sample.dx, sample.dz);
+      let yawDelta = targetYaw - p.yaw;
+      while (yawDelta > Math.PI) yawDelta -= Math.PI * 2;
+      while (yawDelta < -Math.PI) yawDelta += Math.PI * 2;
+      p.yaw += yawDelta * turnAlpha;
+
+      p.mesh.position.set(sample.x, 0.168, sample.z);
+      p.mesh.rotation.y = p.yaw;
+
+      const dxCam = sample.x - camX;
+      const dyCam = 0.9 - camY;
+      const dzCam = sample.z - camZ;
+      const distSq = dxCam * dxCam + dyCam * dyCam + dzCam * dzCam;
+      if (!p.isFarLod && distSq > lodEnterFarSq) {
+        p.isFarLod = true;
+      } else if (p.isFarLod && distSq < lodExitFarSq) {
+        p.isFarLod = false;
+      }
+
+      updatePedestrianAnimation(p.mesh, p.walkPhase, pedWeatherMult, p.isFarLod);
+    }
+
+    aviationSystem.update(dt, camX, camY, camZ, w, inPreview);
 
     const desiredCamX = inspector.position.x + zoomDistance * 0.72;
     const desiredCamY = zoomDistance * 0.65;
@@ -2032,74 +2978,35 @@ export function createCityWorld(
     camera.lookAt(inspector.position.x, 1.8, inspector.position.z - 6);
 
     mats.updateVegetationUniforms(now * 0.001, camera.position);
-    updateTreeBatchLod(treeBatches, camera.position);
-    renderer.render(scene, camera);
+    updateVegChunkLod(camera.position.x, camera.position.z);
+    updateTreeLodBatches(camera.position.x, camera.position.z);
 
-    if (disposed) return;
-    if (isSoftwareGl) {
-      afterDraw(() => {
-        if (!disposed) {
-          rafId = requestAnimationFrame(animate);
-        }
-      });
-    } else {
-      rafId = requestAnimationFrame(animate);
-    }
+    renderer.render(scene, camera);
   };
+
+  (window as unknown as Record<string, unknown>).__newleafWorldStats = () => ({
+    calls: renderer.info.render.calls,
+    triangles: renderer.info.render.triangles,
+    geometries: renderer.info.memory.geometries,
+    textures: renderer.info.memory.textures,
+    ...aviationSystem.getActiveCounts(),
+  });
 
   rafId = requestAnimationFrame(animate);
-
-  const clearPlacementPreview = () => {
-    disposeObjectGeometries(placementPreviewGroup);
-    while (placementPreviewGroup.children.length > 0) {
-      placementPreviewGroup.remove(placementPreviewGroup.children[0]);
-    }
-    placementPreviewGroup.visible = false;
-    placementPreviewKey = null;
-  };
 
   return {
     updateRegion: (nextRegion: CityRegionState) => {
       currentRegionState = nextRegion;
       graphicsSnapshot = buildGraphicsWorldSnapshot(nextRegion);
-      const nextRoadNetworkSig = getRoadNetworkSignature(nextRegion);
-      if (nextRoadNetworkSig !== lastRoadNetworkSig) {
-        lastRoadNetworkSig = nextRoadNetworkSig;
-        trafficRoadNetwork = analyzeRoadNetwork(
-          nextRegion.grid,
-          nextRegion.roads ?? generateStarterRoadsForTier(nextRegion.tier)
-        );
-      }
-
-      const nextVehicleSig = computeVehicleSetSig(graphicsSnapshot);
-      const nextTransitStopSig = computeTransitStopSig(graphicsSnapshot);
-      if (
-        nextVehicleSig !== lastVehicleSetSig ||
-        nextTransitStopSig !== lastTransitStopSig
-      ) {
-        lastVehicleSetSig = nextVehicleSig;
-        lastTransitStopSig = nextTransitStopSig;
-        syncTrafficActors();
-      } else {
-        contractVehicleMap = new Map(
-          graphicsSnapshot.vehicles.map((v) => [v.instanceId, v])
-        );
-      }
-
+      syncTrafficContractCache();
       applyEnvironmentAtmosphere(nextRegion);
-
-      const nextStructureSig = computeWorldStructureSig(nextRegion, graphicsSnapshot);
-      if (nextStructureSig !== lastWorldStructureSig) {
-        lastWorldStructureSig = nextStructureSig;
-        pedGraph = buildPedestrianGraph(nextRegion);
-        rebuildTown(nextRegion);
-        renderer.render(scene, camera);
-      }
-      updateRoadPathPreview();
+      rebuildTown(nextRegion);
+      updateSelectionRingPos();
+      updateRoadPreviewVisuals();
     },
     getGraphicsSnapshot: () => graphicsSnapshot,
-    setSelectedBlock: (row: number | null, col: number | null) => {
-      selectedCell = row !== null && col !== null ? { row, col } : null;
+    setSelectedBlock: (row: number, col: number) => {
+      selectedCell = { row, col };
       updateSelectionRingPos();
     },
     focusBlock: (row: number, col: number) => {
@@ -2112,60 +3019,34 @@ export function createCityWorld(
       zoningOverlayEnabled = enabled;
       applyPreviewModeVisibility();
     },
-    setPlacementPreview: (spec: PlacementPreviewSpec | null) => {
-      if (!spec) {
-        if (placementPreviewKey !== null) {
-          clearPlacementPreview();
-        }
-        return;
-      }
-      const nextKey = `${spec.row}:${spec.col}:${spec.facility}:${spec.valid}`;
-      if (placementPreviewKey === nextKey) return;
-      clearPlacementPreview();
-      placementPreviewKey = nextKey;
-
-      const ghost = buildPlacementGhost(spec.facility, mats, spec.valid);
-      const { x, z } = gridCellCenter(spec.row, spec.col, BLOCK_SIZE);
-      ghost.position.set(x, 0.08, z);
-      ghost.rotation.y = ((spec.row + spec.col) % 4) * (Math.PI / 2);
-      placementPreviewGroup.add(ghost);
-      placementPreviewGroup.visible = previewTierOverride === null;
+    setInteractionMode: (mode: WorldInteractionMode) => {
+      interactionMode = mode;
+      roadDraftStart = null;
+      if (mode.type !== "build_airport") airportHoverCell = null;
+      applyPreviewModeVisibility();
+      updateRoadPreviewVisuals();
     },
-    setRoadToolMode: (mode: RoadToolMode, category?: RoadCategory) => {
-      if (mode !== roadToolMode) {
-        roadDraftStart = null;
-        hoveredRoadNode = null;
-        callbacks.onRoadDraftChange?.(null);
-      }
-      roadToolMode = mode;
-      roadToolCategory = category ?? roadToolCategory;
-      renderer.domElement.style.cursor = mode ? "crosshair" : "default";
-      updateRoadPathPreview();
+    cancelRoadDraft: () => {
+      roadDraftStart = null;
+      airportHoverCell = null;
+      updateRoadPreviewVisuals();
     },
     setMoveInput: (dx: number, dz: number, boost: boolean) => {
       extMove = { dx, dz, boost };
     },
     adjustZoom: (delta: number) => {
-      zoomDistance = Math.max(42, Math.min(230, zoomDistance + delta));
+      zoomDistance = Math.max(28, Math.min(230, zoomDistance + delta));
     },
     setPreviewTier: (opt: PreviewTierOption) => {
       setPreviewTierInternal(opt);
     },
-    setSimSpeed: (speed: 0 | 1 | 2) => {
-      currentSimSpeed = speed;
-    },
     dispose: () => {
-      if (disposed) return;
-      disposed = true;
       cancelAnimationFrame(rafId);
-      if (timeoutId !== null) {
-        clearTimeout(timeoutId);
-        timeoutId = null;
-      }
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("resize", onResize);
       renderer.domElement.removeEventListener("pointerdown", onPointerDown);
+      renderer.domElement.removeEventListener("contextmenu", onContextMenu);
       window.removeEventListener("pointermove", onPointerMove);
       window.removeEventListener("pointerup", onPointerUp);
       window.removeEventListener("pointercancel", resetPointerState);
@@ -2173,14 +3054,10 @@ export function createCityWorld(
       renderer.domElement.removeEventListener("wheel", onWheel);
 
       disposePrototypeInstance();
-      clearPlacementPreview();
       disposeObjectGeometries(townGroup);
       disposeObjectGeometries(zoningOverlayGroup);
-      disposeObjectGeometries(roadPreviewGroup);
-      roadPreviewGeometry.dispose();
-      Object.values(roadPreviewMaterials).forEach((material) => material.dispose());
-      trafficMeshMap.forEach((a) => disposeObjectGeometries(a.mesh));
-      pedestrianMeshes.forEach((p) => disposeObjectGeometries(p.mesh));
+      trafficActors.forEach((a) => disposeObjectGeometries(a.mesh));
+      pedestrianActors.forEach((p) => disposeObjectGeometries(p.mesh));
       groundGeo.dispose();
       floodGeo.dispose();
       floodMat.dispose();
@@ -2190,18 +3067,33 @@ export function createCityWorld(
       selRingMat.dispose();
       hoverRingGeo.dispose();
       hoverRingMat.dispose();
+      zoneWireGeo.dispose();
+      unlockedWireMat.dispose();
+      lockedWireMat.dispose();
+      warnDisconnectedWireMat.dispose();
+      warnNoRoadWireMat.dispose();
+      previewValidMat.dispose();
+      previewInvalidMat.dispose();
+      previewRemoveMat.dispose();
+      roadCursorGeo.dispose();
+      roadCursorMat.dispose();
+      roadAnchorGeo.dispose();
+      roadAnchorMat.dispose();
       ridgeGeos.forEach((g) => g.dispose());
       envTarget.dispose();
 
       townHitMeshes.length = 0;
       blockHitMeshes.length = 0;
+      vegChunks = [];
+      treeBatchGroups = [];
       scene.remove(prototypeGroup);
-      scene.remove(placementPreviewGroup);
-      scene.remove(roadPreviewGroup);
 
+      delete (window as unknown as Record<string, unknown>).__newleafWorldStats;
+      aviationSystem.dispose();
       renderer.dispose();
       mats.dispose();
-      releaseTreeAssetPool();
+      airMats.dispose();
+      releaseSharedAssetPools();
     },
   };
 }

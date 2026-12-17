@@ -5,7 +5,7 @@ import type {
   RoadCategory,
   RoadNetworkSummary,
   RoadSegmentRecord,
-} from "../types/city.ts";
+} from "../types/city";
 
 export const ROAD_CELL_SIZE = 28;
 export const ROAD_GRID_LINES = 13; // Line indices 0..12
@@ -121,19 +121,6 @@ export function roadNodeToWorld(rLine: number, cLine: number): { x: number; z: n
     x: (cLine - 6) * ROAD_CELL_SIZE,
     z: (rLine - 6) * ROAD_CELL_SIZE,
   };
-}
-
-export function getRoadEdgeCurveOffset(
-  segment: Pick<RoadSegmentRecord, "orientation" | "line" | "pos">,
-  progress: number
-): number {
-  const t = Math.max(0, Math.min(1, progress));
-  const seed = segment.orientation === "h"
-    ? segment.line * 17 + segment.pos * 31
-    : segment.line * 23 + segment.pos * 13 + 7;
-  const magnitude = 0.28 + (Math.abs(seed * 19) % 4) * 0.07;
-  const sign = seed % 2 === 0 ? 1 : -1;
-  return Math.sin(Math.PI * t) ** 2 * magnitude * sign;
 }
 
 export function worldToNearestRoadNode(x: number, z: number): RoadNodeCoord {
@@ -308,7 +295,7 @@ export function generateStarterRoadsForTier(tier: CityTier = 1): RoadSegmentReco
     const cat = categoryForLine(rLine);
     for (let pos = minLine; pos < maxLine; pos++) {
       if (isPlazaInteriorEdge("h", rLine, pos)) continue;
-      segments.push({ ...createRoadSegment("h", rLine, pos, cat), isStarter: true });
+      segments.push(createRoadSegment("h", rLine, pos, cat));
     }
   }
 
@@ -316,7 +303,7 @@ export function generateStarterRoadsForTier(tier: CityTier = 1): RoadSegmentReco
     const cat = categoryForLine(cLine);
     for (let pos = minLine; pos < maxLine; pos++) {
       if (isPlazaInteriorEdge("v", cLine, pos)) continue;
-      segments.push({ ...createRoadSegment("v", cLine, pos, cat), isStarter: true });
+      segments.push(createRoadSegment("v", cLine, pos, cat));
     }
   }
 
@@ -345,7 +332,6 @@ export function normalizeRoadSegments(
       line: raw.line,
       pos: raw.pos,
       category,
-      isStarter: Boolean(raw.isStarter),
     });
   }
   return Array.from(byId.values());
@@ -691,21 +677,12 @@ export function analyzeRoadNetwork(
   }
 
   let transitCorridorSegments = 0;
-  let totalCapacity = 0;
-  let connectedCapacity = 0;
-  let transitBonus = 0;
   let dailyRoadUpkeep = 0;
   for (const seg of roads) {
-    const categorySpec = ROAD_CATEGORY_SPECS[seg.category];
-    totalCapacity += categorySpec.capacity;
-    if (connectedSegmentIds.has(seg.id)) {
-      connectedCapacity += categorySpec.capacity;
-      transitBonus += categorySpec.transitBonus;
-    }
     if (seg.category === "transit" && connectedSegmentIds.has(seg.id)) {
       transitCorridorSegments++;
     }
-    if (!seg.isStarter) dailyRoadUpkeep += categorySpec.dailyUpkeep;
+    dailyRoadUpkeep += ROAD_CATEGORY_SPECS[seg.category].dailyUpkeep;
   }
 
   return {
@@ -723,9 +700,6 @@ export function analyzeRoadNetwork(
       tJunctionCount,
       fourWayCount,
       transitCorridorSegments,
-      totalCapacity,
-      connectedCapacity,
-      transitBonus,
       dailyRoadUpkeep,
       connectedBuiltBuildings,
       unconnectedBuiltBuildings,
