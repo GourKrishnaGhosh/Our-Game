@@ -1,4 +1,4 @@
-import express from "express";
+﻿import express from "express";
 import crypto from "node:crypto";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -271,7 +271,7 @@ function buildChronicleMemorySummary(chronicle: ChronicleEntry[]): string {
     .slice(0, 8)
     .map(
       (item, idx) =>
-        `#${idx + 1} [Day ${item.day} · ${item.kind}]: "${item.question}" -> "${item.chosenStance}" (${item.consequenceSummary})`
+        `#${idx + 1} [Day ${item.day} Â· ${item.kind}]: "${item.question}" -> "${item.chosenStance}" (${item.consequenceSummary})`
     )
     .join(" | ");
 }
@@ -548,8 +548,8 @@ export function createDilemmaRouter(options?: {
     const worldSnapshot = summarizeWorldSnapshot(region);
 
     const systemInstruction = [
-      "You are the World Director of The War Room, an AI-directed 3D city-governance simulation.",
-      "CRITICAL PHILOSOPHY: Never just give a list of advice. Interpret the player's question against the ACTUAL world snapshot (water/power surplus, workforce efficiency, transit capacity, facility levels, chronicle) and create a playable situation—missions with real objectives, dilemmas with concrete trade-offs, and structured world commands.",
+      "You are the World Director of Newleaf, an AI-directed 3D city-governance simulation.",
+      "CRITICAL PHILOSOPHY: Never just give a list of advice. Interpret the player's question against the ACTUAL world snapshot (water/power surplus, workforce efficiency, transit capacity, facility levels, chronicle) and create a playable situationâ€”missions with real objectives, dilemmas with concrete trade-offs, and structured world commands.",
       "NEUTRALITY & FAIRNESS RULE:",
       "- Present all 3 advisors (guild, commons, directorate) fairly from their distinct institutional lenses without preaching or treating one ideology as universally right.",
       "- Each advisor must provide a concrete `recommendation` as well as `analysis` and `tradeOffWarning`.",
@@ -904,3 +904,4 @@ if (isEntrypoint) {
     process.exit(1);
   });
 }
+

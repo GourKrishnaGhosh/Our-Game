@@ -1,8 +1,10 @@
-{
-  "name": "The War Room — Royal Council",
-  "description": "An adversarial 3D city-tycoon and decision-stress-testing simulation backed by a Royal Council.",
-  "requestFramePermissions": [],
-  "majorCapabilities": [
-    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
-  ]
+﻿{
+    "name":  "Newleaf",
+    "description":  "An adversarial 3D city-tycoon and decision-stress-testing simulation backed by a Royal Council.",
+    "requestFramePermissions":  [
+
+                                ],
+    "majorCapabilities":  [
+                              "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+                          ]
 }

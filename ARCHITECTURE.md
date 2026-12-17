@@ -1,41 +1,87 @@
-# ARCHITECTURE.md — The War Room
+﻿# Newleaf Architecture
 
-## 1. Stack Overview
+## Overview
 
-- **Frontend:** React 19 + TypeScript + Vite 8 + Tailwind CSS v3 + Lucide Icons + Framer Motion
-- **3D Engine:** Three.js (`src/world/`) with procedural + GLB assets (`/public/models/*.glb`), procedural canvas textures (`TownTexturePack.ts`), regional biome lighting/ground tints, dynamic weather/flood overlays, validated sidewalk pedestrians, and lane-accurate vehicles/trams.
-- **Backend Proxy:** Express 5 (`server.ts`) serving `POST /api/dilemma` with `@google/genai`, strict payload validation (`400`), per-IP sliding-window rate limiting (`429`), and explicit missing-key errors (`503`). No API keys are exposed to the browser.
+Newleaf is a single-player 3D city-building and management game.
 
-## 2. Directory Structure
+The application consists of a React frontend, a Three.js rendering
+layer, deterministic simulation/state modules, and an Express API
+server for server-side AI functionality.
 
-```text
-├── server.ts                         # Express entry point + /api/dilemma World Director endpoint
-├── src/
-│   ├── App.tsx                       # Root HUD, parcel inspector, World Director drawer, region/save state
-│   ├── main.tsx                      # React bootstrap
-│   ├── index.css                     # Tailwind CSS imports
-│   ├── ai/
-│   │   └── dilemmaEngine.ts          # Client World Director API caller + transparent fallback engine
-│   ├── state/
-│   │   └── cityStore.ts              # Deterministic simulation, atomic build/upgrade/demolish/contract txns
-│   ├── types/
-│   │   └── city.ts                   # Shared TypeScript domain contracts
-│   └── world/
-│       ├── AssetFactory.ts           # Level 1-3 procedural + cached GLB building/actor builders
-│       ├── CityWorldBuilder.ts       # Three.js scene, pointer gating, road/plaza/traffic/pedestrian loops
-│       ├── MaterialLibrary.ts        # Shared PBR stylized material atlas & cleanup
-│       ├── PrototypePreviewControl.ts# Dev tier preview types
-│       ├── SpatialPrototype.ts       # Dev spatial layout preview builder
-│       ├── StreetNetwork.ts          # 12x12 grid center math & hierarchical street builder
-│       └── TownTexturePack.ts        # Procedural canvas textures & bump maps
-└── tests/
-    ├── simulation.test.ts            # Economy, progression, missions, persistence, & spatial invariants
-    └── server.test.ts                # Rate limiting, payload validation, & fallback transparency tests
+## Technology
+
+- React and TypeScript
+- Vite
+- Three.js
+- Express 5
+- Google GenAI SDK
+- Tailwind CSS
+- Oxlint and Node.js test runner
+
+## Runtime
+
+`server.ts` is the Express entry point.
+
+In development, Express integrates Vite middleware.
+In production, Express serves the built frontend from `dist`.
+
+The server exposes API functionality under `/api`, including:
+
+- `/api/health`
+- `/api/ask-town`
+- `/api/ask-town/quota`
+- `/api/dilemma`
+
+The Gemini API key must remain server-side.
+
+## Main source areas
+
+- `src/App.tsx`: application shell, UI state and game coordination.
+- `src/components/`: game interface and modal components.
+- `src/state/`: simulation and save-state logic.
+- `src/types/`: shared domain types.
+- `src/world/`: Three.js scene, world construction, assets and camera.
+- `src/ai/`: AI client-side integration.
+- `tests/`: automated regression and API tests.
+- `server.ts`: Express server and API routes.
+
+## Persistence
+
+Game saves are stored client-side. Save portability includes
+the application's export/import functionality.
+
+Do not assume localStorage provides cloud synchronization or
+cross-device persistence.
+
+## AI and security
+
+AI requests are proxied through the Express backend.
+Never put `GEMINI_API_KEY` in Vite client-side environment variables.
+
+`AI_SESSION_SECRET` can be configured to provide a stable session
+signing secret. Production deployments should set it explicitly.
+
+In-memory rate limits and caches are process-local. They should not
+be treated as globally shared durable storage across serverless
+instances.
+
+## Testing
+
+Run:
+
+```bash
+npm test
+npm run lint
+npm run build
 ```
 
-## 3. Simulation & State Invariants
+Automated tests do not replace interactive browser testing of
+Three.js rendering, camera movement and user interactions.
 
-1. **Atomic Parcel Transactions:** Player UI actions and AI `CONSTRUCT_FACILITY` / `UPGRADE_FACILITY` commands both execute through `attemptConstructFacility` and `attemptUpgradeFacility` in `src/state/cityStore.ts`, checking parcel unlock tier, plaza protection, cash balance, utility headroom, and infrastructure prerequisites.
-2. **Exact Demolition Reversal:** Constructed and upgraded parcels record `appliedMetricBonus` and `appliedEnvDelta` so `attemptDemolishFacility` reverses exact structure bonuses without metric/pollution farming.
-3. **Connected Progression:** `computeRegionServicesAndWorkforce` converges `educationCoverage`, `upgrades.workers`, `skilledWorkers`, and `workerEfficiency`; `computeTransitFromState` ties `upgrades.transit` and `transit_hub` levels to fleet capacity, reliability, fare revenue, and 3D traffic visibility.
-4. **HUD & WebGL Pointer Isolation:** All HUD overlays wrap interactive cards inside `pointer-events-none` shells with `pointer-events-auto` + event propagation stops, while `CityWorldBuilder.ts` strictly requires `e.target === renderer.domElement` for parcel hover and selection.
+## Deployment considerations
+
+The frontend build is generated in `dist`.
+The API requires a compatible Node.js Express runtime.
+
+Before deploying to a serverless platform, verify API routing,
+static asset delivery, session behavior, rate limits and persistence.
