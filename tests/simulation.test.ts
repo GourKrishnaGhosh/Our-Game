@@ -16,6 +16,7 @@ import {
   createDefaultRealmSave,
   exportRealmSaveJson,
   FACILITY_CATALOG,
+  getAddVehiclesValidation,
   getFacilityOperationalReport,
   getFacilityRepairCost,
   hydrateRealmSave,
@@ -767,4 +768,45 @@ test("Added buses serve built transit stops with a timed dwell", () => {
     stepTrafficSystem([state], options);
   }
   assert.notEqual(state.axis === "x" ? state.x : state.z, stop.position);
+});
+
+test("Road Connectors expand the bus fleet cap and allow more buses to be added", () => {
+  const base = createDefaultRealmSave();
+  const region = base.regions[base.activeRegionId];
+  const currentCap = getAddVehiclesValidation(region).maxExtra;
+  const fundedSave = {
+    ...base,
+    regions: {
+      ...base.regions,
+      [base.activeRegionId]: {
+        ...region,
+        metrics: { ...region.metrics, cash: 5000 },
+        extraVehicles: currentCap,
+      },
+    },
+  };
+
+  assert.equal(getAddVehiclesValidation(fundedSave.regions[base.activeRegionId]).permitted, false);
+
+  const parcel = findOpenParcel(fundedSave);
+  const roadBuilt = attemptConstructFacility(
+    fundedSave,
+    parcel.row,
+    parcel.col,
+    "road"
+  );
+  assert.equal(roadBuilt.ok, true);
+
+  const roadRegion = roadBuilt.save.regions[roadBuilt.save.activeRegionId];
+  const vehicleCheck = getAddVehiclesValidation(roadRegion);
+  assert.equal(vehicleCheck.maxExtra, currentCap + 2);
+  assert.equal(vehicleCheck.permitted, true);
+
+  const added = attemptAddVehicles(roadBuilt.save);
+  assert.equal(added.ok, true);
+  assert.equal(
+    added.save.regions[added.save.activeRegionId].transit.passengerCapacity -
+      roadRegion.transit.passengerCapacity,
+    56
+  );
 });

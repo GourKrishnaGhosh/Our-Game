@@ -2733,7 +2733,13 @@ export function getAddVehiclesValidation(region: CityRegionState): {
   const hubCount = region.grid.filter(
     (b) => b.unlocked && b.facility === "transit_hub"
   ).length;
-  const maxExtra = (region.upgrades.infrastructure + 1) * 4 + hubCount * 2;
+  const roadConnectorCount = region.grid.filter(
+    (b) => b.unlocked && b.facility === "road"
+  ).length;
+  const maxExtra =
+    (region.upgrades.infrastructure + 1) * 4 +
+    hubCount * 2 +
+    roadConnectorCount * 2;
   const cost = Math.round(165 + currentExtra * 18);
 
   if (currentExtra + batchSize > maxExtra) {
@@ -2743,7 +2749,7 @@ export function getAddVehiclesValidation(region: CityRegionState): {
       cost,
       currentExtra,
       maxExtra,
-      reason: `Road fleet cap reached (${currentExtra}/${maxExtra}) — upgrade Pipes & Power or build a Transit Stop`,
+      reason: `Road fleet cap reached (${currentExtra}/${maxExtra}) — build Road Connectors or Transit Stops, or upgrade Pipes & Power`,
     };
   }
 

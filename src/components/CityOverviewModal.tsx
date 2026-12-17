@@ -319,6 +319,9 @@ export function CityOverviewModal({
                     <div className="text-[11px] text-stone-300">
                       +{vehicleCheck.batchSize} buses ({vehicleCheck.currentExtra}/{vehicleCheck.maxExtra} added)
                     </div>
+                    <div className="text-[10px] text-stone-400">
+                      Each Road Connector adds 2 fleet slots.
+                    </div>
                     {vehicleCheck.reason && (
                       <div className="text-[11px] text-amber-300">{vehicleCheck.reason}</div>
                     )}
