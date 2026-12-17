@@ -1,6 +1,13 @@
 import * as THREE from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
-import type { CityRegionState, CityTier, FacilityType, RegionId, WeatherType } from "../types/city";
+import type {
+  CityRegionState,
+  CityTier,
+  FacilityType,
+  RegionId,
+  RoadCategory,
+  WeatherType,
+} from "../types/city";
 import type { GraphicsWorldContractSnapshot } from "../types/graphics";
 import {
   BLOCK_SIZE,
@@ -45,9 +52,16 @@ import {
   stepPedestrianSystem,
   type PedestrianAgentState,
 } from "./pedestrianSystem";
+import {
+  generateStarterRoadsForTier,
+  isAirportAnchorBlock,
+  roadNodeToWorld,
+  ROAD_CATEGORY_SPECS,
+} from "../state/roadNetwork.ts";
 
 export interface CityWorldCallbacks {
   onSelectBlock?: (row: number, col: number) => void;
+  onSelectRoad?: (segmentId: string) => void;
 }
 
 export interface PlacementPreviewSpec {
@@ -64,6 +78,7 @@ export interface CityWorldController {
   focusBlock: (row: number, col: number) => void;
   setZoningOverlay: (enabled: boolean) => void;
   setPlacementPreview: (spec: PlacementPreviewSpec | null) => void;
+  setRoadSelectionMode: (enabled: boolean) => void;
   setMoveInput: (dx: number, dz: number, boost: boolean) => void;
   adjustZoom: (delta: number) => void;
   setPreviewTier?: (tier: PreviewTierOption) => void;
@@ -357,6 +372,7 @@ export function createCityWorld(
 
   const blockHitMeshes: THREE.Object3D[] = [];
   const townHitMeshes: THREE.Object3D[] = [];
+  const roadHitMeshes: THREE.Object3D[] = [];
   const prototypeHitMeshes: THREE.Object3D[] = [];
 
   const prototypeGroup = new THREE.Group();
@@ -374,6 +390,7 @@ export function createCityWorld(
   let hoveredCell: { row: number; col: number } | null = null;
   let zoningOverlayEnabled = false;
   let placementPreviewKey: string | null = null;
+  let roadSelectionMode = false;
 
   const updateSelectionRingPos = () => {
     if (!selectedCell) {
@@ -411,6 +428,12 @@ export function createCityWorld(
   let pedGraph = buildPedestrianGraph(initialRegion);
   let pedestrianAgents: PedestrianAgentState[] = [];
   const knownBlockSignatures = new Map<string, string>();
+  const airportAircraft: Array<{
+    mesh: THREE.Group;
+    runwayLength: number;
+    phase: number;
+    runwayX: number;
+  }> = [];
   const popAnimations: PopAnimation[] = [];
   let hasBuiltOnce = false;
   let lastWorldStructureSig = "";
@@ -420,11 +443,14 @@ export function createCityWorld(
     reg: CityRegionState,
     snap: GraphicsWorldContractSnapshot
   ): string => {
-    const base = `${reg.id}|${reg.tier}|${reg.upgrades.transit}|${reg.environment.greenery < 40 ? 1 : 0}`;
+    const base = `${reg.id}|${reg.tier}|${reg.upgrades.transit}|${reg.environment.greenery < 40 ? 1 : 0}|${(reg.roads ?? []).map((road) => `${road.id}:${road.category}`).join(";")}`;
     const blocks = reg.grid
       .map((b, idx) => {
         const op = snap.buildings[idx]?.operationalStatus ?? "";
-        return `${b.unlocked ? 1 : 0}${b.facility}${b.facilityLevel ?? 1}${b.damaged ? 1 : 0}${b.monumentId ?? ""}${b.hasSolarRoof ? 1 : 0}${op}`;
+        const footprint = b.airportFootprint
+          ? `${b.airportFootprint.spanRows}x${b.airportFootprint.spanCols}r${b.airportFootprint.rotationQuarter}`
+          : "";
+        return `${b.unlocked ? 1 : 0}${b.facility}${b.facilityLevel ?? 1}${b.damaged ? 1 : 0}${b.monumentId ?? ""}${b.hasSolarRoof ? 1 : 0}${footprint}${op}`;
       })
       .join(",");
     return `${base}::${blocks}`;
@@ -509,7 +535,8 @@ export function createCityWorld(
     sidewalkWidth: number,
     kind: "boulevard" | "collector" | "lane",
     withBusLane: boolean,
-    withTramTrack: boolean
+    withTramTrack: boolean,
+    roadSegmentId: string
   ) => {
     const dx = x2 - x1;
     const dz = z2 - z1;
@@ -534,7 +561,9 @@ export function createCityWorld(
     );
     road.position.y = 0.048;
     road.receiveShadow = true;
+    road.userData.roadSegmentId = roadSegmentId;
     seg.add(road);
+    roadHitMeshes.push(road);
 
     if (withBusLane && kind === "boulevard") {
       const busStrip = new THREE.Mesh(
@@ -600,6 +629,112 @@ export function createCityWorld(
     }
   };
 
+  const buildAirportVisual = (
+    level: number,
+    spanRows: number,
+    spanCols: number
+  ): THREE.Group => {
+    const airport = new THREE.Group();
+    const width = spanCols * BLOCK_SIZE - 4;
+    const depth = spanRows * BLOCK_SIZE - 4;
+    const runwayLength = Math.max(34, depth - 8);
+
+    const apron = new THREE.Mesh(
+      new THREE.BoxGeometry(width, 0.1, depth),
+      mats.sidewalkConcrete
+    );
+    apron.position.y = 0.05;
+    apron.receiveShadow = true;
+    airport.add(apron);
+
+    const runway = new THREE.Mesh(
+      new THREE.BoxGeometry(6.4, 0.12, runwayLength),
+      mats.asphaltRoad
+    );
+    runway.position.set(-width * 0.29, 0.12, 0);
+    runway.receiveShadow = true;
+    airport.add(runway);
+
+    for (let z = -runwayLength * 0.42; z <= runwayLength * 0.42; z += 5.5) {
+      const stripe = new THREE.Mesh(
+        new THREE.BoxGeometry(0.22, 0.14, 2.4),
+        mats.crosswalkStripe
+      );
+      stripe.position.set(-width * 0.29, 0.14, z);
+      airport.add(stripe);
+    }
+
+    const terminalWidth = Math.min(width * 0.58, level >= 2 ? 40 : 30);
+    const terminal = new THREE.Group();
+    const terminalBody = new THREE.Mesh(
+      new THREE.BoxGeometry(terminalWidth, 5.2, 10),
+      mats.stuccoCream
+    );
+    terminalBody.position.y = 2.7;
+    terminal.add(terminalBody);
+    const terminalRoof = new THREE.Mesh(
+      new THREE.BoxGeometry(terminalWidth + 1, 0.65, 11),
+      mats.slateRoof
+    );
+    terminalRoof.position.y = 5.55;
+    terminal.add(terminalRoof);
+    const glassFront = new THREE.Mesh(
+      new THREE.BoxGeometry(terminalWidth * 0.72, 2.4, 0.18),
+      mats.glassWindow
+    );
+    glassFront.position.set(0, 3.25, 5.08);
+    terminal.add(glassFront);
+    terminal.position.set(width * 0.2, 0, depth * 0.31);
+    airport.add(terminal);
+
+    const tower = new THREE.Group();
+    const towerBase = new THREE.Mesh(
+      new THREE.BoxGeometry(3.2, 10, 3.2),
+      mats.stuccoSand
+    );
+    towerBase.position.y = 5.1;
+    tower.add(towerBase);
+    const cab = new THREE.Mesh(
+      new THREE.BoxGeometry(5.2, 2.3, 5.2),
+      mats.glassWindow
+    );
+    cab.position.y = 10.8;
+    tower.add(cab);
+    const cabRoof = new THREE.Mesh(
+      new THREE.BoxGeometry(5.8, 0.55, 5.8),
+      mats.roofCedar
+    );
+    cabRoof.position.y = 12.2;
+    tower.add(cabRoof);
+    tower.position.set(width * 0.38, 0, depth * 0.22);
+    airport.add(tower);
+
+    const aircraftCount = level >= 2 ? 3 : 2;
+    for (let i = 0; i < aircraftCount; i++) {
+      const plane = new THREE.Group();
+      const fuselage = new THREE.Mesh(
+        new THREE.CapsuleGeometry(0.55, 5.6, 3, 7),
+        mats.clinicWhite
+      );
+      fuselage.rotation.x = Math.PI / 2;
+      plane.add(fuselage);
+      const wings = new THREE.Mesh(
+        new THREE.BoxGeometry(8, 0.3, 1.15),
+        mats.busLaneTeal
+      );
+      plane.add(wings);
+      plane.position.set(-width * 0.29, 0.8, -runwayLength * 0.5);
+      airportAircraft.push({
+        mesh: plane,
+        runwayLength,
+        phase: i / aircraftCount,
+        runwayX: -width * 0.29,
+      });
+      airport.add(plane);
+    }
+    return airport;
+  };
+
   let treeBatches: TreeBatchCollection = {
     groups: [],
     lastCameraX: Number.NaN,
@@ -616,6 +751,8 @@ export function createCityWorld(
       zoningOverlayGroup.remove(zoningOverlayGroup.children[0]);
     }
     townHitMeshes.length = 0;
+    roadHitMeshes.length = 0;
+    airportAircraft.length = 0;
 
     const seed =
       region.id.split("").reduce((acc, ch) => acc + ch.charCodeAt(0), 0) +
@@ -691,67 +828,86 @@ export function createCityWorld(
       townGroup.add(hedge);
     });
 
-    // 2. Hierarchical Connected Road Network aligned cleanly along parcel boundaries
-    const halfSpanIdx = region.tier === 1 ? 3 : region.tier === 2 ? 4 : region.tier === 3 ? 5 : 6;
-    const minLine = 6 - halfSpanIdx;
-    const maxLine = 6 + halfSpanIdx;
-    const minCoord = (minLine - 6) * BLOCK_SIZE;
-    const maxCoord = (maxLine - 6) * BLOCK_SIZE;
-    const hasBusLanes = region.upgrades.transit >= 1;
-    const hasTramTracks = region.upgrades.transit >= 3;
-
-    const getRoadStyle = (coord: number): { kind: "boulevard" | "collector" | "lane"; w: number; sw: number } => {
-      const absC = Math.abs(coord);
-      if (absC === BLOCK_SIZE) return { kind: "boulevard", w: 6.2, sw: 1.6 };
-      if (absC === BLOCK_SIZE * 2 || absC === BLOCK_SIZE * 3) return { kind: "collector", w: 4.6, sw: 1.3 };
-      return { kind: "lane", w: 3.6, sw: 1.1 };
+    // Road rendering is derived from the same authoritative graph used by construction.
+    const roadSegments = region.roads ?? generateStarterRoadsForTier(region.tier);
+    const roadNodes = new Map<
+      string,
+      { x: number; z: number; width: number; sidewalkWidth: number; category: RoadCategory }
+    >();
+    const addRoadNode = (rLine: number, cLine: number, category: RoadCategory) => {
+      const key = `${rLine},${cLine}`;
+      const point = roadNodeToWorld(rLine, cLine);
+      const spec = ROAD_CATEGORY_SPECS[category];
+      const existing = roadNodes.get(key);
+      if (!existing || spec.width > existing.width) {
+        roadNodes.set(key, {
+          ...point,
+          width: spec.width,
+          sidewalkWidth: spec.sidewalkWidth,
+          category,
+        });
+      }
     };
-
-    for (let idx = minLine; idx <= maxLine; idx++) {
-      const coord = (idx - 6) * BLOCK_SIZE;
-      const style = getRoadStyle(coord);
-
-      if (coord === 0) {
-        // Split around central square [-28, +28] so park plaza stays pedestrian-only
-        if (minCoord < -BLOCK_SIZE) {
-          addRoadSegment(minCoord, 0, -BLOCK_SIZE, 0, style.w, style.sw, style.kind, false, false);
-          addRoadSegment(0, minCoord, 0, -BLOCK_SIZE, style.w, style.sw, style.kind, false, false);
-        }
-        if (maxCoord > BLOCK_SIZE) {
-          addRoadSegment(BLOCK_SIZE, 0, maxCoord, 0, style.w, style.sw, style.kind, false, false);
-          addRoadSegment(0, BLOCK_SIZE, 0, maxCoord, style.w, style.sw, style.kind, false, false);
-        }
+    for (const segment of roadSegments) {
+      const start =
+        segment.orientation === "h"
+          ? roadNodeToWorld(segment.line, segment.pos)
+          : roadNodeToWorld(segment.pos, segment.line);
+      const end =
+        segment.orientation === "h"
+          ? roadNodeToWorld(segment.line, segment.pos + 1)
+          : roadNodeToWorld(segment.pos + 1, segment.line);
+      const spec = ROAD_CATEGORY_SPECS[segment.category];
+      const style =
+        segment.category === "local"
+          ? "lane"
+          : segment.category === "collector"
+            ? "collector"
+            : "boulevard";
+      addRoadSegment(
+        start.x,
+        start.z,
+        end.x,
+        end.z,
+        spec.width,
+        spec.sidewalkWidth,
+        style,
+        region.upgrades.transit >= 1 && spec.supportsBus,
+        region.upgrades.transit >= 3 && spec.supportsTram,
+        segment.id
+      );
+      if (segment.orientation === "h") {
+        addRoadNode(segment.line, segment.pos, segment.category);
+        addRoadNode(segment.line, segment.pos + 1, segment.category);
       } else {
-        addRoadSegment(minCoord, coord, maxCoord, coord, style.w, style.sw, style.kind, hasBusLanes, hasTramTracks);
-        addRoadSegment(coord, minCoord, coord, maxCoord, style.w, style.sw, style.kind, hasBusLanes, hasTramTracks);
+        addRoadNode(segment.pos, segment.line, segment.category);
+        addRoadNode(segment.pos + 1, segment.line, segment.category);
       }
     }
 
-    // 4 Regional approach highways linking the civic boulevards out to the countryside horizon
-    const approachReach = maxCoord + 150;
-    addRoadSegment(-approachReach, BLOCK_SIZE, minCoord, BLOCK_SIZE, 5.8, 1.2, "boulevard", false, false);
-    addRoadSegment(maxCoord, BLOCK_SIZE, approachReach, BLOCK_SIZE, 5.8, 1.2, "boulevard", false, false);
-    addRoadSegment(BLOCK_SIZE, -approachReach, BLOCK_SIZE, minCoord, 5.8, 1.2, "boulevard", false, false);
-    addRoadSegment(BLOCK_SIZE, maxCoord, BLOCK_SIZE, approachReach, 5.8, 1.2, "boulevard", false, false);
-
-    // Paved intersection pads & boulevard lamps/trees
-    for (let rIdx = minLine; rIdx <= maxLine; rIdx++) {
-      const rz = (rIdx - 6) * BLOCK_SIZE;
-      for (let cIdx = minLine; cIdx <= maxLine; cIdx++) {
-        const cx = (cIdx - 6) * BLOCK_SIZE;
-        if (cx === 0 && rz === 0) continue; // Interior of central plaza
-        const sR = getRoadStyle(rz);
-        const sC = getRoadStyle(cx);
-        const w = Math.max(sR.w, sC.w);
-        const sw = Math.max(sR.sw, sC.sw);
-        const nearPlaza = Math.abs(cx) === BLOCK_SIZE && Math.abs(rz) === BLOCK_SIZE;
-        addIntersectionPad(cx, rz, w, sw, nearPlaza);
-
-        if (nearPlaza || (Math.abs(cx) <= BLOCK_SIZE * 2 && Math.abs(rz) <= BLOCK_SIZE * 2 && (rIdx + cIdx) % 2 === 0)) {
-          const lamp = buildStreetLamp(mats);
-          lamp.position.set(cx + w * 0.5 + 0.9, 0.07, rz + w * 0.5 + 0.9);
-          townGroup.add(lamp);
-        }
+    for (const node of roadNodes.values()) {
+      const nearPlaza = Math.abs(node.x) === BLOCK_SIZE && Math.abs(node.z) === BLOCK_SIZE;
+      addIntersectionPad(
+        node.x,
+        node.z,
+        node.width,
+        node.sidewalkWidth,
+        nearPlaza
+      );
+      if (
+        node.category === "boulevard" ||
+        node.category === "transit" ||
+        (Math.abs(node.x) <= BLOCK_SIZE * 2 &&
+          Math.abs(node.z) <= BLOCK_SIZE * 2 &&
+          Math.round((node.x + node.z) / BLOCK_SIZE) % 2 === 0)
+      ) {
+        const lamp = buildStreetLamp(mats);
+        lamp.position.set(
+          node.x + node.width * 0.5 + 0.9,
+          0.07,
+          node.z + node.width * 0.5 + 0.9
+        );
+        townGroup.add(lamp);
       }
     }
 
@@ -838,6 +994,32 @@ export function createCityWorld(
       const nextSig = `${block.facility}:${block.facilityLevel ?? 1}`;
       const prevSig = knownBlockSignatures.get(sigKey);
       knownBlockSignatures.set(sigKey, nextSig);
+
+      if (block.facility === "airport") {
+        if (isAirportAnchorBlock(block)) {
+          const footprint = block.airportFootprint ?? {
+            anchorRow: block.row,
+            anchorCol: block.col,
+            spanRows: 2,
+            spanCols: 2,
+            rotationQuarter: 0 as const,
+          };
+          const airportVisual = buildAirportVisual(
+            block.facilityLevel ?? 1,
+            footprint.spanRows,
+            footprint.spanCols
+          );
+          const center = gridCellCenter(
+            footprint.anchorRow + (footprint.spanRows - 1) / 2,
+            footprint.anchorCol + (footprint.spanCols - 1) / 2,
+            BLOCK_SIZE
+          );
+          airportVisual.position.set(center.x, 0.1, center.z);
+          airportVisual.rotation.y = (footprint.rotationQuarter * Math.PI) / 2;
+          townGroup.add(airportVisual);
+        }
+        continue;
+      }
 
       if (block.facility && block.facility !== "none") {
         const bGroup = buildFacilityBuilding(
@@ -1201,6 +1383,13 @@ export function createCityWorld(
 
     updatePointerNdc(e.clientX, e.clientY);
     raycaster.setFromCamera(pointer, camera);
+    if (roadSelectionMode) {
+      const roadHits = raycaster.intersectObjects(roadHitMeshes, false);
+      if (roadHits.length > 0) {
+        renderer.domElement.style.cursor = "pointer";
+        return;
+      }
+    }
     const hits = raycaster.intersectObjects(blockHitMeshes, false);
     if (hits.length > 0) {
       const data = hits[0].object.userData as { row?: number; col?: number };
@@ -1228,6 +1417,14 @@ export function createCityWorld(
     }
     updatePointerNdc(e.clientX, e.clientY);
     raycaster.setFromCamera(pointer, camera);
+    if (roadSelectionMode && callbacks.onSelectRoad) {
+      const roadHits = raycaster.intersectObjects(roadHitMeshes, false);
+      const segmentId = roadHits[0]?.object.userData.roadSegmentId;
+      if (typeof segmentId === "string") {
+        callbacks.onSelectRoad(segmentId);
+        return;
+      }
+    }
     const hits = raycaster.intersectObjects(blockHitMeshes, false);
     if (hits.length > 0) {
       const data = hits[0].object.userData as { row?: number; col?: number };
@@ -1293,6 +1490,12 @@ export function createCityWorld(
     if (disposed) return;
     const dt = Math.min((now - lastNow) / 1000, 0.05);
     lastNow = now;
+    for (const aircraft of airportAircraft) {
+      const phase = (now * 0.000012 + aircraft.phase) % 1;
+      aircraft.mesh.position.x = aircraft.runwayX;
+      aircraft.mesh.position.y = 0.8;
+      aircraft.mesh.position.z = (phase - 0.5) * aircraft.runwayLength;
+    }
 
     let ix = extMove.dx;
     let iz = extMove.dz;
@@ -1571,6 +1774,10 @@ export function createCityWorld(
       placementPreviewGroup.add(ghost);
       placementPreviewGroup.visible = previewTierOverride === null;
     },
+    setRoadSelectionMode: (enabled: boolean) => {
+      roadSelectionMode = enabled;
+      renderer.domElement.style.cursor = enabled ? "crosshair" : "default";
+    },
     setMoveInput: (dx: number, dz: number, boost: boolean) => {
       extMove = { dx, dz, boost };
     },
@@ -1620,6 +1827,7 @@ export function createCityWorld(
       envTarget.dispose();
 
       townHitMeshes.length = 0;
+      roadHitMeshes.length = 0;
       blockHitMeshes.length = 0;
       scene.remove(prototypeGroup);
       scene.remove(placementPreviewGroup);

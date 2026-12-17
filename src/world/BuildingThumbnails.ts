@@ -5,7 +5,7 @@ import type { BuildingLevel, FacilityType } from "../types/city";
 import { buildFacilityBuilding } from "./AssetFactory";
 import { createStylizedMaterialSet, type StylizedMaterialSet } from "./MaterialLibrary";
 
-type BuildableFacility = Exclude<FacilityType, "none">;
+type BuildableFacility = Exclude<FacilityType, "none" | "airport">;
 
 const thumbnailCache = new Map<string, string>();
 let sharedRenderer: THREE.WebGLRenderer | null = null;

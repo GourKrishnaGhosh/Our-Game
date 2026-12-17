@@ -284,6 +284,7 @@ function computeSimpleNetIncome(region: CityRegionState): number {
     recycling: { rev: 14, up: 18 },
     transit_hub: { rev: 34, up: 18 },
     road: { rev: 15, up: 4 },
+    airport: { rev: 95, up: 28 },
   };
   for (const b of region.grid) {
     if (!b.unlocked || !b.facility || b.facility === "none") continue;
@@ -339,7 +340,7 @@ interface BuiltInTemplate {
   story: string;
   reason: string;
   objectiveType: CommunityRequestObjectiveType;
-  facility?: Exclude<FacilityType, "none">;
+  facility?: Exclude<FacilityType, "none" | "airport">;
   computeTarget: (snap: BoundedTownSnapshot) => number;
   rewardCash: number;
   isRelevant: (snap: BoundedTownSnapshot) => boolean;

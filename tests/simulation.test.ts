@@ -3,9 +3,12 @@ import test from "node:test";
 import {
   advanceDay,
   attemptAddVehicles,
+  attemptBuildRoadPath,
   attemptCompleteContract,
+  attemptConstructAirport,
   attemptConstructFacility,
   attemptDemolishFacility,
+  attemptDemolishRoad,
   attemptHireWorkers,
   attemptRepairFacility,
   attemptUpgradeDistrict,
@@ -24,6 +27,7 @@ import {
   tickTownSimulation,
   TOWN_DAY_DURATION_SEC,
   validateFacilityUpgrade,
+  validateAirportPlacement,
   WEATHER_CATALOG,
 } from "../src/state/cityStore.ts";
 import {
@@ -53,6 +57,11 @@ import {
   createPedestrianAgents,
   stepPedestrianSystem,
 } from "../src/world/pedestrianSystem.ts";
+import {
+  analyzeRoadNetwork,
+  generateStarterRoadsForTier,
+  getAirportInteriorEdgeIds,
+} from "../src/state/roadNetwork.ts";
 
 function findOpenParcel(
   save: ReturnType<typeof createDefaultRealmSave>,
@@ -809,4 +818,111 @@ test("Road Connectors expand the bus fleet cap and allow more buses to be added"
       roadRegion.transit.passengerCapacity,
     56
   );
+});
+
+test("dynamic road paths must connect to town and change capacity, upkeep, and removal state", () => {
+  const initial = createDefaultRealmSave();
+  const region = initial.regions[initial.activeRegionId];
+  region.metrics.cash = 5000;
+  const beforeTransit = region.transit.passengerCapacity;
+  const beforeCapacity = region.roadNetwork?.connectedCapacity ?? 0;
+  const beforeUpkeep = region.roadNetwork?.dailyRoadUpkeep ?? 0;
+
+  const built = attemptBuildRoadPath(
+    initial,
+    { rLine: 3, cLine: 5 },
+    { rLine: 2, cLine: 5 },
+    "transit"
+  );
+  assert.equal(built.ok, true);
+  const after = built.save.regions[built.save.activeRegionId];
+  assert.equal(after.roads?.some((road) => road.id === "V:5:2" && road.category === "transit"), true);
+  assert.ok((after.roadNetwork?.connectedCapacity ?? 0) > beforeCapacity);
+  assert.ok((after.roadNetwork?.dailyRoadUpkeep ?? 0) > beforeUpkeep);
+  assert.ok(after.transit.passengerCapacity > beforeTransit);
+
+  const removed = attemptDemolishRoad(built.save, "V:5:2");
+  assert.equal(removed.ok, true);
+  assert.equal(
+    removed.save.regions[removed.save.activeRegionId].roads?.some((road) => road.id === "V:5:2"),
+    false
+  );
+
+  const disconnected = attemptBuildRoadPath(
+    initial,
+    { rLine: 0, cLine: 0 },
+    { rLine: 0, cLine: 1 },
+    "local"
+  );
+  assert.equal(disconnected.ok, false);
+  assert.match(disconnected.reason, /connect to the existing town network/i);
+});
+
+test("airports use connected multi-parcel state, upgrade footprint, effects, and save hydration", () => {
+  const save = createDefaultRealmSave();
+  const region = save.regions[save.activeRegionId];
+  region.tier = 2;
+  region.metrics = { ...region.metrics, cash: 5000, reputation: 30 };
+  region.upgrades = { ...region.upgrades, infrastructure: 1, transit: 1, workers: 1 };
+  region.services = {
+    ...region.services,
+    waterSupply: 200,
+    waterDemand: 0,
+    powerSupply: 200,
+    powerDemand: 0,
+  };
+  region.grid = region.grid.map((block) => ({
+    ...block,
+    unlocked: block.quarter !== "civic_square",
+    facility: "none",
+    facilityLevel: undefined,
+    airportFootprint: undefined,
+  }));
+  region.roads = generateStarterRoadsForTier(2);
+  region.roadNetwork = analyzeRoadNetwork(region.grid, region.roads).summary;
+
+  const placement = validateAirportPlacement(region, 2, 2);
+  assert.equal(placement.permitted, true);
+  const built = attemptConstructAirport(save, 2, 2);
+  assert.equal(built.ok, true);
+  let airportRegion = built.save.regions[built.save.activeRegionId];
+  const airport = airportRegion.grid.find((block) => block.facility === "airport");
+  assert.ok(airport);
+  assert.deepEqual(airportRegion.aviation?.airportCount, 1);
+  assert.equal(airportRegion.aviation?.dailyAviationRevenue, FACILITY_CATALOG.airport.dailyRevenue);
+  const footprint = airport.airportFootprint;
+  assert.ok(footprint);
+  const interiorEdges = new Set(getAirportInteriorEdgeIds(footprint));
+  assert.equal(airportRegion.roads?.some((road) => interiorEdges.has(road.id)), false);
+
+  airportRegion = {
+    ...airportRegion,
+    tier: 2,
+    metrics: { ...airportRegion.metrics, cash: 5000, reputation: 30 },
+    upgrades: { ...airportRegion.upgrades, infrastructure: 1, transit: 1, workers: 1 },
+    services: {
+      ...airportRegion.services,
+      waterSupply: 200,
+      waterDemand: 0,
+      powerSupply: 200,
+      powerDemand: 0,
+    },
+  };
+  built.save.regions[built.save.activeRegionId] = airportRegion;
+  const upgradeCheck = validateFacilityUpgrade(airportRegion, airport);
+  assert.equal(upgradeCheck.permitted, true);
+  const upgraded = attemptUpgradeFacility(built.save, airport.row, airport.col);
+  assert.equal(upgraded.ok, true);
+  const upgradedRegion = upgraded.save.regions[upgraded.save.activeRegionId];
+  const upgradedAirport = upgradedRegion.grid.find((block) => block.facility === "airport");
+  assert.equal(upgradedAirport?.facilityLevel, 2);
+  assert.equal(upgradedAirport?.airportFootprint?.spanCols, 3);
+  assert.equal(upgradedRegion.aviation?.internationalCount, 1);
+
+  const imported = importRealmSaveJson(exportRealmSaveJson(upgraded.save));
+  assert.ok(imported);
+  const hydratedAirport = imported.regions[imported.activeRegionId].grid.find(
+    (block) => block.facility === "airport"
+  );
+  assert.equal(hydratedAirport?.airportFootprint?.spanCols, 3);
 });

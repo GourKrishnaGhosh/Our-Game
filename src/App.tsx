@@ -15,9 +15,12 @@ import { soundEngine } from "./audio/soundEngine";
 import { deriveCityAlerts } from "./state/cityAlerts";
 import {
   attemptAddVehicles,
+  attemptBuildRoadPath,
   attemptCompleteContract,
+  attemptConstructAirport,
   attemptConstructFacility,
   attemptDemolishFacility,
+  attemptDemolishRoad,
   attemptHireWorkers,
   attemptRepairFacility,
   attemptUpgradeDistrict,
@@ -31,6 +34,7 @@ import {
   persistRealmSave,
   tickTownSimulation,
   validateFacilityConstruction,
+  validateFacilityUpgrade,
 } from "./state/cityStore";
 import {
   attemptClaimCommunityRequest,
@@ -51,6 +55,7 @@ import type {
   LivingRealmSave,
   QuarterId,
   RegionId,
+  RoadCategory,
   SimSpeed,
   TownPlannerAskResponse,
   TownPlannerRecommendation,
@@ -118,9 +123,15 @@ export function App() {
 
   const [zoningOverlay, setZoningOverlay] = useState<boolean>(false);
   const [selectedBlueprint, setSelectedBlueprint] =
-    useState<Exclude<FacilityType, "none">>("housing");
+    useState<Exclude<FacilityType, "none" | "airport">>("housing");
   const [hoveredBlueprint, setHoveredBlueprint] =
-    useState<Exclude<FacilityType, "none"> | null>(null);
+    useState<Exclude<FacilityType, "none" | "airport"> | null>(null);
+  const [roadToolActive, setRoadToolActive] = useState(false);
+  const [roadRemoveToolActive, setRoadRemoveToolActive] = useState(false);
+  const [roadToolCategory, setRoadToolCategory] = useState<RoadCategory>("local");
+  const [roadStartNode, setRoadStartNode] = useState<{ rLine: number; cLine: number } | null>(null);
+  const [airportToolActive, setAirportToolActive] = useState(false);
+  const [airportRotation, setAirportRotation] = useState<0 | 1 | 2 | 3>(0);
   const [notifications, setNotifications] = useState<HudNotificationItem[]>([]);
 
   const displaySave = previewSave ?? save;
@@ -285,15 +296,16 @@ export function App() {
 
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
   const worldCtrlRef = useRef<CityWorldController | null>(null);
+  const worldBlockClickRef = useRef<(row: number, col: number) => void>(() => {});
+  const worldRoadClickRef = useRef<(segmentId: string) => void>(() => {});
 
   useEffect(() => {
     const host = canvasHostRef.current;
     if (!host) return;
 
     const ctrl = createCityWorld(host, activeRegionRef.current, {
-      onSelectBlock: (row, col) => {
-        setSelectedBlock({ row, col });
-      },
+      onSelectBlock: (row, col) => worldBlockClickRef.current(row, col),
+      onSelectRoad: (segmentId) => worldRoadClickRef.current(segmentId),
     });
     if (selectedBlockRef.current) {
       ctrl.setSelectedBlock(selectedBlockRef.current.row, selectedBlockRef.current.col);
@@ -329,6 +341,10 @@ export function App() {
     worldCtrlRef.current?.setZoningOverlay(zoningOverlay);
   }, [zoningOverlay]);
 
+  useEffect(() => {
+    worldCtrlRef.current?.setRoadSelectionMode(roadRemoveToolActive);
+  }, [roadRemoveToolActive]);
+
   const inspectedBlock = useMemo(() => {
     if (!selectedBlock) return null;
     return (
@@ -337,6 +353,18 @@ export function App() {
       ) ?? null
     );
   }, [activeRegion.grid, selectedBlock]);
+  const selectedAirportAnchor = useMemo(() => {
+    if (!inspectedBlock?.airportFootprint) return null;
+    const footprint = inspectedBlock.airportFootprint;
+    return (
+      activeRegion.grid.find(
+        (block) =>
+          block.facility === "airport" &&
+          block.row === footprint.anchorRow &&
+          block.col === footprint.anchorCol
+      ) ?? null
+    );
+  }, [activeRegion.grid, inspectedBlock]);
 
   // Sync 3D Placement Preview Ghost on vacant plots
   useEffect(() => {
@@ -556,7 +584,7 @@ export function App() {
     }
   }
 
-  function handleBuildFacility(facility: Exclude<FacilityType, "none">) {
+  function handleBuildFacility(facility: Exclude<FacilityType, "none" | "airport">) {
     if (!inspectedBlock) return;
     const targetRow = inspectedBlock.row;
     const targetCol = inspectedBlock.col;
@@ -565,6 +593,49 @@ export function App() {
       () => soundEngine.playBuild()
     );
   }
+
+  function handleWorldSelectBlock(row: number, col: number) {
+    if (roadRemoveToolActive) return;
+    if (roadToolActive) {
+      const node = { rLine: row + 1, cLine: col + 1 };
+      if (!roadStartNode) {
+        setRoadStartNode(node);
+        pushNotification("Road Start Selected", {
+          detail: "Click another plot to choose a connected road endpoint.",
+          tone: "neutral",
+        });
+        return;
+      }
+      const start = roadStartNode;
+      setRoadStartNode(null);
+      runAtomicTransaction(
+        (prev) => attemptBuildRoadPath(prev, start, node, roadToolCategory),
+        () => soundEngine.playBuild()
+      );
+      return;
+    }
+
+    if (airportToolActive) {
+      runAtomicTransaction(
+        (prev) => attemptConstructAirport(prev, row, col, airportRotation),
+        () => soundEngine.playBuild()
+      );
+      setAirportToolActive(false);
+      return;
+    }
+
+    setSelectedBlock({ row, col });
+  }
+  function handleWorldSelectRoad(segmentId: string) {
+    runAtomicTransaction(
+      (prev) => attemptDemolishRoad(prev, segmentId),
+      () => soundEngine.playClick()
+    );
+  }
+  useEffect(() => {
+    worldBlockClickRef.current = handleWorldSelectBlock;
+    worldRoadClickRef.current = handleWorldSelectRoad;
+  });
 
   function handleUpgradeFacility() {
     if (!inspectedBlock) return;
@@ -629,7 +700,7 @@ export function App() {
     worldCtrlRef.current?.focusBlock(row, col);
   }
 
-  function handleSelectVacantPlot(preferredFacility?: Exclude<FacilityType, "none">) {
+  function handleSelectVacantPlot(preferredFacility?: Exclude<FacilityType, "none" | "airport">) {
     if (preferredFacility) {
       setSelectedBlueprint(preferredFacility);
     }
@@ -910,6 +981,113 @@ export function App() {
             stopCanvasPropagation={stopCanvasPropagation}
           />
 
+          <div
+            onPointerDown={stopCanvasPropagation}
+            onPointerUp={stopCanvasPropagation}
+            onWheel={stopCanvasPropagation}
+            className="pointer-events-auto absolute bottom-3 left-1/2 -translate-x-1/2 flex flex-wrap items-center justify-center gap-2 rounded-xl border border-white/15 bg-[#0F1E24]/95 px-2.5 py-2 shadow-lg"
+          >
+            <button
+              type="button"
+              data-testid="road-tool-toggle"
+              aria-pressed={roadToolActive}
+              onClick={() => {
+                setSelectedBlock(null);
+                setAirportToolActive(false);
+                setRoadRemoveToolActive(false);
+                setRoadStartNode(null);
+                setRoadToolActive((active) => !active);
+              }}
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                roadToolActive
+                  ? "bg-emerald-400 text-slate-950"
+                  : "bg-white/10 text-stone-100 hover:bg-white/15"
+              }`}
+            >
+              {roadToolActive ? "Cancel Roads" : "Build Roads"}
+            </button>
+            <button
+              type="button"
+              data-testid="road-remove-tool-toggle"
+              aria-pressed={roadRemoveToolActive}
+              onClick={() => {
+                setSelectedBlock(null);
+                setAirportToolActive(false);
+                setRoadToolActive(false);
+                setRoadStartNode(null);
+                setRoadRemoveToolActive((active) => !active);
+              }}
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                roadRemoveToolActive
+                  ? "bg-rose-300 text-slate-950"
+                  : "bg-white/10 text-stone-100 hover:bg-white/15"
+              }`}
+            >
+              {roadRemoveToolActive ? "Cancel Removal" : "Remove Road"}
+            </button>
+            {roadToolActive && (
+              <>
+                <select
+                  aria-label="Road type"
+                  value={roadToolCategory}
+                  onChange={(event) => setRoadToolCategory(event.target.value as RoadCategory)}
+                  className="rounded-lg border border-white/15 bg-[#182C30] px-2 py-1.5 text-xs text-stone-100"
+                >
+                  <option value="local">Local Street</option>
+                  <option value="collector">Collector</option>
+                  <option value="boulevard">Boulevard</option>
+                  <option value="transit">Transit Corridor</option>
+                </select>
+                <span className="max-w-40 text-[10px] text-stone-300">
+                  {roadStartNode
+                    ? `Start ${roadStartNode.rLine},${roadStartNode.cLine} selected · choose endpoint`
+                    : "Click two plots to connect nearby intersections"}
+                </span>
+              </>
+            )}
+            <button
+              type="button"
+              data-testid="airport-tool-toggle"
+              aria-pressed={airportToolActive}
+              disabled={activeRegion.tier < 2}
+              title={activeRegion.tier < 2 ? "Reach Town Level 2 to build an airport" : "Place a Regional Airport"}
+              onClick={() => {
+                setSelectedBlock(null);
+                setRoadToolActive(false);
+                setRoadRemoveToolActive(false);
+                setRoadStartNode(null);
+                setAirportToolActive((active) => !active);
+              }}
+              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-40 ${
+                airportToolActive
+                  ? "bg-sky-300 text-slate-950"
+                  : "bg-white/10 text-stone-100 hover:bg-white/15"
+              }`}
+            >
+              {airportToolActive ? "Cancel Airport" : "Airport"}
+            </button>
+            {airportToolActive && (
+              <>
+                <button
+                  type="button"
+                  aria-label="Rotate airport"
+                  onClick={() =>
+                    setAirportRotation((rotation) => ((rotation + 1) % 4) as 0 | 1 | 2 | 3)
+                  }
+                  className="rounded-lg bg-white/10 px-2.5 py-1.5 text-xs text-stone-100 hover:bg-white/15"
+                >
+                  Rotate {airportRotation * 90}°
+                </button>
+                <span className="text-[10px] text-stone-300">Click the top-left parcel of a clear 2×2 site</span>
+              </>
+            )}
+            {roadRemoveToolActive && (
+              <span className="text-[10px] text-stone-300">
+                Click a road segment · connected building access is protected
+              </span>
+            )}
+          </div>
+
           {/* Level Showcase Preview Banner */}
           {previewTier !== null && (
             <div
@@ -934,7 +1112,77 @@ export function App() {
           )}
 
           {/* Contextual Plot Drawer */}
-          {inspectedBlock ? (
+          {selectedAirportAnchor ? (
+            <section
+              onPointerDown={stopCanvasPropagation}
+              onPointerUp={stopCanvasPropagation}
+              onWheel={stopCanvasPropagation}
+              className="pointer-events-auto absolute bottom-16 left-3 w-[min(22rem,calc(100vw-1.5rem))] rounded-2xl border border-sky-300/25 bg-[#0F1E24]/95 p-4 shadow-2xl"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-sky-200">Aviation</p>
+                  <h2 className="mt-1 text-lg font-bold text-stone-100">
+                    {selectedAirportAnchor.facilityLevel === 2 ? "International Airport" : "Regional Airport"}
+                  </h2>
+                  <p className="mt-1 text-xs text-stone-300">
+                    Level {selectedAirportAnchor.facilityLevel ?? 1} · {activeRegion.aviation?.passengerCapacity ?? 0} passenger capacity ·
+                    {" "}${activeRegion.aviation?.dailyAviationRevenue ?? 0}/day revenue
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Close airport panel"
+                  onClick={() => setSelectedBlock(null)}
+                  className="rounded-lg px-2 py-1 text-stone-300 hover:bg-white/10"
+                >
+                  ×
+                </button>
+              </div>
+              {validateFacilityUpgrade(activeRegion, selectedAirportAnchor).permitted ? (
+                <button
+                  type="button"
+                  data-testid="airport-upgrade-button"
+                  onClick={() =>
+                    runAtomicTransaction(
+                      (prev) =>
+                        attemptUpgradeFacility(
+                          prev,
+                          selectedAirportAnchor.row,
+                          selectedAirportAnchor.col
+                        ),
+                      () => soundEngine.playUpgrade()
+                    )
+                  }
+                  className="mt-3 w-full rounded-lg bg-sky-300 px-3 py-2 text-xs font-semibold text-slate-950 hover:bg-sky-200"
+                >
+                  Expand to International Airport · ${validateFacilityUpgrade(activeRegion, selectedAirportAnchor).cost}
+                </button>
+              ) : (
+                <p className="mt-3 rounded-lg bg-white/5 px-3 py-2 text-xs text-stone-300">
+                  {validateFacilityUpgrade(activeRegion, selectedAirportAnchor).reason ?? "Airport is fully upgraded"}
+                </p>
+              )}
+              <button
+                type="button"
+                data-testid="airport-demolish-button"
+                onClick={() =>
+                  runAtomicTransaction(
+                    (prev) =>
+                      attemptDemolishFacility(
+                        prev,
+                        selectedAirportAnchor.row,
+                        selectedAirportAnchor.col
+                      ),
+                    () => soundEngine.playClick()
+                  )
+                }
+                className="mt-2 w-full rounded-lg border border-rose-300/20 bg-rose-950/30 px-3 py-2 text-xs font-semibold text-rose-200 hover:bg-rose-950/50"
+              >
+                Demolish airport
+              </button>
+            </section>
+          ) : inspectedBlock ? (
             <div className={plannerOpen || requestsOpen ? "hidden md:block" : ""}>
               <ParcelDrawer
                 region={activeRegion}

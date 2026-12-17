@@ -16,7 +16,7 @@ interface CommunityRequestsDrawerProps {
   retryAfterSec: number | null;
   onAskResidents: () => void;
   onClaimRequest: (requestId: string) => void;
-  onFocusVacantPlot: (preferredFacility?: Exclude<FacilityType, "none">) => void;
+  onFocusVacantPlot: (preferredFacility?: Exclude<FacilityType, "none" | "airport">) => void;
   onClose: () => void;
   stopCanvasPropagation: (e: React.SyntheticEvent) => void;
 }

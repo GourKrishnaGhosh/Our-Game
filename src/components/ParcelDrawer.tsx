@@ -31,7 +31,7 @@ import type {
 } from "../types/city";
 import { useBuildingThumbnail } from "../world/BuildingThumbnails";
 
-type BuildableFacility = Exclude<FacilityType, "none">;
+type BuildableFacility = Exclude<FacilityType, "none" | "airport">;
 
 const QUARTER_LABELS: Record<QuarterId, string> = {
   civic_square: "Town Square",
@@ -223,17 +223,18 @@ export function ParcelDrawer({
   const [facilityFilter, setFacilityFilter] = useState<"all" | FacilityCategory>("all");
   const [showDetails, setShowDetails] = useState<boolean>(false);
 
-  const occupiedSpec =
-    block.facility !== "none" ? FACILITY_CATALOG[block.facility] : null;
+  const occupiedFacility =
+    block.facility !== "none" && block.facility !== "airport" ? block.facility : null;
+  const occupiedSpec = occupiedFacility ? FACILITY_CATALOG[occupiedFacility] : null;
   const occupiedLevel: BuildingLevel = block.facilityLevel ?? 1;
   const occupiedStats =
-    block.facility !== "none"
-      ? getFacilityLevelStats(block.facility, occupiedLevel)
+    occupiedFacility
+      ? getFacilityLevelStats(occupiedFacility, occupiedLevel)
       : null;
 
   const occupiedThumb = useBuildingThumbnail(
-    block.facility !== "none" ? block.facility : selectedBlueprint,
-    block.facility !== "none" ? occupiedLevel : 1
+    occupiedFacility ?? selectedBlueprint,
+    occupiedFacility ? occupiedLevel : 1
   );
 
   const operationalReport = useMemo(
@@ -245,11 +246,11 @@ export function ParcelDrawer({
     [region, block]
   );
   const nextStats =
-    block.facility !== "none" && upgradeCheck.nextLevel
-      ? getFacilityLevelStats(block.facility, upgradeCheck.nextLevel)
+    occupiedFacility && upgradeCheck.nextLevel
+      ? getFacilityLevelStats(occupiedFacility, upgradeCheck.nextLevel)
       : null;
   const nextLevelThumb = useBuildingThumbnail(
-    block.facility !== "none" ? block.facility : selectedBlueprint,
+    occupiedFacility ?? selectedBlueprint,
     upgradeCheck.nextLevel ?? 2
   );
 
@@ -402,7 +403,7 @@ export function ParcelDrawer({
             />
             <div className="min-w-0 space-y-1">
               <p className="text-[11px] text-stone-200 leading-snug">
-                {FRIENDLY_BENEFITS[occupiedSpec.id].desc}
+                {occupiedFacility ? FRIENDLY_BENEFITS[occupiedFacility].desc : ""}
               </p>
               <div className="text-[11px] font-medium text-emerald-300">
                 {mainStats.join(" · ")}

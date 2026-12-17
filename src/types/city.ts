@@ -38,7 +38,8 @@ export type FacilityType =
   | "recycling"
   | "workshop"
   | "transit_hub"
-  | "road";
+  | "road"
+  | "airport";
 
 export type FacilityCategory = "civic" | "utilities" | "economy" | "housing";
 
@@ -106,6 +107,55 @@ export interface TransitState {
   tierLabel: string;
 }
 
+export type RoadCategory = "local" | "collector" | "boulevard" | "transit";
+
+export interface RoadSegmentRecord {
+  id: string;
+  orientation: "h" | "v";
+  line: number;
+  pos: number;
+  category: RoadCategory;
+  hasTramTrack?: boolean;
+  hasProtest?: boolean;
+  monumentId?: string;
+  isStarter?: boolean;
+}
+
+export interface RoadNetworkSummary {
+  totalSegments: number;
+  connectedSegments: number;
+  disconnectedSegments: number;
+  intersectionCount: number;
+  tJunctionCount: number;
+  fourWayCount: number;
+  transitCorridorSegments: number;
+  totalCapacity: number;
+  connectedCapacity: number;
+  transitBonus: number;
+  dailyRoadUpkeep: number;
+  connectedBuiltBuildings: number;
+  unconnectedBuiltBuildings: number;
+  disconnectedRoadBuildings: number;
+}
+
+export interface AirportFootprint {
+  anchorRow: number;
+  anchorCol: number;
+  spanRows: number;
+  spanCols: number;
+  rotationQuarter: 0 | 1 | 2 | 3;
+}
+
+export interface AviationSummary {
+  airportCount: number;
+  regionalCount: number;
+  internationalCount: number;
+  activeAircraft: number;
+  activeHelicopters: number;
+  dailyAviationRevenue: number;
+  passengerCapacity: number;
+}
+
 export interface CityBlock {
   row: number;
   col: number;
@@ -122,6 +172,7 @@ export interface CityBlock {
   hasTramTrack: boolean;
   damaged?: boolean;
   monumentId?: string;
+  airportFootprint?: AirportFootprint;
 }
 
 export type MissionCategory =
@@ -231,6 +282,9 @@ export interface CityRegionState {
   upgrades: DistrictUpgrades;
   hiredWorkers?: number;
   extraVehicles?: number;
+  roads?: RoadSegmentRecord[];
+  roadNetwork?: RoadNetworkSummary;
+  aviation?: AviationSummary;
   grid: CityBlock[];
   missions: MissionState[];
   contracts: CivicContract[];
@@ -300,7 +354,7 @@ export interface CommunityRequest {
   story: string;
   reason: string;
   objectiveType: CommunityRequestObjectiveType;
-  facility?: Exclude<FacilityType, "none">;
+  facility?: Exclude<FacilityType, "none" | "airport">;
   targetValue: number;
   rewardCash: number;
   source: CommunityRequestSource;
