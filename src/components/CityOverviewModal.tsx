@@ -1,10 +1,13 @@
 import React, { useRef, useState } from "react";
-import { ShieldAlert, X } from "lucide-react";
+import { CheckCircle2, Circle, ShieldAlert, X } from "lucide-react";
 import {
   computeServicesFromGrid,
   getDistrictUpgradeValidation,
+  getNextTierRequirements,
   getRegionRoadAnalysis,
+  getRegisteredBusStopSegmentIds,
 } from "../state/cityStore";
+import { getRoadClassificationGuide } from "../state/roadNetwork";
 import type {
   CityRegionState,
   FactionId,
@@ -41,6 +44,7 @@ interface CityOverviewModalProps {
   onPurchaseUpgrade: (category: UpgradeCategory) => void;
   onSwitchRegion: (regionId: RegionId) => void;
   onToggleUnlimited: () => void;
+  onReplayTutorial?: () => void;
   onExportSave: () => void;
   onImportFile: (e: React.ChangeEvent<HTMLInputElement>) => void;
   onResetRealm: () => void;
@@ -56,6 +60,7 @@ export function CityOverviewModal({
   onPurchaseUpgrade,
   onSwitchRegion,
   onToggleUnlimited,
+  onReplayTutorial,
   onExportSave,
   onImportFile,
   onResetRealm,
@@ -76,6 +81,10 @@ export function CityOverviewModal({
   const wf = region.workforce;
   const tr = region.transit;
   const roadSummary = region.roadNetwork ?? getRegionRoadAnalysis(region).summary;
+  const demoMode = Boolean(save.judgeDemoMode);
+  const tierReq = getNextTierRequirements(region);
+  const busStopCount = getRegisteredBusStopSegmentIds(region).length;
+  const roadGuide = getRoadClassificationGuide();
   const activeResistances = (["guild", "commons", "directorate"] as FactionId[])
     .map((id) => region.factions[id])
     .filter((f) => f.resistance !== "none");
@@ -149,6 +158,14 @@ export function CityOverviewModal({
                         : `$${region.metrics.cash.toLocaleString()}`}
                     </span>
                   </div>
+                  {region.economy && (
+                    <div className="flex justify-between">
+                      <span className="text-stone-400">Live Cashflow</span>
+                      <span className={region.economy.netPerSec >= 0 ? "text-emerald-300 font-semibold" : "text-rose-300 font-semibold"}>
+                        {region.economy.netPerSec >= 0 ? "+" : "-"}${Math.abs(region.economy.netPerSec).toFixed(2)}/s (+${region.economy.grossPerDay} / -${region.economy.upkeepPerDay})
+                      </span>
+                    </div>
+                  )}
                   <div className="flex justify-between">
                     <span className="text-stone-400">Employment</span>
                     <span className="text-stone-100">
@@ -190,6 +207,12 @@ export function CityOverviewModal({
                       <span className="text-stone-400">Total Workers</span>
                       <span className="text-stone-100">
                         {wf.totalWorkers} / {wf.requiredWorkers} required
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-stone-400">Hired Municipal Staff</span>
+                      <span className="text-sky-200 font-semibold">
+                        {region.hiredStaff ?? wf.hiredStaff ?? 0} hired
                       </span>
                     </div>
                     <div className="flex justify-between">
@@ -302,23 +325,60 @@ export function CityOverviewModal({
 
           {tab === "upgrades" && (
             <div className="space-y-3">
+              {/* Territory Expansion Progress */}
+              <div className="rounded-xl bg-slate-900/90 border border-amber-400/25 p-3.5 space-y-2 text-[11px]">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-amber-200">
+                    Territory Expansion · Tier {tierReq.currentTier} ({tierReq.unlockedParcels} plots)
+                  </span>
+                  {tierReq.nextTier && (
+                    <span className="text-stone-400">
+                      Tier {tierReq.nextTier}: {tierReq.nextTierParcels} plots
+                    </span>
+                  )}
+                </div>
+                <p className="text-stone-300">{tierReq.summary}</p>
+                {tierReq.requirements.length > 0 && (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
+                    {tierReq.requirements.map((req) => (
+                      <div
+                        key={req.label}
+                        className="flex items-center justify-between gap-2 rounded-lg bg-slate-950/70 border border-white/5 px-2.5 py-1.5"
+                      >
+                        <span className="flex items-center gap-1.5 text-stone-300 truncate">
+                          {req.met ? (
+                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                          ) : (
+                            <Circle className="w-3.5 h-3.5 text-stone-500 shrink-0" />
+                          )}
+                          <span className="truncate">{req.label}</span>
+                        </span>
+                        <span className={req.met ? "text-emerald-300 font-semibold" : "text-amber-300"}>
+                          {req.current}/{req.target}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
               {tr && (
                 <div className="rounded-xl bg-slate-900/90 border border-white/10 p-3.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
                   <div>
                     <div className="font-semibold text-stone-100">{tr.tierLabel}</div>
                     <div className="text-stone-400">
-                      {tr.fleetVehicles} vehicles · Capacity {tr.passengerCapacity} · {tr.reliability}% reliability
+                      {tr.fleetVehicles} vehicles ({region.purchasedBuses ?? tr.purchasedBuses ?? 0} municipal buses) · {busStopCount} active stops · Capacity {tr.passengerCapacity} · {tr.reliability}% reliability
                     </div>
                   </div>
                   <div className="text-emerald-300 font-semibold">
-                    +${tr.dailyTransitRevenue}/day fares · -{tr.dailyTransitUpkeep}/day upkeep
+                    +${tr.dailyTransitRevenue}/cycle fares · -{tr.dailyTransitUpkeep}/cycle upkeep
                   </div>
                 </div>
               )}
 
               <div className="space-y-2">
                 {(["infrastructure", "transit", "workers"] as UpgradeCategory[]).map((cat) => {
-                  const check = getDistrictUpgradeValidation(region, cat);
+                  const check = getDistrictUpgradeValidation(region, cat, demoMode);
                   const copy = UPGRADE_DESCRIPTIONS[cat];
                   return (
                     <div
@@ -340,11 +400,33 @@ export function CityOverviewModal({
                         onClick={() => onPurchaseUpgrade(cat)}
                         className="px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 disabled:bg-slate-800 disabled:text-stone-500 text-white font-semibold text-xs whitespace-nowrap shrink-0 transition"
                       >
-                        {check.level >= 4 ? "Max Level" : `Upgrade ($${check.cost})`}
+                        {check.level >= 4 ? "Max Level" : demoMode ? "Upgrade (Free)" : `Upgrade ($${check.cost})`}
                       </button>
                     </div>
                   );
                 })}
+              </div>
+
+              <div className="rounded-xl bg-slate-900/90 border border-white/10 p-3.5 space-y-2 text-[11px]">
+                <div className="font-semibold text-stone-200">Road Classification Quick Guide</div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {roadGuide.map((item) => (
+                    <div key={item.category} className="rounded-lg bg-slate-950/60 border border-white/5 p-2">
+                      <div className="flex justify-between font-semibold text-stone-100">
+                        <span>{item.label}</span>
+                        <span className="text-amber-300">${item.cost}/seg</span>
+                      </div>
+                      <div className="text-[10px] text-sky-300">
+                        Cap {item.capacity} ·{" "}
+                        {item.supportsTram
+                          ? "Cars + Bus + Tram"
+                          : item.supportsBus
+                            ? "Cars + Bus Stops"
+                            : "Cars & Service"}
+                      </div>
+                    </div>
+                  ))}
+                </div>
               </div>
             </div>
           )}
@@ -404,13 +486,32 @@ export function CityOverviewModal({
               </section>
 
               <section className="rounded-xl bg-slate-900/90 border border-white/10 p-3.5 flex flex-wrap items-center justify-between gap-2">
-                <button
-                  type="button"
-                  onClick={onToggleUnlimited}
-                  className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-stone-200 font-medium text-[11px]"
-                >
-                  Unlimited Director & Regions: {save.judgeDemoMode ? "ON" : "OFF"}
-                </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={onToggleUnlimited}
+                    data-testid="toggle-demo-mode"
+                    className={`px-3 py-1.5 rounded-lg font-medium text-[11px] transition ${
+                      save.judgeDemoMode
+                        ? "bg-emerald-500/25 border border-emerald-400/50 text-emerald-200 font-semibold"
+                        : "bg-white/10 hover:bg-white/15 text-stone-200"
+                    }`}
+                  >
+                    Demo Mode (Unlimited Money & Regions): {save.judgeDemoMode ? "ON" : "OFF"}
+                  </button>
+                  {onReplayTutorial && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onReplayTutorial();
+                        onClose();
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-amber-400/15 hover:bg-amber-400/25 text-amber-200 font-medium text-[11px]"
+                    >
+                      Replay Tutorial
+                    </button>
+                  )}
+                </div>
 
                 <div className="flex items-center gap-2">
                   <button

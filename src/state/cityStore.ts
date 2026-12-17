@@ -11,6 +11,7 @@ import type {
   CoreMetrics,
   CouncilTurnRecord,
   DailyQuotaState,
+  EconomyRateSnapshot,
   EnvironmentState,
   FacilityCategory,
   FacilityType,
@@ -27,8 +28,15 @@ import type {
   RoadNetworkSummary,
   RoadSegmentRecord,
   TransitState,
+  TownMemoryEntry,
+  TownProject,
+  TownProjectStep,
+  TutorialState,
   UpgradeCategory,
   WeatherType,
+  WhatIfAction,
+  WhatIfDeltaMetric,
+  WhatIfResult,
   WorkforceState,
   WorldCommand,
 } from "../types/city";
@@ -44,6 +52,7 @@ import {
   isAirportAnchorBlock,
   makeRoadEdgeId,
   normalizeRoadSegments,
+  ROAD_CATEGORY_ORDER,
   ROAD_CATEGORY_RANK,
   ROAD_CATEGORY_SPECS,
   type ParcelRoadAccess,
@@ -56,6 +65,11 @@ export const REALM_SAVE_KEY = "arioron_living_realm_save_v2";
 export const MAX_DAILY_AI_QUESTIONS = 3;
 export const MAX_BUILDING_LEVEL: BuildingLevel = 3;
 export const MAX_UPGRADE_LEVEL = 4;
+export const BUS_STOP_PLACEMENT_COST = 25;
+export const MAX_TOWN_MEMORY_ENTRIES = 40;
+export const MAX_HIRED_STAFF = 40;
+export const MAX_PURCHASED_BUSES = 12;
+export const SECONDS_PER_GAME_DAY = 30;
 export const MIN_TREASURY_FLOOR = -1000;
 
 export interface FacilitySpec {
@@ -712,7 +726,8 @@ export function computeWorkforceFromGrid(
   grid: CityBlock[],
   popTotal: number,
   educationCoverage: number,
-  workerUpgradeLevel: number
+  workerUpgradeLevel: number,
+  hiredStaff = 0
 ): WorkforceState {
   let requiredWorkers = 0;
   let requiredSkilledWorkers = 0;
@@ -724,15 +739,17 @@ export function computeWorkforceFromGrid(
     requiredSkilledWorkers += stats.requiredSkilledWorkers;
   }
 
+  const safeHired = Math.max(0, Math.round(hiredStaff));
   const skilledSharePct = Math.min(
     95,
     Math.max(15, Math.round(20 + workerUpgradeLevel * 16 + educationCoverage * 0.38))
   );
-  const skilledWorkers = Math.round(popTotal * (skilledSharePct / 100));
-  const unskilledWorkers = Math.max(0, popTotal - skilledWorkers);
+  const skilledWorkers = Math.round(popTotal * (skilledSharePct / 100)) + safeHired * 3;
+  const totalWorkers = popTotal + safeHired * 4;
+  const unskilledWorkers = Math.max(0, totalWorkers - skilledWorkers);
 
   const totalRatio =
-    requiredWorkers > 0 ? Math.min(1, popTotal / requiredWorkers) : 1;
+    requiredWorkers > 0 ? Math.min(1, totalWorkers / requiredWorkers) : 1;
   const skilledRatio =
     requiredSkilledWorkers > 0
       ? Math.min(1, skilledWorkers / requiredSkilledWorkers)
@@ -742,13 +759,14 @@ export function computeWorkforceFromGrid(
   const workerEfficiency = clamp(rawEfficiency, 50, 100);
 
   return {
-    totalWorkers: popTotal,
+    totalWorkers,
     skilledWorkers,
     unskilledWorkers,
     requiredWorkers,
     requiredSkilledWorkers,
     workerEfficiency,
     trainingLevel: workerUpgradeLevel,
+    hiredStaff: safeHired,
   };
 }
 
@@ -803,7 +821,8 @@ export function computeServicesFromGrid(
 export function computeRegionServicesAndWorkforce(
   grid: CityBlock[],
   popTotal: number,
-  upgrades: { infrastructure: number; workers: number }
+  upgrades: { infrastructure: number; workers: number },
+  hiredStaff = 0
 ): { services: CityServicesState; workforce: WorkforceState } {
   // Two-pass convergence so education coverage informs skilled worker count,
   // and worker efficiency scales effective service capacity without oscillation.
@@ -812,7 +831,8 @@ export function computeRegionServicesAndWorkforce(
     grid,
     popTotal,
     baseServices.educationCoverage,
-    upgrades.workers
+    upgrades.workers,
+    hiredStaff
   );
   const services = computeServicesFromGrid(
     grid,
@@ -910,7 +930,8 @@ export function computeTransitFromState(
   weather: WeatherType,
   commonsResistance: ResistanceKind,
   workerEfficiency: number,
-  roadSummary?: RoadNetworkSummary
+  roadSummary?: RoadNetworkSummary,
+  purchasedBuses = 0
 ): TransitState {
   let hubCount = 0;
   for (const b of grid) {
@@ -920,6 +941,7 @@ export function computeTransitFromState(
   }
 
   const clampedLevel = Math.min(4, Math.max(0, Math.round(transitLevel)));
+  const safePurchasedBuses = Math.max(0, Math.round(purchasedBuses));
   const tierSpec = VEHICLE_TIER_CATALOG[clampedLevel];
   const transitCorridors = roadSummary?.transitCorridorSegments ?? 0;
   const unconnectedPenalty =
@@ -928,15 +950,17 @@ export function computeTransitFromState(
       : 0;
 
   const fleetVehicles =
-    tierSpec.baseFleetCount + hubCount + Math.floor(transitCorridors / 4);
+    tierSpec.baseFleetCount + hubCount + Math.floor(transitCorridors / 4) + safePurchasedBuses;
   const passengerCapacity =
     tierSpec.baseFleetCount * tierSpec.capacityPerUnit +
     hubCount * 35 +
-    transitCorridors * 6;
+    transitCorridors * 6 +
+    safePurchasedBuses * 24;
   const reliability = clamp(
     tierSpec.reliabilityBase +
       Math.min(18, hubCount * 6) +
       Math.min(10, transitCorridors * 2) +
+      Math.min(12, safePurchasedBuses * 2) +
       Math.round((workerEfficiency - 70) * 0.25) -
       unconnectedPenalty -
       (commonsResistance === "plaza_protest" ? 18 : 0) -
@@ -945,19 +969,21 @@ export function computeTransitFromState(
     100
   );
   const dailyTransitRevenue = Math.round(
-    (tierSpec.revenuePerLevel + hubCount * 10 + transitCorridors * 4) *
+    (tierSpec.revenuePerLevel + hubCount * 10 + transitCorridors * 4 + safePurchasedBuses * 24) *
       (reliability / 100)
   );
-  const dailyTransitUpkeep = tierSpec.dailyUpkeep;
+  const dailyTransitUpkeep = tierSpec.dailyUpkeep + safePurchasedBuses * 7;
   const emissionsReduction =
     tierSpec.emissionsReduction +
     Math.min(3, Math.floor(hubCount / 2)) +
-    Math.min(2, Math.floor(transitCorridors / 3));
+    Math.min(2, Math.floor(transitCorridors / 3)) +
+    Math.min(3, Math.floor(safePurchasedBuses / 2));
 
   return {
     level: clampedLevel,
     hubCount,
     fleetVehicles,
+    purchasedBuses: safePurchasedBuses,
     passengerCapacity,
     reliability,
     dailyTransitRevenue,
@@ -1015,6 +1041,141 @@ export function getRegionRoads(region: CityRegionState): RoadSegmentRecord[] {
 
 export function getRegionRoadAnalysis(region: CityRegionState): RoadNetworkAnalysis {
   return analyzeRoadNetwork(region.grid, getRegionRoads(region));
+}
+
+export function getDerivedTransitHubStopSegmentIds(
+  region: CityRegionState,
+  roadAnalysis?: RoadNetworkAnalysis
+): string[] {
+  const analysis = roadAnalysis ?? getRegionRoadAnalysis(region);
+  const stopSegIds = new Set<string>();
+  for (const b of region.grid) {
+    if (!b.unlocked || b.facility !== "transit_hub") continue;
+    const adj = [
+      makeRoadEdgeId("h", b.row, b.col),
+      makeRoadEdgeId("h", b.row + 1, b.col),
+      makeRoadEdgeId("v", b.col, b.row),
+      makeRoadEdgeId("v", b.col + 1, b.row),
+    ];
+    let picked: string | null = null;
+    for (const eid of adj) {
+      const seg = analysis.segmentsById.get(eid);
+      if (
+        seg &&
+        analysis.connectedSegmentIds.has(eid) &&
+        ROAD_CATEGORY_SPECS[seg.category].supportsBus
+      ) {
+        picked = eid;
+        break;
+      }
+    }
+    if (picked) stopSegIds.add(picked);
+  }
+  return Array.from(stopSegIds);
+}
+
+export function getRegisteredBusStopSegmentIds(
+  region: CityRegionState,
+  roadAnalysis?: RoadNetworkAnalysis
+): string[] {
+  const analysis = roadAnalysis ?? getRegionRoadAnalysis(region);
+  const stops = new Set<string>(getDerivedTransitHubStopSegmentIds(region, analysis));
+  for (const eid of region.busStopSegmentIds ?? []) {
+    const seg = analysis.segmentsById.get(eid);
+    if (
+      seg &&
+      analysis.connectedSegmentIds.has(eid) &&
+      ROAD_CATEGORY_SPECS[seg.category].supportsBus
+    ) {
+      stops.add(eid);
+    }
+  }
+  return Array.from(stops);
+}
+
+export interface BusStopToggleValidation {
+  permitted: boolean;
+  action: "add" | "remove" | "blocked";
+  cost: number;
+  segmentId: string;
+  reason: string | null;
+}
+
+export function validateToggleBusStop(
+  region: CityRegionState,
+  segmentId: string,
+  demoMode = false
+): BusStopToggleValidation {
+  const analysis = getRegionRoadAnalysis(region);
+  const seg = analysis.segmentsById.get(segmentId);
+  if (!seg) {
+    return {
+      permitted: false,
+      action: "blocked",
+      cost: 0,
+      segmentId,
+      reason: "Click an existing Collector, Boulevard, or Transit road segment",
+    };
+  }
+  if (!analysis.connectedSegmentIds.has(segmentId)) {
+    return {
+      permitted: false,
+      action: "blocked",
+      cost: 0,
+      segmentId,
+      reason: "Connect this road segment to Town Square before placing a bus stop",
+    };
+  }
+  if (!ROAD_CATEGORY_SPECS[seg.category].supportsBus) {
+    return {
+      permitted: false,
+      action: "blocked",
+      cost: 0,
+      segmentId,
+      reason: "Local Streets cannot host bus stops — upgrade to Collector or higher",
+    };
+  }
+
+  const playerStops = new Set(region.busStopSegmentIds ?? []);
+  if (playerStops.has(segmentId)) {
+    return {
+      permitted: true,
+      action: "remove",
+      cost: 0,
+      segmentId,
+      reason: null,
+    };
+  }
+
+  const derivedStops = new Set(getDerivedTransitHubStopSegmentIds(region, analysis));
+  if (derivedStops.has(segmentId)) {
+    return {
+      permitted: false,
+      action: "blocked",
+      cost: 0,
+      segmentId,
+      reason: "Transit Hub already operates a dedicated bus stop on this segment",
+    };
+  }
+
+  const cost = demoMode ? 0 : BUS_STOP_PLACEMENT_COST;
+  if (!demoMode && region.metrics.cash < BUS_STOP_PLACEMENT_COST) {
+    return {
+      permitted: false,
+      action: "add",
+      cost: BUS_STOP_PLACEMENT_COST,
+      segmentId,
+      reason: `Need $${BUS_STOP_PLACEMENT_COST} to register a bus stop`,
+    };
+  }
+
+  return {
+    permitted: true,
+    action: "add",
+    cost,
+    segmentId,
+    reason: null,
+  };
 }
 
 export function getParcelRoadAccess(
@@ -1307,7 +1468,8 @@ export interface ConstructionValidation {
 export function validateFacilityConstruction(
   region: CityRegionState,
   block: CityBlock,
-  facility: Exclude<FacilityType, "none">
+  facility: Exclude<FacilityType, "none">,
+  demoMode = false
 ): ConstructionValidation {
   if (facility === "airport") {
     const check = validateMultiParcelAirportPlacement(
@@ -1315,7 +1477,8 @@ export function validateFacilityConstruction(
       block.row,
       block.col,
       1,
-      0
+      0,
+      demoMode
     );
     return {
       permitted: check.permitted,
@@ -1324,7 +1487,8 @@ export function validateFacilityConstruction(
     };
   }
 
-  const cost = getFacilityCost(region, facility);
+  const rawCost = getFacilityCost(region, facility);
+  const cost = demoMode ? 0 : rawCost;
   const spec = FACILITY_CATALOG[facility];
   const services =
     region.services ??
@@ -1371,11 +1535,11 @@ export function validateFacilityConstruction(
     };
   }
 
-  if (region.metrics.cash < cost) {
+  if (!demoMode && region.metrics.cash < rawCost) {
     return {
       permitted: false,
-      reason: `Need $${cost} (short $${cost - region.metrics.cash})`,
-      cost,
+      reason: `Need $${rawCost} (short $${rawCost - region.metrics.cash})`,
+      cost: rawCost,
     };
   }
 
@@ -1422,7 +1586,8 @@ export function validateMultiParcelAirportPlacement(
   anchorRow: number,
   anchorCol: number,
   level: 1 | 2 = 1,
-  rotationQuarter: 0 | 1 | 2 | 3 = 0
+  rotationQuarter: 0 | 1 | 2 | 3 = 0,
+  demoMode = false
 ): AirportPlacementValidation {
   const { spanRows, spanCols } = getAirportFootprintDimensions(level, rotationQuarter);
   const footprint: AirportFootprint = {
@@ -1432,7 +1597,8 @@ export function validateMultiParcelAirportPlacement(
     spanCols,
     rotationQuarter,
   };
-  const cost = getAirportDirectCost(region, level);
+  const rawCost = getAirportDirectCost(region, level);
+  const cost = demoMode ? 0 : rawCost;
   const parcels = getAirportFootprintParcels(footprint);
   const blockingEdgeIds: string[] = [];
   const blockingParcels: Array<{ row: number; col: number }> = [];
@@ -1547,11 +1713,11 @@ export function validateMultiParcelAirportPlacement(
     region.services ??
     computeServicesFromGrid(region.grid, region.population.total, region.upgrades.infrastructure);
 
-  if (region.metrics.cash < cost) {
+  if (!demoMode && region.metrics.cash < rawCost) {
     return {
       permitted: false,
-      reason: `Need $${cost} (short $${cost - region.metrics.cash})`,
-      cost,
+      reason: `Need $${rawCost} (short $${rawCost - region.metrics.cash})`,
+      cost: rawCost,
       level,
       footprint,
       parcels,
@@ -1689,7 +1855,8 @@ function findAirportUpgradeFootprint(
 
 export function validateFacilityUpgrade(
   region: CityRegionState,
-  block: CityBlock
+  block: CityBlock,
+  demoMode = false
 ): BuildingUpgradeValidation {
   if (!block.unlocked) {
     return {
@@ -1756,7 +1923,8 @@ export function validateFacilityUpgrade(
     region.factions.guild.resistance === "construction_strike" ? 1.35 : 1.0;
   const currStats = getFacilityLevelStats(block.facility, currentLevel, strikeMultiplier);
   const nextStats = getFacilityLevelStats(block.facility, nextLevel, strikeMultiplier);
-  const cost = nextStats.upgradeCost;
+  const rawCost = nextStats.upgradeCost;
+  const cost = demoMode ? 0 : rawCost;
 
   if (block.facility === "airport") {
     const anchorBlock = block.airportFootprint
@@ -1796,17 +1964,17 @@ export function validateFacilityUpgrade(
     };
   }
 
-  if (region.metrics.cash < cost) {
+  if (!demoMode && region.metrics.cash < rawCost) {
     return {
       status: "blocked_cash",
       permitted: false,
       currentLevel,
       nextLevel,
-      cost,
+      cost: rawCost,
       requiredInfraLevel: nextStats.requiredInfraLevel,
       requiredWorkers: nextStats.requiredWorkers,
       requiredSkilledWorkers: nextStats.requiredSkilledWorkers,
-      reason: `Need $${cost} (short $${cost - region.metrics.cash})`,
+      reason: `Need $${rawCost} (short $${rawCost - region.metrics.cash})`,
     };
   }
 
@@ -2118,10 +2286,13 @@ function createRegionState(
   };
   const factions = createInitialFactions(id);
   const population = computePopulationFromGrid(grid, environment, metrics, 72);
+  const hiredStaff = 0;
+  const purchasedBuses = 0;
   const { services, workforce } = computeRegionServicesAndWorkforce(
     grid,
     population.total,
-    upgrades
+    upgrades,
+    hiredStaff
   );
   const roads = generateStarterRoadsForTier(1);
   const roadAnalysis = analyzeRoadNetwork(grid, roads);
@@ -2132,7 +2303,8 @@ function createRegionState(
     environment.weather,
     factions.commons.resistance,
     workforce.workerEfficiency,
-    roadNetwork
+    roadNetwork,
+    purchasedBuses
   );
   const aviation = computeAviationFromGrid(
     grid,
@@ -2141,13 +2313,18 @@ function createRegionState(
     environment.weather
   );
 
-  return {
+  const baseRegion: CityRegionState = {
     id,
     name,
     subtitle,
     unlocked,
     tier: 1,
     dayCount: 1,
+    realTimeSeconds: 0,
+    cashRemainder: 0,
+    hiredStaff,
+    purchasedBuses,
+    busStopSegmentIds: [],
     metrics,
     environment,
     population,
@@ -2164,6 +2341,22 @@ function createRegionState(
     contracts: createDailyContracts(id, 1),
     chronicle: [],
     councilHistory: [],
+    townProjects: [],
+    townMemory: [],
+    askTownHistory: [],
+  };
+  return {
+    ...baseRegion,
+    economy: computeRegionEconomy(baseRegion),
+  };
+}
+
+export function createDefaultTutorialState(): TutorialState {
+  return {
+    stepIndex: 0,
+    completed: false,
+    dismissed: false,
+    skippedSteps: [],
   };
 }
 
@@ -2185,6 +2378,7 @@ export function createDefaultRealmSave(
       maxQuestionsPerDay: MAX_DAILY_AI_QUESTIONS,
     },
     judgeDemoMode: false,
+    tutorialState: createDefaultTutorialState(),
     regions: {
       sunlit_valley: createRegionState(
         "sunlit_valley",
@@ -2226,6 +2420,11 @@ function hydrateRegion(reg: CityRegionState): CityRegionState {
     transit: reg.upgrades?.transit ?? 0,
     workers: reg.upgrades?.workers ?? 0,
   };
+  const hiredStaff = Math.max(0, Math.min(MAX_HIRED_STAFF, Math.round(reg.hiredStaff ?? reg.workforce?.hiredStaff ?? 0)));
+  const purchasedBuses = Math.max(
+    0,
+    Math.min(MAX_PURCHASED_BUSES, Math.round(reg.purchasedBuses ?? reg.transit?.purchasedBuses ?? 0))
+  );
   const factions = evaluateFactionResistance(reg.factions ?? createInitialFactions(reg.id));
   const grid = (reg.grid && reg.grid.length === 144 ? reg.grid : generate12x12Grid()).map(
     (b) => {
@@ -2242,6 +2441,16 @@ function hydrateRegion(reg: CityRegionState): CityRegionState {
     : generateStarterRoadsForTier(reg.tier ?? 1);
   const roadAnalysis = analyzeRoadNetwork(grid, roads);
   const roadNetwork = roadAnalysis.summary;
+  const busStopSegmentIds = Array.isArray(reg.busStopSegmentIds)
+    ? Array.from(
+        new Set(
+          reg.busStopSegmentIds.filter((eid) => {
+            const seg = roadAnalysis.segmentsById.get(eid);
+            return Boolean(seg && ROAD_CATEGORY_SPECS[seg.category].supportsBus);
+          })
+        )
+      )
+    : [];
 
   const population = reg.population
     ? {
@@ -2252,7 +2461,8 @@ function hydrateRegion(reg: CityRegionState): CityRegionState {
   const { services, workforce } = computeRegionServicesAndWorkforce(
     grid,
     population.total,
-    upgrades
+    upgrades,
+    hiredStaff
   );
   const transit = computeTransitFromState(
     grid,
@@ -2260,7 +2470,8 @@ function hydrateRegion(reg: CityRegionState): CityRegionState {
     environment.weather,
     factions.commons.resistance,
     workforce.workerEfficiency,
-    roadNetwork
+    roadNetwork,
+    purchasedBuses
   );
   const aviation = computeAviationFromGrid(
     grid,
@@ -2281,9 +2492,17 @@ function hydrateRegion(reg: CityRegionState): CityRegionState {
   const councilHistory: CouncilTurnRecord[] = Array.isArray(reg.councilHistory)
     ? reg.councilHistory
     : [];
+  const townProjects: TownProject[] = Array.isArray(reg.townProjects) ? reg.townProjects : [];
+  const townMemory: TownMemoryEntry[] = Array.isArray(reg.townMemory) ? reg.townMemory : [];
+  const askTownHistory = Array.isArray(reg.askTownHistory) ? reg.askTownHistory : [];
 
-  return {
+  const hydrated: CityRegionState = {
     ...reg,
+    realTimeSeconds: Math.max(0, Math.round(reg.realTimeSeconds ?? 0)),
+    cashRemainder: Number.isFinite(reg.cashRemainder) ? Number(reg.cashRemainder) : 0,
+    hiredStaff,
+    purchasedBuses,
+    busStopSegmentIds,
     upgrades,
     factions,
     environment,
@@ -2299,6 +2518,14 @@ function hydrateRegion(reg: CityRegionState): CityRegionState {
     contracts,
     chronicle,
     councilHistory,
+    townProjects,
+    townMemory,
+    askTownHistory,
+  };
+  return {
+    ...hydrated,
+    townProjects: reconcileTownProjects(hydrated),
+    economy: computeRegionEconomy(hydrated),
   };
 }
 
@@ -2400,6 +2627,112 @@ export function computeCityTier(region: CityRegionState): CityTier {
     return 2;
   }
   return 1;
+}
+
+export interface NextTierRequirementBreakdown {
+  currentTier: CityTier;
+  nextTier: CityTier | null;
+  unlockedParcels: number;
+  nextTierParcels: number;
+  builtFacilities: number;
+  totalUpgrades: number;
+  reputation: number;
+  avgPillar: number;
+  requirements: Array<{
+    label: string;
+    current: number;
+    target: number;
+    met: boolean;
+  }>;
+  summary: string;
+}
+
+export function getNextTierRequirements(
+  region: CityRegionState
+): NextTierRequirementBreakdown {
+  const currentTier = region.tier;
+  const totalUpgrades =
+    region.upgrades.infrastructure +
+    region.upgrades.transit +
+    region.upgrades.workers;
+  const builtFacilities = region.grid.filter((b) =>
+    isCountableFacilityBlock(b)
+  ).length;
+  const avgPillar = Math.round(
+    (region.metrics.momentum +
+      region.metrics.stability +
+      region.metrics.trust) /
+      3
+  );
+  const unlockedParcels = region.grid.filter(
+    (b) => b.unlocked && b.quarter !== "civic_square"
+  ).length;
+
+  if (currentTier >= 4) {
+    return {
+      currentTier,
+      nextTier: null,
+      unlockedParcels,
+      nextTierParcels: 140,
+      builtFacilities,
+      totalUpgrades,
+      reputation: region.metrics.reputation,
+      avgPillar,
+      requirements: [],
+      summary: "All 12×12 city territory parcels unlocked (Tier 4 Metropolis).",
+    };
+  }
+
+  const nextTier = (currentTier + 1) as CityTier;
+  const targetUpgrades = nextTier === 2 ? 3 : nextTier === 3 ? 6 : 9;
+  const targetBuilt = nextTier === 2 ? 14 : nextTier === 3 ? 22 : 36;
+  const targetRep = nextTier === 2 ? 30 : nextTier === 3 ? 70 : 120;
+  const targetPillar = nextTier === 2 ? 0 : nextTier === 3 ? 56 : 66;
+  const nextTierParcels = nextTier === 2 ? 60 : nextTier === 3 ? 96 : 140;
+
+  const scaleMet = totalUpgrades >= targetUpgrades || builtFacilities >= targetBuilt;
+  const requirements: NextTierRequirementBreakdown["requirements"] = [
+    {
+      label: `District Upgrades (${targetUpgrades}) OR Built Facilities (${targetBuilt})`,
+      current: Math.max(
+        Math.round((totalUpgrades / targetUpgrades) * 100),
+        Math.round((builtFacilities / targetBuilt) * 100)
+      ),
+      target: 100,
+      met: scaleMet,
+    },
+    {
+      label: `Reputation`,
+      current: region.metrics.reputation,
+      target: targetRep,
+      met: region.metrics.reputation >= targetRep,
+    },
+  ];
+  if (targetPillar > 0) {
+    requirements.push({
+      label: "Avg Civic Pillar (Momentum/Stability/Trust)",
+      current: avgPillar,
+      target: targetPillar,
+      met: avgPillar >= targetPillar,
+    });
+  }
+
+  const unmet = requirements.filter((r) => !r.met).map((r) => `${r.label} (${r.current}/${r.target})`);
+  return {
+    currentTier,
+    nextTier,
+    unlockedParcels,
+    nextTierParcels,
+    builtFacilities,
+    totalUpgrades,
+    reputation: region.metrics.reputation,
+    avgPillar,
+    requirements,
+    summary:
+      unmet.length === 0
+        ? `Ready for Tier ${nextTier} expansion`
+        : `Unlock Tier ${nextTier} (${nextTierParcels} parcels): need ${unmet.join(" & ")}`,
+  };
 }
 
 export function applyTierAndUpgradesToGrid(
@@ -2734,8 +3067,13 @@ export function evaluateMissions(region: CityRegionState): CityRegionState {
     nextMetrics,
     drafted.population.total
   );
+  const hiredStaff = Math.max(0, drafted.hiredStaff ?? drafted.workforce?.hiredStaff ?? 0);
+  const purchasedBuses = Math.max(
+    0,
+    drafted.purchasedBuses ?? drafted.transit?.purchasedBuses ?? 0
+  );
   const { services: nextServices, workforce: nextWorkforce } =
-    computeRegionServicesAndWorkforce(nextGrid, nextPop.total, drafted.upgrades);
+    computeRegionServicesAndWorkforce(nextGrid, nextPop.total, drafted.upgrades, hiredStaff);
   const roads = getRegionRoads(region);
   const roadAnalysis = analyzeRoadNetwork(nextGrid, roads);
   const roadNetwork = roadAnalysis.summary;
@@ -2745,7 +3083,8 @@ export function evaluateMissions(region: CityRegionState): CityRegionState {
     nextEnv.weather,
     nextFactions.commons.resistance,
     nextWorkforce.workerEfficiency,
-    roadNetwork
+    roadNetwork,
+    purchasedBuses
   );
   const nextAviation = computeAviationFromGrid(
     nextGrid,
@@ -2754,9 +3093,11 @@ export function evaluateMissions(region: CityRegionState): CityRegionState {
     nextEnv.weather
   );
 
-  return {
+  const outDraft: CityRegionState = {
     ...drafted,
     tier: nextTier,
+    hiredStaff,
+    purchasedBuses,
     grid: nextGrid,
     roads,
     roadNetwork,
@@ -2766,6 +3107,125 @@ export function evaluateMissions(region: CityRegionState): CityRegionState {
     transit: nextTransit,
     aviation: nextAviation,
   };
+  return {
+    ...outDraft,
+    economy: computeRegionEconomy(outDraft),
+  };
+}
+
+export function appendTownMemoryEntry(
+  existing: TownMemoryEntry[] | undefined,
+  entry: Omit<TownMemoryEntry, "id" | "timestamp">
+): TownMemoryEntry[] {
+  const list = Array.isArray(existing) ? existing : [];
+  const next: TownMemoryEntry = {
+    id: `mem_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    timestamp: Date.now(),
+    ...entry,
+  };
+  return [next, ...list].slice(0, MAX_TOWN_MEMORY_ENTRIES);
+}
+
+export function reconcileTownProjects(region: CityRegionState): TownProject[] {
+  const projects = region.townProjects ?? [];
+  if (projects.length === 0) return [];
+  const roadAnalysis = getRegionRoadAnalysis(region);
+  const stopSet = new Set(getRegisteredBusStopSegmentIds(region, roadAnalysis));
+
+  return projects.map((project) => {
+    if (project.status !== "active") return project;
+    const steps: TownProjectStep[] = project.steps.map((step) => {
+      if (step.status !== "pending") return step;
+      switch (step.kind) {
+        case "build_facility": {
+          if (step.targetPlot && step.facility) {
+            const blk = region.grid.find(
+              (b) => b.row === step.targetPlot!.row && b.col === step.targetPlot!.col
+            );
+            if (!blk || !blk.unlocked || blk.quarter === "civic_square") {
+              return { ...step, status: "invalidated", invalidationReason: "Target plot unavailable" };
+            }
+            if (blk.facility === step.facility) {
+              return { ...step, status: "completed" };
+            }
+            if (blk.facility !== "none") {
+              // Check if same facility was built elsewhere before invalidating
+              const builtElsewhere = region.grid.some(
+                (b) => b.unlocked && b.facility === step.facility
+              );
+              return builtElsewhere
+                ? { ...step, status: "completed" }
+                : {
+                    ...step,
+                    status: "invalidated",
+                    invalidationReason: `Plot occupied by ${FACILITY_CATALOG[blk.facility].label}`,
+                  };
+            }
+          } else if (step.facility) {
+            const built = region.grid.some((b) => b.unlocked && b.facility === step.facility);
+            if (built) return { ...step, status: "completed" };
+          }
+          return step;
+        }
+        case "upgrade_facility": {
+          if (step.targetPlot) {
+            const blk = region.grid.find(
+              (b) => b.row === step.targetPlot!.row && b.col === step.targetPlot!.col
+            );
+            if (!blk || blk.facility === "none") {
+              return { ...step, status: "invalidated", invalidationReason: "Target building no longer exists on plot" };
+            }
+            if ((blk.facilityLevel ?? 1) >= (step.targetValue ?? 2)) {
+              return { ...step, status: "completed" };
+            }
+          }
+          return step;
+        }
+        case "hire_staff": {
+          if ((region.hiredStaff ?? 0) >= (step.targetValue ?? 1)) {
+            return { ...step, status: "completed" };
+          }
+          return step;
+        }
+        case "buy_bus": {
+          if ((region.purchasedBuses ?? 0) >= (step.targetValue ?? 1)) {
+            return { ...step, status: "completed" };
+          }
+          return step;
+        }
+        case "place_bus_stop": {
+          if (stopSet.size >= (step.targetValue ?? 2)) {
+            return { ...step, status: "completed" };
+          }
+          return step;
+        }
+        case "upgrade_roads": {
+          const upgradedCount = getRegionRoads(region).filter(
+            (r) => ROAD_CATEGORY_RANK[r.category] >= ROAD_CATEGORY_RANK.boulevard
+          ).length;
+          if (upgradedCount >= (step.targetValue ?? 26)) {
+            return { ...step, status: "completed" };
+          }
+          return step;
+        }
+        case "upgrade_district": {
+          const cat = step.upgradeCategory ?? "infrastructure";
+          if (region.upgrades[cat] >= (step.targetValue ?? 1)) {
+            return { ...step, status: "completed" };
+          }
+          return step;
+        }
+      }
+    });
+
+    const allResolved = steps.every((s) => s.status !== "pending");
+    const anyCompleted = steps.some((s) => s.status === "completed");
+    return {
+      ...project,
+      steps,
+      status: allResolved && anyCompleted ? "completed" : project.status,
+    };
+  });
 }
 
 function finalizeRegionUpdate(
@@ -2778,21 +3238,31 @@ function finalizeRegionUpdate(
   const nextGrid = applyTierAndUpgradesToGrid({ ...evaluated, tier: nextTier, roads });
   const roadAnalysis = analyzeRoadNetwork(nextGrid, roads);
   const roadNetwork = roadAnalysis.summary;
+  const cleanedBusStops = (evaluated.busStopSegmentIds ?? []).filter((eid) => {
+    const seg = roadAnalysis.segmentsById.get(eid);
+    return Boolean(seg && ROAD_CATEGORY_SPECS[seg.category].supportsBus);
+  });
   const nextPopulation = computePopulationFromGrid(
     nextGrid,
     evaluated.environment,
     evaluated.metrics,
     evaluated.population.total
   );
+  const hiredStaff = Math.max(0, evaluated.hiredStaff ?? evaluated.workforce?.hiredStaff ?? 0);
+  const purchasedBuses = Math.max(
+    0,
+    evaluated.purchasedBuses ?? evaluated.transit?.purchasedBuses ?? 0
+  );
   const { services: nextServices, workforce: nextWorkforce } =
-    computeRegionServicesAndWorkforce(nextGrid, nextPopulation.total, evaluated.upgrades);
+    computeRegionServicesAndWorkforce(nextGrid, nextPopulation.total, evaluated.upgrades, hiredStaff);
   const nextTransit = computeTransitFromState(
     nextGrid,
     evaluated.upgrades.transit,
     evaluated.environment.weather,
     evaluated.factions.commons.resistance,
     nextWorkforce.workerEfficiency,
-    roadNetwork
+    roadNetwork,
+    purchasedBuses
   );
   const nextAviation = computeAviationFromGrid(
     nextGrid,
@@ -2801,9 +3271,12 @@ function finalizeRegionUpdate(
     evaluated.environment.weather
   );
 
-  const finalizedRegion: CityRegionState = {
+  const preFinalized: CityRegionState = {
     ...evaluated,
     tier: nextTier,
+    hiredStaff,
+    purchasedBuses,
+    busStopSegmentIds: cleanedBusStops,
     grid: nextGrid,
     roads,
     roadNetwork,
@@ -2812,6 +3285,11 @@ function finalizeRegionUpdate(
     workforce: nextWorkforce,
     transit: nextTransit,
     aviation: nextAviation,
+  };
+  const finalizedRegion: CityRegionState = {
+    ...preFinalized,
+    townProjects: reconcileTownProjects(preFinalized),
+    economy: computeRegionEconomy(preFinalized),
   };
 
   const nextRegions = { ...save.regions, [finalizedRegion.id]: finalizedRegion };
@@ -2858,7 +3336,8 @@ export function attemptConstructFacility(
     return { save, ok: false, reason: "Invalid parcel coordinates", cost: 0 };
   }
   const block = reg.grid[blockIdx];
-  const validation = validateFacilityConstruction(reg, block, facility);
+  const demoMode = Boolean(save.judgeDemoMode);
+  const validation = validateFacilityConstruction(reg, block, facility, demoMode);
   if (!validation.permitted) {
     return {
       save,
@@ -2869,7 +3348,7 @@ export function attemptConstructFacility(
   }
 
   const spec = FACILITY_CATALOG[facility];
-  const cost = validation.cost;
+  const cost = demoMode ? 0 : validation.cost;
 
   const nextMetrics = applyMetricDeltas(reg.metrics, {
     ...spec.metricBonus,
@@ -2892,7 +3371,7 @@ export function attemptConstructFacility(
   );
   const nextPop = computePopulationFromGrid(nextGrid, nextEnv, nextMetrics, reg.population.total);
   const { services: nextServices, workforce: nextWorkforce } =
-    computeRegionServicesAndWorkforce(nextGrid, nextPop.total, reg.upgrades);
+    computeRegionServicesAndWorkforce(nextGrid, nextPop.total, reg.upgrades, reg.hiredStaff ?? 0);
 
   const entry: ChronicleEntry = {
     id: `chr_bld_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -2903,7 +3382,9 @@ export function attemptConstructFacility(
     question: `Development at Parcel (${row + 1},${col + 1})`,
     chosenStance: `Built ${spec.label} (L1)`,
     advisorPushback: spec.purpose,
-    consequenceSummary: `Spent $${cost} constructing ${spec.label} in ${block.quarter.replace("_", " ")} (Upkeep $${spec.dailyUpkeep}/day).`,
+    consequenceSummary: demoMode
+      ? `Built ${spec.label} in ${block.quarter.replace("_", " ")} under Demo Mode.`
+      : `Spent $${cost} constructing ${spec.label} in ${block.quarter.replace("_", " ")} (Upkeep $${spec.dailyUpkeep}/day).`,
     pillarDelta: { ...actualMetricBonus, cash: -cost },
     factionDelta: {},
   };
@@ -2917,12 +3398,21 @@ export function attemptConstructFacility(
     services: nextServices,
     workforce: nextWorkforce,
     chronicle: [entry, ...reg.chronicle],
+    townMemory: appendTownMemoryEntry(reg.townMemory, {
+      day: reg.dayCount,
+      kind: "build",
+      summary: `Built ${spec.label} at (${row + 1},${col + 1})`,
+      detail: `Added L1 ${spec.label} in ${block.quarter.replace("_", " ")} (${demoMode ? "Demo Mode" : `-$${cost}`}).`,
+      targetPlot: { row, col },
+    }),
   });
 
   return {
     save: nextSave,
     ok: true,
-    reason: `Built ${spec.label} at (${row + 1},${col + 1}) for $${cost}`,
+    reason: demoMode
+      ? `Built ${spec.label} at (${row + 1},${col + 1}) (Demo Free)`
+      : `Built ${spec.label} at (${row + 1},${col + 1}) for $${cost}`,
     cost,
   };
 }
@@ -2944,12 +3434,14 @@ export function attemptConstructAirport(
   rotationQuarter: 0 | 1 | 2 | 3 = 0
 ): TransactionResult {
   const reg = save.regions[save.activeRegionId];
+  const demoMode = Boolean(save.judgeDemoMode);
   const validation = validateMultiParcelAirportPlacement(
     reg,
     anchorRow,
     anchorCol,
     level,
-    rotationQuarter
+    rotationQuarter,
+    demoMode
   );
   if (!validation.permitted) {
     return {
@@ -2961,7 +3453,7 @@ export function attemptConstructAirport(
   }
 
   const label = level === 2 ? "International Airport" : "Regional Airport";
-  const cost = validation.cost;
+  const cost = demoMode ? 0 : validation.cost;
   const metricBonus: Partial<CoreMetrics> =
     level === 2
       ? { momentum: 16, reputation: 18 }
@@ -2993,7 +3485,7 @@ export function attemptConstructAirport(
 
   const nextPop = computePopulationFromGrid(nextGrid, nextEnv, nextMetrics, reg.population.total);
   const { services: nextServices, workforce: nextWorkforce } =
-    computeRegionServicesAndWorkforce(nextGrid, nextPop.total, reg.upgrades);
+    computeRegionServicesAndWorkforce(nextGrid, nextPop.total, reg.upgrades, reg.hiredStaff ?? 0);
   const fp = validation.footprint;
 
   const entry: ChronicleEntry = {
@@ -3022,6 +3514,13 @@ export function attemptConstructAirport(
     services: nextServices,
     workforce: nextWorkforce,
     chronicle: [entry, ...reg.chronicle],
+    townMemory: appendTownMemoryEntry(reg.townMemory, {
+      day: reg.dayCount,
+      kind: "build",
+      summary: `Constructed ${label} at (${anchorRow + 1},${anchorCol + 1})`,
+      detail: `${fp.spanRows}×${fp.spanCols} aviation complex (${demoMode ? "Demo Free" : `-$${cost}`}).`,
+      targetPlot: { row: anchorRow, col: anchorCol },
+    }),
   });
 
   return {
@@ -3057,7 +3556,8 @@ export function attemptUpgradeFacility(
     return { save, ok: false, reason: "Invalid parcel coordinates", cost: 0 };
   }
   const block = reg.grid[blockIdx];
-  const check = validateFacilityUpgrade(reg, block);
+  const demoMode = Boolean(save.judgeDemoMode);
+  const check = validateFacilityUpgrade(reg, block, demoMode);
   if (!check.permitted || !check.nextLevel || block.facility === "none") {
     return {
       save,
@@ -3068,7 +3568,7 @@ export function attemptUpgradeFacility(
   }
 
   const spec = FACILITY_CATALOG[block.facility];
-  const cost = check.cost;
+  const cost = demoMode ? 0 : check.cost;
   const nextLevel = check.nextLevel;
 
   const upgradeMetricBonus: Partial<CoreMetrics> =
@@ -3155,7 +3655,7 @@ export function attemptUpgradeFacility(
 
   const nextPop = computePopulationFromGrid(nextGrid, nextEnv, nextMetrics, reg.population.total);
   const { services: nextServices, workforce: nextWorkforce } =
-    computeRegionServicesAndWorkforce(nextGrid, nextPop.total, reg.upgrades);
+    computeRegionServicesAndWorkforce(nextGrid, nextPop.total, reg.upgrades, reg.hiredStaff ?? 0);
 
   const entry: ChronicleEntry = {
     id: `chr_upg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -3183,6 +3683,13 @@ export function attemptUpgradeFacility(
     services: nextServices,
     workforce: nextWorkforce,
     chronicle: [entry, ...reg.chronicle],
+    townMemory: appendTownMemoryEntry(reg.townMemory, {
+      day: reg.dayCount,
+      kind: "upgrade",
+      summary: `Upgraded ${upgradedLabel} to L${nextLevel} at (${targetRow + 1},${targetCol + 1})`,
+      detail: `${check.requiredSkilledWorkers} skilled workers required (${demoMode ? "Demo Free" : `-$${cost}`}).`,
+      targetPlot: { row: targetRow, col: targetCol },
+    }),
   });
 
   return {
@@ -3202,7 +3709,8 @@ export function attemptUpgradeDistrict(
   category: UpgradeCategory
 ): TransactionResult & { newLevel?: number } {
   const reg = save.regions[save.activeRegionId];
-  const check = getDistrictUpgradeValidation(reg, category);
+  const demoMode = Boolean(save.judgeDemoMode);
+  const check = getDistrictUpgradeValidation(reg, category, demoMode);
   if (!check.permitted) {
     return {
       save,
@@ -3212,7 +3720,7 @@ export function attemptUpgradeDistrict(
     };
   }
   const currentLevel = check.level;
-  const cost = check.cost;
+  const cost = demoMode ? 0 : check.cost;
 
   const nextLevel = currentLevel + 1;
   const nextUpgrades = {
@@ -3250,6 +3758,12 @@ export function attemptUpgradeDistrict(
     upgrades: nextUpgrades,
     metrics: nextMetrics,
     chronicle: [entry, ...reg.chronicle],
+    townMemory: appendTownMemoryEntry(reg.townMemory, {
+      day: reg.dayCount,
+      kind: "upgrade",
+      summary: `District ${category} upgraded to Level ${nextLevel}`,
+      detail: `Municipal system upgrade (${demoMode ? "Demo Free" : `-$${cost}`}).`,
+    }),
   });
 
   return {
@@ -3329,7 +3843,7 @@ export function attemptDemolishFacility(
   const nextEnv = applyEnvDeltas(reg.environment, reversedEnv);
   const nextPop = computePopulationFromGrid(nextGrid, nextEnv, nextMetrics, reg.population.total);
   const { services: nextServices, workforce: nextWorkforce } =
-    computeRegionServicesAndWorkforce(nextGrid, nextPop.total, reg.upgrades);
+    computeRegionServicesAndWorkforce(nextGrid, nextPop.total, reg.upgrades, reg.hiredStaff ?? 0);
 
   const label =
     block.facility === "airport"
@@ -3380,6 +3894,280 @@ export function demolishFacilityOnBlock(
   col: number
 ): LivingRealmSave {
   return attemptDemolishFacility(save, row, col).save;
+}
+
+export interface FacilityMoveValidation {
+  permitted: boolean;
+  reason: string | null;
+  cost: number;
+  facility: FacilityType;
+  level: BuildingLevel;
+}
+
+export function validateFacilityMove(
+  region: CityRegionState,
+  fromRow: number,
+  fromCol: number,
+  toRow: number,
+  toCol: number,
+  demoMode = false
+): FacilityMoveValidation {
+  const fromBlock = region.grid.find((b) => b.row === fromRow && b.col === fromCol);
+  if (!fromBlock || fromBlock.facility === "none" || fromBlock.quarter === "civic_square" || !fromBlock.unlocked) {
+    return {
+      permitted: false,
+      reason: "Select an existing unlocked building to move",
+      cost: 0,
+      facility: "none",
+      level: 1,
+    };
+  }
+  if (fromBlock.facility === "airport") {
+    return {
+      permitted: false,
+      reason: "Multi-parcel airports cannot be relocated once paved (demolish & rebuild elsewhere)",
+      cost: 0,
+      facility: fromBlock.facility,
+      level: fromBlock.facilityLevel ?? 1,
+    };
+  }
+
+  const spec = FACILITY_CATALOG[fromBlock.facility];
+  const rawCost = Math.max(15, Math.round(spec.cost * 0.25));
+  const cost = demoMode ? 0 : rawCost;
+  const level = fromBlock.facilityLevel ?? 1;
+
+  if (fromRow === toRow && fromCol === toCol) {
+    return {
+      permitted: false,
+      reason: "Choose a different vacant parcel to relocate to",
+      cost,
+      facility: fromBlock.facility,
+      level,
+    };
+  }
+
+  const toBlock = region.grid.find((b) => b.row === toRow && b.col === toCol);
+  if (!toBlock) {
+    return {
+      permitted: false,
+      reason: "Destination parcel is out of bounds",
+      cost,
+      facility: fromBlock.facility,
+      level,
+    };
+  }
+  if (!toBlock.unlocked) {
+    return {
+      permitted: false,
+      reason: `Destination parcel (${toRow + 1},${toCol + 1}) is locked until City Tier ${getBlockUnlockTier(toRow, toCol)}`,
+      cost,
+      facility: fromBlock.facility,
+      level,
+    };
+  }
+  if (toBlock.quarter === "civic_square") {
+    return {
+      permitted: false,
+      reason: "Cannot relocate into Central Town Square",
+      cost,
+      facility: fromBlock.facility,
+      level,
+    };
+  }
+  if (toBlock.facility !== "none") {
+    return {
+      permitted: false,
+      reason: `Destination occupied by ${FACILITY_CATALOG[toBlock.facility].label}`,
+      cost,
+      facility: fromBlock.facility,
+      level,
+    };
+  }
+  const roadAccess = getParcelRoadAccess(region, toRow, toCol);
+  if (!roadAccess.isConnectedToNetwork) {
+    return {
+      permitted: false,
+      reason: "Destination parcel needs an adjacent road connected to Town Square",
+      cost,
+      facility: fromBlock.facility,
+      level,
+    };
+  }
+  if (!demoMode && region.metrics.cash < rawCost) {
+    return {
+      permitted: false,
+      reason: `Need $${rawCost} relocation fee (short $${rawCost - region.metrics.cash})`,
+      cost: rawCost,
+      facility: fromBlock.facility,
+      level,
+    };
+  }
+
+  return {
+    permitted: true,
+    reason: null,
+    cost,
+    facility: fromBlock.facility,
+    level,
+  };
+}
+
+export function attemptMoveFacility(
+  save: LivingRealmSave,
+  fromRow: number,
+  fromCol: number,
+  toRow: number,
+  toCol: number
+): TransactionResult {
+  const reg = save.regions[save.activeRegionId];
+  const demoMode = Boolean(save.judgeDemoMode);
+  const check = validateFacilityMove(reg, fromRow, fromCol, toRow, toCol, demoMode);
+  if (!check.permitted || check.facility === "none") {
+    return {
+      save,
+      ok: false,
+      reason: check.reason ?? "Cannot relocate building",
+      cost: check.cost,
+    };
+  }
+
+  const fromBlock = reg.grid.find((b) => b.row === fromRow && b.col === fromCol)!;
+  const spec = FACILITY_CATALOG[check.facility];
+  const cost = demoMode ? 0 : check.cost;
+
+  const nextGrid = reg.grid.map((b) => {
+    if (b.row === fromRow && b.col === fromCol) {
+      return {
+        ...b,
+        facility: "none" as const,
+        facilityLevel: undefined,
+        airportFootprint: undefined,
+        appliedMetricBonus: undefined,
+        appliedEnvDelta: undefined,
+      };
+    }
+    if (b.row === toRow && b.col === toCol) {
+      return {
+        ...b,
+        facility: fromBlock.facility,
+        facilityLevel: fromBlock.facilityLevel ?? 1,
+        appliedMetricBonus: fromBlock.appliedMetricBonus,
+        appliedEnvDelta: fromBlock.appliedEnvDelta,
+      };
+    }
+    return b;
+  });
+
+  const nextMetrics = applyMetricDeltas(reg.metrics, { cash: -cost });
+  const entry: ChronicleEntry = {
+    id: `chr_move_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    day: reg.dayCount,
+    timestamp: Date.now(),
+    regionId: reg.id,
+    kind: "construction",
+    question: `Relocated ${spec.label}`,
+    chosenStance: `Moved ${spec.label} (L${check.level}) (${fromRow + 1},${fromCol + 1}) -> (${toRow + 1},${toCol + 1})`,
+    advisorPushback: "Relocated facility smoothly with existing level, staffing, and civic bonuses preserved.",
+    consequenceSummary: `Moved ${spec.label} to (${toRow + 1},${toCol + 1}) (${demoMode ? "Demo Free" : `-$${cost}`}).`,
+    pillarDelta: { cash: -cost },
+    factionDelta: {},
+  };
+
+  const nextSave = finalizeRegionUpdate(save, {
+    ...reg,
+    grid: nextGrid,
+    metrics: nextMetrics,
+    chronicle: [entry, ...reg.chronicle],
+    townMemory: appendTownMemoryEntry(reg.townMemory, {
+      day: reg.dayCount,
+      kind: "move",
+      summary: `Moved ${spec.label} L${check.level} to (${toRow + 1},${toCol + 1})`,
+      detail: `Relocated from (${fromRow + 1},${fromCol + 1}) (${demoMode ? "Demo Free" : `-$${cost}`}).`,
+      targetPlot: { row: toRow, col: toCol },
+    }),
+  });
+
+  return {
+    save: nextSave,
+    ok: true,
+    reason: `Moved ${spec.label} (L${check.level}) to (${toRow + 1},${toCol + 1})${cost > 0 ? ` (-$${cost})` : ""}`,
+    cost,
+  };
+}
+
+export function attemptToggleBusStop(
+  save: LivingRealmSave,
+  segmentId: string
+): TransactionResult & { action?: "add" | "remove" } {
+  const reg = save.regions[save.activeRegionId];
+  const demoMode = Boolean(save.judgeDemoMode);
+  const check = validateToggleBusStop(reg, segmentId, demoMode);
+  if (!check.permitted || check.action === "blocked") {
+    return {
+      save,
+      ok: false,
+      reason: check.reason ?? "Cannot modify bus stop on this road segment",
+      cost: check.cost,
+    };
+  }
+
+  const currentStops = new Set(reg.busStopSegmentIds ?? []);
+  const cost = check.action === "add" ? (demoMode ? 0 : check.cost) : 0;
+  if (check.action === "add") {
+    currentStops.add(segmentId);
+  } else {
+    currentStops.delete(segmentId);
+  }
+  const nextStops = Array.from(currentStops);
+  const nextMetrics = applyMetricDeltas(reg.metrics, { cash: -cost });
+
+  const entry: ChronicleEntry = {
+    id: `chr_stop_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    day: reg.dayCount,
+    timestamp: Date.now(),
+    regionId: reg.id,
+    kind: "construction",
+    question: "Bus Route Stop Management",
+    chosenStance:
+      check.action === "add"
+        ? `Placed Bus Stop on ${segmentId}`
+        : `Removed Bus Stop on ${segmentId}`,
+    advisorPushback:
+      check.action === "add"
+        ? "Buses will now serve and dwell at this designated transit stop."
+        : "Removed roadside bus stop sign from this corridor.",
+    consequenceSummary:
+      check.action === "add"
+        ? `Registered municipal bus stop on ${segmentId} (${demoMode ? "Demo Free" : `-$${cost}`}).`
+        : `Removed bus stop on ${segmentId}.`,
+    pillarDelta: { cash: -cost },
+    factionDelta: {},
+  };
+
+  const nextSave = finalizeRegionUpdate(save, {
+    ...reg,
+    busStopSegmentIds: nextStops,
+    metrics: nextMetrics,
+    chronicle: [entry, ...reg.chronicle],
+    townMemory: appendTownMemoryEntry(reg.townMemory, {
+      day: reg.dayCount,
+      kind: "transit",
+      summary: check.action === "add" ? `Placed Bus Stop (${segmentId})` : `Removed Bus Stop (${segmentId})`,
+      detail: check.action === "add" ? `Active passenger pickup stop (${demoMode ? "Demo Free" : `-$${cost}`}).` : "Removed roadside stop.",
+    }),
+  });
+
+  return {
+    save: nextSave,
+    ok: true,
+    action: check.action,
+    reason:
+      check.action === "add"
+        ? `Placed Bus Stop on ${segmentId}${cost > 0 ? ` (-$${cost})` : ""}`
+        : `Removed Bus Stop from ${segmentId}`,
+    cost,
+  };
 }
 
 export function attemptCompleteContract(
@@ -3450,9 +4238,11 @@ export function validateRoadPathConstruction(
   region: CityRegionState,
   startNode: RoadNodeCoord,
   endNode: RoadNodeCoord,
-  category: RoadCategory
+  category: RoadCategory,
+  demoMode = false
 ): RoadPathValidation {
-  const built = buildRoadPathSegments(startNode, endNode, category);
+  const existingRoads = getRegionRoads(region);
+  const built = buildRoadPathSegments(startNode, endNode, category, existingRoads);
   if (built.blockedReason) {
     return {
       permitted: false,
@@ -3486,7 +4276,6 @@ export function validateRoadPathConstruction(
     };
   }
 
-  const existingRoads = getRegionRoads(region);
   const existingMap = new Map<string, RoadSegmentRecord>();
   for (const r of existingRoads) existingMap.set(r.id, r);
 
@@ -3496,40 +4285,43 @@ export function validateRoadPathConstruction(
   let totalCost = 0;
   let newCount = 0;
   let upgradeCount = 0;
+  const effectiveSegments: RoadSegmentRecord[] = [];
 
   for (const seg of built.segments) {
     const existing = existingMap.get(seg.id);
     if (!existing) {
       newCount++;
       totalCost += Math.round(spec.cost * strikeMultiplier);
-    } else if (existing.category !== category) {
+      effectiveSegments.push(seg);
+    } else if (ROAD_CATEGORY_RANK[category] > ROAD_CATEGORY_RANK[existing.category]) {
       upgradeCount++;
       const existingSpec = ROAD_CATEGORY_SPECS[existing.category];
-      const deltaCost =
-        ROAD_CATEGORY_RANK[category] > ROAD_CATEGORY_RANK[existing.category]
-          ? Math.max(5, spec.cost - existingSpec.cost)
-          : 8;
+      const deltaCost = Math.max(5, spec.cost - existingSpec.cost);
       totalCost += Math.round(deltaCost * strikeMultiplier);
+      effectiveSegments.push(seg);
+    } else {
+      // Never downgrade an existing higher-or-equal tier road segment!
+      effectiveSegments.push(existing);
     }
   }
 
   if (newCount === 0 && upgradeCount === 0) {
     return {
       permitted: false,
-      reason: `Selected path is already paved as ${spec.label}`,
+      reason: `Selected path already meets or exceeds ${spec.label}`,
       cost: 0,
-      segments: built.segments,
+      segments: effectiveSegments,
       newCount: 0,
       upgradeCount: 0,
     };
   }
 
-  if (region.metrics.cash < totalCost) {
+  if (!demoMode && region.metrics.cash < totalCost) {
     return {
       permitted: false,
       reason: `Need $${totalCost} to pave ${spec.label} (short $${totalCost - region.metrics.cash})`,
       cost: totalCost,
-      segments: built.segments,
+      segments: effectiveSegments,
       newCount,
       upgradeCount,
     };
@@ -3538,8 +4330,8 @@ export function validateRoadPathConstruction(
   return {
     permitted: true,
     reason: null,
-    cost: totalCost,
-    segments: built.segments,
+    cost: demoMode ? 0 : totalCost,
+    segments: effectiveSegments,
     newCount,
     upgradeCount,
   };
@@ -3552,7 +4344,8 @@ export function attemptBuildRoadPath(
   category: RoadCategory
 ): TransactionResult {
   const reg = save.regions[save.activeRegionId];
-  const validation = validateRoadPathConstruction(reg, startNode, endNode, category);
+  const demoMode = Boolean(save.judgeDemoMode);
+  const validation = validateRoadPathConstruction(reg, startNode, endNode, category, demoMode);
   if (!validation.permitted) {
     return {
       save,
@@ -3565,10 +4358,14 @@ export function attemptBuildRoadPath(
   const nextMap = new Map<string, RoadSegmentRecord>();
   for (const r of getRegionRoads(reg)) nextMap.set(r.id, r);
   for (const seg of validation.segments) {
-    nextMap.set(seg.id, seg);
+    const prev = nextMap.get(seg.id);
+    if (!prev || ROAD_CATEGORY_RANK[seg.category] > ROAD_CATEGORY_RANK[prev.category]) {
+      nextMap.set(seg.id, seg);
+    }
   }
   const nextRoads = Array.from(nextMap.values());
-  const nextMetrics = applyMetricDeltas(reg.metrics, { cash: -validation.cost });
+  const cost = demoMode ? 0 : validation.cost;
+  const nextMetrics = applyMetricDeltas(reg.metrics, { cash: -cost });
 
   const spec = ROAD_CATEGORY_SPECS[category];
   const countText =
@@ -3576,7 +4373,7 @@ export function attemptBuildRoadPath(
       ? `${validation.newCount} new + ${validation.upgradeCount} upgraded`
       : validation.newCount > 0
         ? `${validation.newCount} segment${validation.newCount === 1 ? "" : "s"}`
-        : `${validation.upgradeCount} converted`;
+        : `${validation.upgradeCount} upgraded`;
 
   const entry: ChronicleEntry = {
     id: `chr_road_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -3587,8 +4384,8 @@ export function attemptBuildRoadPath(
     question: "Municipal Roadworks",
     chosenStance: `Paved ${spec.label} (${countText})`,
     advisorPushback: spec.description,
-    consequenceSummary: `Spent $${validation.cost} constructing ${spec.label} corridor.`,
-    pillarDelta: { cash: -validation.cost },
+    consequenceSummary: `Paved ${spec.label} corridor (${demoMode ? "Demo Free" : `-$${cost}`}).`,
+    pillarDelta: { cash: -cost },
     factionDelta: {},
   };
 
@@ -3597,6 +4394,12 @@ export function attemptBuildRoadPath(
     roads: nextRoads,
     metrics: nextMetrics,
     chronicle: [entry, ...reg.chronicle],
+    townMemory: appendTownMemoryEntry(reg.townMemory, {
+      day: reg.dayCount,
+      kind: "road",
+      summary: `Paved ${spec.label} (${countText})`,
+      detail: `Road corridor work (${demoMode ? "Demo Free" : `-$${cost}`}).`,
+    }),
   });
 
   const updatedReg = nextSave.regions[nextSave.activeRegionId];
@@ -3607,8 +4410,8 @@ export function attemptBuildRoadPath(
   return {
     save: nextSave,
     ok: true,
-    reason: `Built ${spec.label} · ${countText} (-$${validation.cost})${suffix}`,
-    cost: validation.cost,
+    reason: `Built ${spec.label} · ${countText}${cost > 0 ? ` (-$${cost})` : ""}${suffix}`,
+    cost,
   };
 }
 
@@ -3737,13 +4540,468 @@ function deriveWeatherFromState(regionId: RegionId, env: EnvironmentState): Weat
   return "clear";
 }
 
-export function advanceDay(save: LivingRealmSave): LivingRealmSave {
+export function getHireStaffCost(region: CityRegionState): number {
+  const hired = Math.max(0, region.hiredStaff ?? 0);
+  const strikeMultiplier =
+    region.factions.guild.resistance === "construction_strike" ? 1.25 : 1.0;
+  return Math.round((75 + hired * 18) * strikeMultiplier);
+}
+
+export function validateHireStaff(region: CityRegionState, demoMode = false): {
+  permitted: boolean;
+  cost: number;
+  hiredStaff: number;
+  reason: string | null;
+} {
+  const hiredStaff = Math.max(0, region.hiredStaff ?? 0);
+  const rawCost = getHireStaffCost(region);
+  const cost = demoMode ? 0 : rawCost;
+  if (hiredStaff >= MAX_HIRED_STAFF) {
+    return {
+      permitted: false,
+      cost: 0,
+      hiredStaff,
+      reason: `Max municipal staff (${MAX_HIRED_STAFF}) hired`,
+    };
+  }
+  if (!demoMode && region.metrics.cash < rawCost) {
+    return {
+      permitted: false,
+      cost: rawCost,
+      hiredStaff,
+      reason: `Need $${rawCost} to hire staff (short $${rawCost - region.metrics.cash})`,
+    };
+  }
+  return { permitted: true, cost, hiredStaff, reason: null };
+}
+
+export function attemptHireStaff(save: LivingRealmSave): TransactionResult & { hiredStaff?: number } {
   const reg = save.regions[save.activeRegionId];
+  const demoMode = Boolean(save.judgeDemoMode);
+  const check = validateHireStaff(reg, demoMode);
+  if (!check.permitted) {
+    return {
+      save,
+      ok: false,
+      reason: check.reason ?? "Cannot hire staff",
+      cost: check.cost,
+    };
+  }
+  const cost = demoMode ? 0 : check.cost;
+  const nextHired = check.hiredStaff + 1;
+  const nextMetrics = applyMetricDeltas(reg.metrics, {
+    cash: -cost,
+    stability: 1,
+  });
+  const entry: ChronicleEntry = {
+    id: `chr_staff_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    day: reg.dayCount,
+    timestamp: Date.now(),
+    regionId: reg.id,
+    kind: "construction",
+    question: "Municipal Staffing Expansion",
+    chosenStance: `Hired Municipal Staff Unit #${nextHired}`,
+    advisorPushback: "Added +3 skilled specialists and +4 total workforce capacity.",
+    consequenceSummary: `Hired municipal staff (+3 skilled, $5/day payroll, ${demoMode ? "Demo Free" : `-$${cost}`}).`,
+    pillarDelta: { cash: -cost, stability: 1 },
+    factionDelta: {},
+  };
+  const nextSave = finalizeRegionUpdate(save, {
+    ...reg,
+    hiredStaff: nextHired,
+    metrics: nextMetrics,
+    chronicle: [entry, ...reg.chronicle],
+    townMemory: appendTownMemoryEntry(reg.townMemory, {
+      day: reg.dayCount,
+      kind: "staff",
+      summary: `Hired Staff Unit #${nextHired}`,
+      detail: `+3 skilled specialists, +4 workers (${demoMode ? "Demo Free" : `-$${cost}`}).`,
+    }),
+  });
+  return {
+    save: nextSave,
+    ok: true,
+    reason: `Hired Staff #${nextHired}${cost > 0 ? ` (-$${cost})` : ""}`,
+    cost,
+    hiredStaff: nextHired,
+  };
+}
+
+export function getBuyBusCost(region: CityRegionState): number {
+  const buses = Math.max(0, region.purchasedBuses ?? 0);
+  const strikeMultiplier =
+    region.factions.guild.resistance === "construction_strike" ? 1.25 : 1.0;
+  return Math.round((130 + buses * 35) * strikeMultiplier);
+}
+
+export function validateBuyBus(region: CityRegionState, demoMode = false): {
+  permitted: boolean;
+  cost: number;
+  purchasedBuses: number;
+  reason: string | null;
+} {
+  const purchasedBuses = Math.max(0, region.purchasedBuses ?? 0);
+  const rawCost = getBuyBusCost(region);
+  const cost = demoMode ? 0 : rawCost;
+  if (purchasedBuses >= MAX_PURCHASED_BUSES) {
+    return {
+      permitted: false,
+      cost: 0,
+      purchasedBuses,
+      reason: `Max municipal buses (${MAX_PURCHASED_BUSES}) active`,
+    };
+  }
+  if (!demoMode && region.metrics.cash < rawCost) {
+    return {
+      permitted: false,
+      cost: rawCost,
+      purchasedBuses,
+      reason: `Need $${rawCost} to add a bus (short $${rawCost - region.metrics.cash})`,
+    };
+  }
+  return { permitted: true, cost, purchasedBuses, reason: null };
+}
+
+export function attemptBuyBus(save: LivingRealmSave): TransactionResult & { purchasedBuses?: number } {
+  const reg = save.regions[save.activeRegionId];
+  const demoMode = Boolean(save.judgeDemoMode);
+  const check = validateBuyBus(reg, demoMode);
+  if (!check.permitted) {
+    return {
+      save,
+      ok: false,
+      reason: check.reason ?? "Cannot add bus",
+      cost: check.cost,
+    };
+  }
+  const cost = demoMode ? 0 : check.cost;
+  const nextBuses = check.purchasedBuses + 1;
+  const nextMetrics = applyMetricDeltas(reg.metrics, {
+    cash: -cost,
+    momentum: 2,
+    reputation: 1,
+  });
+  const entry: ChronicleEntry = {
+    id: `chr_bus_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    day: reg.dayCount,
+    timestamp: Date.now(),
+    regionId: reg.id,
+    kind: "construction",
+    question: "Public Bus Fleet Expansion",
+    chosenStance: `Commissioned Municipal Bus #${nextBuses}`,
+    advisorPushback: "Dispatched an additional transit bus across connected routes (+24 capacity).",
+    consequenceSummary: `Commissioned Municipal Bus #${nextBuses} (+$24/day fare base, -$7/day upkeep, ${demoMode ? "Demo Free" : `-$${cost}`}).`,
+    pillarDelta: { cash: -cost, momentum: 2, reputation: 1 },
+    factionDelta: {},
+  };
+  const nextSave = finalizeRegionUpdate(save, {
+    ...reg,
+    purchasedBuses: nextBuses,
+    metrics: nextMetrics,
+    chronicle: [entry, ...reg.chronicle],
+    townMemory: appendTownMemoryEntry(reg.townMemory, {
+      day: reg.dayCount,
+      kind: "transit",
+      summary: `Added Municipal Bus #${nextBuses}`,
+      detail: `+24 transit capacity (${demoMode ? "Demo Free" : `-$${cost}`}).`,
+    }),
+  });
+  return {
+    save: nextSave,
+    ok: true,
+    reason: `Added Bus #${nextBuses}${cost > 0 ? ` (-$${cost})` : ""}`,
+    cost,
+    purchasedBuses: nextBuses,
+  };
+}
+
+export interface RoadBatchUpgradeValidation {
+  permitted: boolean;
+  fromCategory: RoadCategory | null;
+  toCategory: RoadCategory | null;
+  segmentCount: number;
+  totalEligibleCount: number;
+  cost: number;
+  segmentIds: string[];
+  reason: string | null;
+}
+
+export function getRoadBatchUpgradeValidation(
+  region: CityRegionState,
+  preferredFrom?: RoadCategory,
+  maxSegments = 6,
+  demoMode = false
+): RoadBatchUpgradeValidation {
+  const analysis = getRegionRoadAnalysis(region);
+  const roads = getRegionRoads(region);
+  const connectedIds = analysis.connectedSegmentIds;
+  const candidatesByCat: Record<RoadCategory, RoadSegmentRecord[]> = {
+    local: [],
+    collector: [],
+    boulevard: [],
+    transit: [],
+  };
+
+  for (const seg of roads) {
+    if (!connectedIds.has(seg.id)) continue;
+    candidatesByCat[seg.category].push(seg);
+  }
+
+  let fromCat: RoadCategory | null = null;
+  if (preferredFrom && preferredFrom !== "transit" && candidatesByCat[preferredFrom].length > 0) {
+    fromCat = preferredFrom;
+  } else {
+    for (const cat of ROAD_CATEGORY_ORDER) {
+      if (cat === "transit") continue;
+      if (candidatesByCat[cat].length > 0) {
+        fromCat = cat;
+        break;
+      }
+    }
+  }
+
+  if (!fromCat) {
+    return {
+      permitted: false,
+      fromCategory: null,
+      toCategory: null,
+      segmentCount: 0,
+      totalEligibleCount: 0,
+      cost: 0,
+      segmentIds: [],
+      reason: "All connected roads are already upgraded to Transit Corridors",
+    };
+  }
+
+  const nextIdx = ROAD_CATEGORY_ORDER.indexOf(fromCat) + 1;
+  const toCat = ROAD_CATEGORY_ORDER[nextIdx] ?? null;
+  if (!toCat) {
+    return {
+      permitted: false,
+      fromCategory: fromCat,
+      toCategory: null,
+      segmentCount: 0,
+      totalEligibleCount: 0,
+      cost: 0,
+      segmentIds: [],
+      reason: "Roads are already at maximum tier",
+    };
+  }
+
+  // Prioritize segments closest to center Town Square (6, 6)
+  const sorted = [...candidatesByCat[fromCat]].sort((a, b) => {
+    const da = Math.abs(a.line - 6) + Math.abs(a.pos - 5.5);
+    const db = Math.abs(b.line - 6) + Math.abs(b.pos - 5.5);
+    return da - db || a.id.localeCompare(b.id);
+  });
+
+  const batch = sorted.slice(0, Math.max(1, maxSegments));
+  const strikeMultiplier =
+    region.factions.guild.resistance === "construction_strike" ? 1.35 : 1.0;
+  const perSegmentDelta = Math.max(
+    5,
+    ROAD_CATEGORY_SPECS[toCat].cost - ROAD_CATEGORY_SPECS[fromCat].cost
+  );
+  const rawCost = batch.length * Math.round(perSegmentDelta * strikeMultiplier);
+  const cost = demoMode ? 0 : rawCost;
+
+  if (!demoMode && region.metrics.cash < rawCost) {
+    return {
+      permitted: false,
+      fromCategory: fromCat,
+      toCategory: toCat,
+      segmentCount: batch.length,
+      totalEligibleCount: sorted.length,
+      cost: rawCost,
+      segmentIds: batch.map((s) => s.id),
+      reason: `Need $${rawCost} to upgrade ${batch.length} ${ROAD_CATEGORY_SPECS[fromCat].label} segments (short $${rawCost - region.metrics.cash})`,
+    };
+  }
+
+  return {
+    permitted: true,
+    fromCategory: fromCat,
+    toCategory: toCat,
+    segmentCount: batch.length,
+    totalEligibleCount: sorted.length,
+    cost,
+    segmentIds: batch.map((s) => s.id),
+    reason: null,
+  };
+}
+
+export function attemptUpgradeRoadBatch(
+  save: LivingRealmSave,
+  preferredFrom?: RoadCategory,
+  maxSegments = 6
+): TransactionResult & { upgradedCount?: number; toCategory?: RoadCategory } {
+  const reg = save.regions[save.activeRegionId];
+  const demoMode = Boolean(save.judgeDemoMode);
+  const check = getRoadBatchUpgradeValidation(reg, preferredFrom, maxSegments, demoMode);
+  if (!check.permitted || !check.fromCategory || !check.toCategory) {
+    return {
+      save,
+      ok: false,
+      reason: check.reason ?? "No eligible roads to upgrade",
+      cost: check.cost,
+    };
+  }
+
+  const targetIds = new Set(check.segmentIds);
+  const nextRoads = getRegionRoads(reg).map((seg) =>
+    targetIds.has(seg.id) ? { ...seg, category: check.toCategory! } : seg
+  );
+  const cost = demoMode ? 0 : check.cost;
+  const nextMetrics = applyMetricDeltas(reg.metrics, {
+    cash: -cost,
+    momentum: 1,
+  });
+
+  const fromLabel = ROAD_CATEGORY_SPECS[check.fromCategory].label;
+  const toLabel = ROAD_CATEGORY_SPECS[check.toCategory].label;
+
+  const entry: ChronicleEntry = {
+    id: `chr_rupg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    day: reg.dayCount,
+    timestamp: Date.now(),
+    regionId: reg.id,
+    kind: "construction",
+    question: "Corridor Road Modernization",
+    chosenStance: `Upgraded ${check.segmentCount} ${fromLabel} -> ${toLabel}`,
+    advisorPushback: ROAD_CATEGORY_SPECS[check.toCategory].description,
+    consequenceSummary: `Upgraded ${check.segmentCount} road segments to ${toLabel} (${demoMode ? "Demo Free" : `-$${cost}`}).`,
+    pillarDelta: { cash: -cost, momentum: 1 },
+    factionDelta: {},
+  };
+
+  const nextSave = finalizeRegionUpdate(save, {
+    ...reg,
+    roads: nextRoads,
+    metrics: nextMetrics,
+    chronicle: [entry, ...reg.chronicle],
+    townMemory: appendTownMemoryEntry(reg.townMemory, {
+      day: reg.dayCount,
+      kind: "road",
+      summary: `Upgraded ${check.segmentCount} ${fromLabel} -> ${toLabel}`,
+      detail: `Corridor capacity boost (${demoMode ? "Demo Free" : `-$${cost}`}).`,
+    }),
+  });
+
+  return {
+    save: nextSave,
+    ok: true,
+    reason: `Upgraded ${check.segmentCount} ${fromLabel} segments to ${toLabel}${cost > 0 ? ` (-$${cost})` : ""}`,
+    cost,
+    upgradedCount: check.segmentCount,
+    toCategory: check.toCategory,
+  };
+}
+
+export function computeRegionEconomy(region: CityRegionState): EconomyRateSnapshot {
+  const hiredStaff = Math.max(0, region.hiredStaff ?? region.workforce?.hiredStaff ?? 0);
+  const purchasedBuses = Math.max(0, region.purchasedBuses ?? region.transit?.purchasedBuses ?? 0);
+  const { services, workforce } = computeRegionServicesAndWorkforce(
+    region.grid,
+    region.population.total,
+    region.upgrades,
+    hiredStaff
+  );
+  const roadAnalysis = getRegionRoadAnalysis(region);
+  const roadSummary = roadAnalysis.summary;
+  const transit = computeTransitFromState(
+    region.grid,
+    region.upgrades.transit,
+    region.environment.weather,
+    region.factions.commons.resistance,
+    workforce.workerEfficiency,
+    roadSummary,
+    purchasedBuses
+  );
+
+  const powerSurplus = services.powerSupply - services.powerDemand;
+  const powerShortage = powerSurplus < 0;
+
+  const eduProductivityMult = services.educationCoverage >= 75 ? 1.15 : 1.0;
+  const hiredProductivityMult = 1 + Math.min(0.28, hiredStaff * 0.025);
+  const staffRevenueMult =
+    (0.65 + (workforce.workerEfficiency / 100) * 0.35) * hiredProductivityMult;
+  const brownoutMult = powerShortage ? 0.72 : 1.0;
+
+  let grossPerDay =
+    45 +
+    Math.round(
+      region.population.employed * 1.6 * eduProductivityMult * staffRevenueMult * brownoutMult
+    );
+
+  const expansionRoadUpkeep =
+    roadSummary.transitCorridorSegments * 2 +
+    Math.max(0, Math.floor((roadSummary.totalSegments - 84) * 0.5));
+  const staffWageUpkeepPerDay = hiredStaff * 5;
+  const busUpkeepPerDay = purchasedBuses * 7;
+  let upkeepPerDay =
+    20 +
+    region.upgrades.infrastructure * 8 +
+    transit.dailyTransitUpkeep +
+    expansionRoadUpkeep +
+    staffWageUpkeepPerDay;
+
+  for (const b of region.grid) {
+    if (!isCountableFacilityBlock(b)) continue;
+    const stats = getFacilityLevelStats(b.facility, b.facilityLevel ?? 1);
+    const roadAccess = roadAnalysis.parcelAccess.get(`${b.row},${b.col}`);
+    const roadAccessMult = roadAccess && !roadAccess.isConnectedToNetwork ? 0.35 : 1.0;
+    grossPerDay += Math.round(
+      stats.dailyRevenue * staffRevenueMult * brownoutMult * roadAccessMult
+    );
+    upkeepPerDay += stats.dailyUpkeep;
+  }
+
+  grossPerDay += region.upgrades.workers * 18 + transit.dailyTransitRevenue;
+  if (region.factions.directorate.resistance === "maintenance_decay") {
+    upkeepPerDay += 60;
+  }
+
+  const debtInterestPerDay =
+    region.metrics.cash < 0
+      ? Math.max(5, Math.round(Math.abs(region.metrics.cash) * 0.05))
+      : 0;
+  upkeepPerDay += debtInterestPerDay;
+
+  const netPerDay = grossPerDay - upkeepPerDay;
+  const busFareRevenuePerDay = Math.round(purchasedBuses * 24 * (transit.reliability / 100));
+
+  return {
+    grossPerDay,
+    upkeepPerDay,
+    netPerDay,
+    grossPerSec: Number((grossPerDay / SECONDS_PER_GAME_DAY).toFixed(2)),
+    upkeepPerSec: Number((upkeepPerDay / SECONDS_PER_GAME_DAY).toFixed(2)),
+    netPerSec: Number((netPerDay / SECONDS_PER_GAME_DAY).toFixed(2)),
+    staffRevenueMult: Number(staffRevenueMult.toFixed(3)),
+    brownoutMult,
+    staffWageUpkeepPerDay,
+    busFareRevenuePerDay,
+    busUpkeepPerDay,
+    roadUpkeepPerDay: expansionRoadUpkeep,
+    debtInterestPerDay,
+  };
+}
+
+function simulateRegionLifecycleDay(
+  reg: CityRegionState,
+  includeLumpSumCash: boolean
+): CityRegionState {
   const nextDay = reg.dayCount + 1;
+  const hiredStaff = Math.max(0, reg.hiredStaff ?? reg.workforce?.hiredStaff ?? 0);
+  const purchasedBuses = Math.max(
+    0,
+    reg.purchasedBuses ?? reg.transit?.purchasedBuses ?? 0
+  );
   const { services, workforce } = computeRegionServicesAndWorkforce(
     reg.grid,
     reg.population.total,
-    reg.upgrades
+    reg.upgrades,
+    hiredStaff
   );
   const roadAnalysis = getRegionRoadAnalysis(reg);
   const roadSummary = roadAnalysis.summary;
@@ -3753,8 +5011,10 @@ export function advanceDay(save: LivingRealmSave): LivingRealmSave {
     reg.environment.weather,
     reg.factions.commons.resistance,
     workforce.workerEfficiency,
-    roadSummary
+    roadSummary,
+    purchasedBuses
   );
+  const economy = computeRegionEconomy(reg);
 
   const waterSurplus = services.waterSupply - services.waterDemand;
   const powerSurplus = services.powerSupply - services.powerDemand;
@@ -3762,37 +5022,13 @@ export function advanceDay(save: LivingRealmSave): LivingRealmSave {
   const powerShortage = powerSurplus < 0;
   const utilityShortfall = waterShortage || powerShortage;
 
-  const eduProductivityMult = services.educationCoverage >= 75 ? 1.15 : 1.0;
-  const staffRevenueMult = 0.65 + (workforce.workerEfficiency / 100) * 0.35;
-  const brownoutMult = powerShortage ? 0.72 : 1.0;
-
-  let grossRevenue =
-    45 +
-    Math.round(
-      reg.population.employed * 1.6 * eduProductivityMult * staffRevenueMult * brownoutMult
-    );
-  const expansionRoadUpkeep =
-    roadSummary.transitCorridorSegments * 2 +
-    Math.max(0, Math.floor((roadSummary.totalSegments - 84) * 0.5));
-  let totalUpkeep =
-    20 +
-    reg.upgrades.infrastructure * 8 +
-    transit.dailyTransitUpkeep +
-    expansionRoadUpkeep;
   let dailyPollution = 1 - transit.emissionsReduction;
   let dailyGreenery = 0;
   let dailyCleanliness = -1;
 
   for (const b of reg.grid) {
     if (!isCountableFacilityBlock(b)) continue;
-    const stats = getFacilityLevelStats(b.facility, b.facilityLevel ?? 1);
     const level = b.facilityLevel ?? 1;
-    const roadAccess = roadAnalysis.parcelAccess.get(`${b.row},${b.col}`);
-    const roadAccessMult = roadAccess && !roadAccess.isConnectedToNetwork ? 0.35 : 1.0;
-    grossRevenue += Math.round(
-      stats.dailyRevenue * staffRevenueMult * brownoutMult * roadAccessMult
-    );
-    totalUpkeep += stats.dailyUpkeep;
     if (b.facility === "workshop" || b.facility === "market" || b.facility === "airport") {
       dailyPollution +=
         b.facility === "workshop"
@@ -3814,19 +5050,8 @@ export function advanceDay(save: LivingRealmSave): LivingRealmSave {
     }
   }
 
-  grossRevenue += reg.upgrades.workers * 18 + transit.dailyTransitRevenue;
-  if (reg.factions.directorate.resistance === "maintenance_decay") {
-    totalUpkeep += 60;
-  }
+  const netCash = includeLumpSumCash ? economy.netPerDay : 0;
 
-  // Deficit borrowing interest if treasury is already negative
-  const debtInterest =
-    reg.metrics.cash < 0 ? Math.max(5, Math.round(Math.abs(reg.metrics.cash) * 0.05)) : 0;
-  totalUpkeep += debtInterest;
-
-  const netCash = grossRevenue - totalUpkeep;
-
-  // Environmental, Water Security, Energy Security & Service Capacity dynamics
   const nextPollution = clamp(
     reg.environment.pollution + dailyPollution - reg.upgrades.infrastructure
   );
@@ -3882,7 +5107,6 @@ export function advanceDay(save: LivingRealmSave): LivingRealmSave {
   };
   draftEnv.weather = deriveWeatherFromState(reg.id, draftEnv);
 
-  // Population growth / decline
   let popGrowth = 0;
   if (
     reg.population.total < reg.population.housingCapacity &&
@@ -3925,9 +5149,8 @@ export function advanceDay(save: LivingRealmSave): LivingRealmSave {
     : reg.factions;
   const nextPop = computePopulationFromGrid(reg.grid, draftEnv, nextMetrics, nextPopTotal);
   const { services: nextServices, workforce: nextWorkforce } =
-    computeRegionServicesAndWorkforce(reg.grid, nextPop.total, reg.upgrades);
+    computeRegionServicesAndWorkforce(reg.grid, nextPop.total, reg.upgrades, hiredStaff);
 
-  // Refresh completed daily contracts on day advance
   const hasOpenContract = reg.contracts.some((c) => !c.completed);
   const nextContracts = hasOpenContract
     ? reg.contracts
@@ -3950,15 +5173,15 @@ export function advanceDay(save: LivingRealmSave): LivingRealmSave {
     timestamp: Date.now(),
     regionId: reg.id,
     kind: "day_summary",
-    question: `End of Day ${reg.dayCount} Ledger`,
-    chosenStance: `Day ${nextDay} · Weather: ${draftEnv.weather}`,
-    advisorPushback: `Revenue +$${grossRevenue}, Upkeep -$${totalUpkeep} (Net ${netCash >= 0 ? "+" : ""}$${netCash}).`,
+    question: `Cycle ${reg.dayCount} Civic Report`,
+    chosenStance: `Cycle ${nextDay} · Weather: ${draftEnv.weather}`,
+    advisorPushback: `Rate +$${economy.grossPerDay}/cycle (${economy.grossPerSec >= 0 ? "+" : ""}$${economy.grossPerSec}/s), Upkeep -$${economy.upkeepPerDay}/cycle (Net ${economy.netPerSec >= 0 ? "+" : ""}$${economy.netPerSec}/s).`,
     consequenceSummary: `Pop ${nextPop.total} (${nextPop.employed} emp), Health ${nextHealth}%, WaterSec ${nextWaterSecurity}%, EnergySec ${nextEnergySecurity}%${alerts.length > 0 ? ` · Alerts: ${alerts.join(", ")}` : ""}.`,
     pillarDelta: metricDrift,
     factionDelta: inDebtAfter ? { directorate: -3 } : {},
   };
 
-  return finalizeRegionUpdate(save, {
+  return {
     ...reg,
     dayCount: nextDay,
     metrics: nextMetrics,
@@ -3968,8 +5191,57 @@ export function advanceDay(save: LivingRealmSave): LivingRealmSave {
     services: nextServices,
     workforce: nextWorkforce,
     contracts: nextContracts,
-    chronicle: [summaryEntry, ...reg.chronicle],
-  });
+    chronicle: [summaryEntry, ...reg.chronicle.slice(0, 60)],
+  };
+}
+
+export function advanceDay(save: LivingRealmSave): LivingRealmSave {
+  const reg = save.regions[save.activeRegionId];
+  const updated = simulateRegionLifecycleDay(reg, true);
+  return finalizeRegionUpdate(save, updated);
+}
+
+export function tickRegionEconomySecond(
+  save: LivingRealmSave,
+  elapsedSeconds = 1
+): LivingRealmSave {
+  const safeSeconds = Math.max(0, Math.floor(elapsedSeconds));
+  if (safeSeconds <= 0) return save;
+
+  let workingReg = save.regions[save.activeRegionId];
+  const prevTotalSeconds = Math.max(0, Math.round(workingReg.realTimeSeconds ?? 0));
+  const econ = computeRegionEconomy(workingReg);
+
+  const accruedRaw = (workingReg.cashRemainder ?? 0) + econ.netPerSec * safeSeconds;
+  const wholeDollars =
+    accruedRaw >= 0 ? Math.floor(accruedRaw + 1e-9) : Math.ceil(accruedRaw - 1e-9);
+  let nextRemainder = Number((accruedRaw - wholeDollars).toFixed(6));
+  const uncappedCash = workingReg.metrics.cash + wholeDollars;
+  const nextCash = Math.max(MIN_TREASURY_FLOOR, uncappedCash);
+  if (uncappedCash < MIN_TREASURY_FLOOR) {
+    nextRemainder = 0;
+  }
+
+  const nextTotalSeconds = prevTotalSeconds + safeSeconds;
+  workingReg = {
+    ...workingReg,
+    realTimeSeconds: nextTotalSeconds,
+    cashRemainder: nextRemainder,
+    metrics: {
+      ...workingReg.metrics,
+      cash: nextCash,
+    },
+  };
+
+  const prevCycle = Math.floor(prevTotalSeconds / SECONDS_PER_GAME_DAY);
+  const nextCycle = Math.floor(nextTotalSeconds / SECONDS_PER_GAME_DAY);
+  const crossedCycles = Math.max(0, nextCycle - prevCycle);
+
+  for (let c = 0; c < crossedCycles; c++) {
+    workingReg = simulateRegionLifecycleDay(workingReg, false);
+  }
+
+  return finalizeRegionUpdate(save, workingReg);
 }
 
 export function applyWorldCommands(
@@ -4223,7 +5495,8 @@ export function appendCouncilHistory(
 
 export function getDistrictUpgradeValidation(
   region: CityRegionState,
-  category: UpgradeCategory
+  category: UpgradeCategory,
+  demoMode = false
 ): {
   permitted: boolean;
   level: number;
@@ -4232,7 +5505,8 @@ export function getDistrictUpgradeValidation(
   reason: string | null;
 } {
   const level = region.upgrades[category];
-  const cost = getUpgradeCost(region, category);
+  const rawCost = getUpgradeCost(region, category);
+  const cost = demoMode ? 0 : rawCost;
   if (level >= MAX_UPGRADE_LEVEL) {
     return {
       permitted: false,
@@ -4256,16 +5530,185 @@ export function getDistrictUpgradeValidation(
     };
   }
 
-  if (region.metrics.cash < cost) {
+  if (!demoMode && region.metrics.cash < rawCost) {
     return {
       permitted: false,
       level,
-      cost,
+      cost: rawCost,
       requiredInfraLevel,
-      reason: `Need $${cost} (short $${cost - region.metrics.cash})`,
+      reason: `Need $${rawCost} (short $${rawCost - region.metrics.cash})`,
     };
   }
   return { permitted: true, level, cost, requiredInfraLevel, reason: null };
+}
+
+export function simulateWhatIfAction(
+  region: CityRegionState,
+  action: WhatIfAction,
+  demoMode = false
+): WhatIfResult {
+  const dummySave: LivingRealmSave = {
+    version: 2,
+    activeRegionId: region.id,
+    governor: { name: "Preview", title: "Advisor", principle: "pragmatic_strategist", createdAt: 0 },
+    quota: { dateKey: getTodayDateKey(), questionsUsed: 0, maxQuestionsPerDay: MAX_DAILY_AI_QUESTIONS },
+    judgeDemoMode: demoMode,
+    regions: {
+      sunlit_valley: region,
+      coastal_harbor: region,
+      alpine_hub: region,
+      arid_oasis: region,
+    },
+    lastSavedAt: 0,
+  };
+
+  let tx: TransactionResult;
+  let actionLabel = "";
+  const nearbyContext: string[] = [];
+
+  if (action.kind === "build_facility") {
+    const spec = FACILITY_CATALOG[action.facility];
+    actionLabel = `Build ${spec.label} at (${action.row + 1},${action.col + 1})`;
+    const blk = region.grid.find((b) => b.row === action.row && b.col === action.col);
+    if (blk) {
+      const infra = evaluateParcelInfrastructure(region, blk);
+      nearbyContext.push(`Parcel Road: ${infra.roadTier}`);
+      nearbyContext.push(...infra.synergyNotes.slice(0, 3));
+    }
+    tx = attemptConstructFacility(dummySave, action.row, action.col, action.facility);
+  } else if (action.kind === "upgrade_facility") {
+    const blk = region.grid.find((b) => b.row === action.row && b.col === action.col);
+    const label = blk && blk.facility !== "none" ? FACILITY_CATALOG[blk.facility].label : "Building";
+    actionLabel = `Upgrade ${label} at (${action.row + 1},${action.col + 1})`;
+    tx = attemptUpgradeFacility(dummySave, action.row, action.col);
+  } else if (action.kind === "hire_staff") {
+    actionLabel = "Hire Municipal Staff Unit";
+    tx = attemptHireStaff(dummySave);
+  } else if (action.kind === "buy_bus") {
+    actionLabel = "Add Municipal Bus";
+    tx = attemptBuyBus(dummySave);
+  } else if (action.kind === "upgrade_road_batch") {
+    actionLabel = "Upgrade Connected Road Batch (up to 6)";
+    tx = attemptUpgradeRoadBatch(dummySave);
+  } else {
+    actionLabel = `Upgrade District ${action.category}`;
+    tx = attemptUpgradeDistrict(dummySave, action.category);
+  }
+
+  const afterReg = tx.save.regions[region.id];
+  const beforeEcon = region.economy ?? computeRegionEconomy(region);
+  const afterEcon = afterReg.economy ?? computeRegionEconomy(afterReg);
+  const beforeWater = (region.services?.waterSupply ?? 0) - (region.services?.waterDemand ?? 0);
+  const afterWater = (afterReg.services?.waterSupply ?? 0) - (afterReg.services?.waterDemand ?? 0);
+  const beforePower = (region.services?.powerSupply ?? 0) - (region.services?.powerDemand ?? 0);
+  const afterPower = (afterReg.services?.powerSupply ?? 0) - (afterReg.services?.powerDemand ?? 0);
+
+  const fmtDelta = (val: number, unit = "", invertPositive = false): { delta: string; positive: boolean | null } => {
+    const rounded = Number(val.toFixed(2));
+    if (rounded === 0) return { delta: "No change", positive: null };
+    const sign = rounded > 0 ? "+" : "";
+    const pos = invertPositive ? rounded < 0 : rounded > 0;
+    return { delta: `${sign}${rounded}${unit}`, positive: pos };
+  };
+
+  const netDiff = fmtDelta(afterEcon.netPerSec - beforeEcon.netPerSec, "/s");
+  const waterDiff = fmtDelta(afterWater - beforeWater, " W");
+  const powerDiff = fmtDelta(afterPower - beforePower, " P");
+  const effDiff = fmtDelta((afterReg.workforce?.workerEfficiency ?? 100) - (region.workforce?.workerEfficiency ?? 100), "%");
+  const capDiff = fmtDelta(afterReg.population.housingCapacity - region.population.housingCapacity, " cap");
+  const jobDiff = fmtDelta(afterReg.population.jobsAvailable - region.population.jobsAvailable, " jobs");
+  const pollDiff = fmtDelta(afterReg.environment.pollution - region.environment.pollution, "%", true);
+
+  const metrics: WhatIfDeltaMetric[] = [
+    {
+      label: "Live Cashflow",
+      before: `${beforeEcon.netPerSec >= 0 ? "+" : ""}$${beforeEcon.netPerSec.toFixed(2)}/s`,
+      after: `${afterEcon.netPerSec >= 0 ? "+" : ""}$${afterEcon.netPerSec.toFixed(2)}/s`,
+      delta: netDiff.delta,
+      positive: netDiff.positive,
+    },
+    {
+      label: "Water Surplus",
+      before: `${beforeWater} W`,
+      after: `${afterWater} W`,
+      delta: waterDiff.delta,
+      positive: waterDiff.positive,
+    },
+    {
+      label: "Power Surplus",
+      before: `${beforePower} P`,
+      after: `${afterPower} P`,
+      delta: powerDiff.delta,
+      positive: powerDiff.positive,
+    },
+    {
+      label: "Workforce Efficiency",
+      before: `${region.workforce?.workerEfficiency ?? 100}%`,
+      after: `${afterReg.workforce?.workerEfficiency ?? 100}%`,
+      delta: effDiff.delta,
+      positive: effDiff.positive,
+    },
+    {
+      label: "Housing · Jobs",
+      before: `${region.population.housingCapacity} / ${region.population.jobsAvailable}`,
+      after: `${afterReg.population.housingCapacity} / ${afterReg.population.jobsAvailable}`,
+      delta: `${capDiff.delta === "No change" ? "0 cap" : capDiff.delta} · ${jobDiff.delta === "No change" ? "0 jobs" : jobDiff.delta}`,
+      positive:
+        afterReg.population.housingCapacity > region.population.housingCapacity ||
+        afterReg.population.jobsAvailable > region.population.jobsAvailable
+          ? true
+          : null,
+    },
+    {
+      label: "Air Pollution",
+      before: `${region.environment.pollution}%`,
+      after: `${afterReg.environment.pollution}%`,
+      delta: pollDiff.delta,
+      positive: pollDiff.positive,
+    },
+  ];
+
+  return {
+    actionLabel,
+    permitted: tx.ok,
+    reason: tx.ok ? null : tx.reason,
+    cost: tx.cost,
+    metrics,
+    nearbyContext,
+    summary: tx.ok
+      ? `Feasible for $${tx.cost}. Net cashflow becomes ${afterEcon.netPerSec >= 0 ? "+" : ""}$${afterEcon.netPerSec.toFixed(2)}/s.`
+      : `Blocked: ${tx.reason}`,
+  };
+}
+
+export function findUpgradeableFacilityCandidate(
+  region: CityRegionState,
+  demoMode = false
+): {
+  block: CityBlock;
+  validation: BuildingUpgradeValidation;
+} | null {
+  const candidates: Array<{ block: CityBlock; validation: BuildingUpgradeValidation }> = [];
+  for (const b of region.grid) {
+    if (!b.unlocked || b.quarter === "civic_square" || b.facility === "none") continue;
+    if (b.facility === "airport" && b.airportFootprint) {
+      if (b.row !== b.airportFootprint.anchorRow || b.col !== b.airportFootprint.anchorCol) {
+        continue;
+      }
+    }
+    const validation = validateFacilityUpgrade(region, b, demoMode);
+    if (validation.nextLevel !== null) {
+      candidates.push({ block: b, validation });
+    }
+  }
+  if (candidates.length === 0) return null;
+  candidates.sort((a, b) => {
+    if (a.validation.permitted !== b.validation.permitted) {
+      return a.validation.permitted ? -1 : 1;
+    }
+    return a.validation.cost - b.validation.cost;
+  });
+  return candidates[0] ?? null;
 }
 
 export function loadRealmSave(): LivingRealmSave {

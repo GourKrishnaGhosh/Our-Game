@@ -116,18 +116,36 @@ export interface WorkforceState {
   requiredSkilledWorkers: number;
   workerEfficiency: number;
   trainingLevel: number;
+  hiredStaff?: number;
 }
 
 export interface TransitState {
   level: number;
   hubCount: number;
   fleetVehicles: number;
+  purchasedBuses?: number;
   passengerCapacity: number;
   reliability: number;
   dailyTransitRevenue: number;
   dailyTransitUpkeep: number;
   emissionsReduction: number;
   tierLabel: string;
+}
+
+export interface EconomyRateSnapshot {
+  grossPerDay: number;
+  upkeepPerDay: number;
+  netPerDay: number;
+  grossPerSec: number;
+  upkeepPerSec: number;
+  netPerSec: number;
+  staffRevenueMult: number;
+  brownoutMult: number;
+  staffWageUpkeepPerDay: number;
+  busFareRevenuePerDay: number;
+  busUpkeepPerDay: number;
+  roadUpkeepPerDay: number;
+  debtInterestPerDay: number;
 }
 
 export interface CouncilTurnRecord {
@@ -347,6 +365,12 @@ export interface CityRegionState {
   unlocked: boolean;
   tier: CityTier;
   dayCount: number;
+  realTimeSeconds?: number;
+  cashRemainder?: number;
+  hiredStaff?: number;
+  purchasedBuses?: number;
+  busStopSegmentIds?: string[];
+  economy?: EconomyRateSnapshot;
   metrics: CoreMetrics;
   environment: EnvironmentState;
   population: PopulationState;
@@ -364,6 +388,116 @@ export interface CityRegionState {
   communityRequests?: CommunityRequest[];
   chronicle: ChronicleEntry[];
   councilHistory?: CouncilTurnRecord[];
+  townProjects?: TownProject[];
+  townMemory?: TownMemoryEntry[];
+  askTownHistory?: AskTownConversationItem[];
+}
+
+export interface AskTownConversationItem {
+  id: string;
+  timestamp: number;
+  question: string;
+  response: any | null;
+  source: "gemini" | "deterministic";
+  errorNote?: string;
+}
+
+export type TownPulseStatus = "healthy" | "watch" | "critical";
+
+export interface TownPulseCategory {
+  id:
+    | "economy"
+    | "utilities"
+    | "roads_transit"
+    | "housing_jobs"
+    | "workforce"
+    | "services"
+    | "expansion";
+  label: string;
+  status: TownPulseStatus;
+  metricLabel: string;
+  detail: string;
+  focusPlot?: { row: number; col: number };
+}
+
+export type TownProjectStepKind =
+  | "build_facility"
+  | "upgrade_facility"
+  | "hire_staff"
+  | "buy_bus"
+  | "upgrade_roads"
+  | "place_bus_stop"
+  | "upgrade_district";
+
+export interface TownProjectStep {
+  id: string;
+  title: string;
+  detail: string;
+  status: "pending" | "completed" | "invalidated";
+  kind: TownProjectStepKind;
+  targetPlot?: { row: number; col: number };
+  facility?: Exclude<FacilityType, "none">;
+  upgradeCategory?: UpgradeCategory;
+  targetValue?: number;
+  invalidationReason?: string;
+}
+
+export interface TownProject {
+  id: string;
+  title: string;
+  summary: string;
+  category: string;
+  status: "active" | "completed" | "abandoned";
+  createdAt: number;
+  steps: TownProjectStep[];
+}
+
+export interface TownMemoryEntry {
+  id: string;
+  timestamp: number;
+  day: number;
+  kind: "build" | "upgrade" | "move" | "road" | "transit" | "staff" | "project" | "advice";
+  summary: string;
+  detail: string;
+  targetPlot?: { row: number; col: number };
+}
+
+export type WhatIfAction =
+  | {
+      kind: "build_facility";
+      facility: Exclude<FacilityType, "none">;
+      row: number;
+      col: number;
+    }
+  | { kind: "upgrade_facility"; row: number; col: number }
+  | { kind: "hire_staff" }
+  | { kind: "buy_bus" }
+  | { kind: "upgrade_road_batch" }
+  | { kind: "upgrade_district"; category: UpgradeCategory };
+
+export interface WhatIfDeltaMetric {
+  label: string;
+  before: string;
+  after: string;
+  delta: string;
+  positive: boolean | null;
+}
+
+export interface WhatIfResult {
+  actionLabel: string;
+  permitted: boolean;
+  reason: string | null;
+  cost: number;
+  metrics: WhatIfDeltaMetric[];
+  nearbyContext: string[];
+  summary: string;
+}
+
+export interface TutorialState {
+  stepIndex: number;
+  completed: boolean;
+  dismissed: boolean;
+  skippedSteps: string[];
 }
 
 export interface AviationSummary {
@@ -389,6 +523,7 @@ export interface LivingRealmSave {
   governor: GovernorProfile;
   quota: DailyQuotaState;
   judgeDemoMode: boolean;
+  tutorialState?: TutorialState;
   regions: Record<RegionId, CityRegionState>;
   lastSavedAt: number;
 }

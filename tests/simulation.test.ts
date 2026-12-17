@@ -3,26 +3,35 @@ import test from "node:test";
 import {
   advanceDay,
   appendCouncilHistory,
+  appendTownMemoryEntry,
   applyChronicleResolution,
   applyWorldCommands,
   attemptCompleteContract,
   attemptConstructFacility,
   attemptDemolishFacility,
+  attemptHireStaff,
+  attemptMoveFacility,
   attemptUpgradeDistrict,
   attemptUpgradeFacility,
   computeTransitFromState,
   createDefaultRealmSave,
   exportRealmSaveJson,
   FACILITY_CATALOG,
+  getNextTierRequirements,
   importRealmSaveJson,
+  reconcileTownProjects,
+  simulateWhatIfAction,
+  tickRegionEconomySecond,
   validateFacilityUpgrade,
 } from "../src/state/cityStore.ts";
 import {
   BOULEVARD_ROAD_HALF_WIDTH,
   buildValidatedPedestrianPaths,
+  getCameraBoundsForTier,
   getHalfSpanIdxForTier,
   sampleClosedWalkPath,
 } from "../src/world/CityWorldBuilder.ts";
+import { generateTownProjectTemplates } from "../src/state/townPlanner.ts";
 import { BLOCK_SIZE } from "../src/world/AssetFactory.ts";
 import { gridCellCenter } from "../src/world/StreetNetwork.ts";
 
@@ -454,3 +463,116 @@ test("Test M: resolution chronicle count respects daily quota flag", () => {
   );
   assert.equal(after.quota.questionsUsed, 1);
 });
+
+test("Test N: facility relocation preserves level/deltas, rejects invalid targets, and logs memory", () => {
+  let save = createDefaultRealmSave({ name: "Mover" });
+  save.regions.sunlit_valley.metrics.cash = 3000;
+  save = attemptUpgradeDistrict(save, "infrastructure").save;
+  const src = findOpenParcel(save);
+  save = attemptConstructFacility(save, src.row, src.col, "housing").save;
+  save = attemptUpgradeFacility(save, src.row, src.col).save;
+
+  const dst = findOpenParcel(save);
+  const cashBeforeMove = save.regions.sunlit_valley.metrics.cash;
+  const moved = attemptMoveFacility(save, src.row, src.col, dst.row, dst.col);
+  assert.equal(moved.ok, true);
+  assert.ok(moved.cost > 0);
+
+  const afterReg = moved.save.regions.sunlit_valley;
+  assert.equal(afterReg.metrics.cash, cashBeforeMove - moved.cost);
+  assert.equal(
+    afterReg.grid.find((b) => b.row === src.row && b.col === src.col)?.facility,
+    "none"
+  );
+  const dstBlock = afterReg.grid.find((b) => b.row === dst.row && b.col === dst.col);
+  assert.equal(dstBlock?.facility, "housing");
+  assert.equal(dstBlock?.facilityLevel, 2);
+  assert.ok((afterReg.townMemory ?? []).some((m) => m.kind === "move"));
+
+  // Reject locked outskirts parcel
+  const locked = afterReg.grid.find((b) => !b.unlocked)!;
+  const badMove = attemptMoveFacility(moved.save, dst.row, dst.col, locked.row, locked.col);
+  assert.equal(badMove.ok, false);
+});
+
+test("Test O: Demo Mode waives purchase costs cleanly without altering real treasury on toggle-off", () => {
+  const initial = createDefaultRealmSave({ name: "DemoTester" });
+  const baseCash = initial.regions.sunlit_valley.metrics.cash;
+  let demoSave = { ...initial, judgeDemoMode: true };
+
+  // Can hire staff and build expensive facilities with $0 cost
+  const staffed = attemptHireStaff(demoSave);
+  assert.equal(staffed.ok, true);
+  assert.equal(staffed.cost, 0);
+  demoSave = staffed.save;
+
+  const open = findOpenParcel(demoSave);
+  const built = attemptConstructFacility(demoSave, open.row, open.col, "school");
+  assert.equal(built.ok, true);
+  assert.equal(built.cost, 0);
+  assert.equal(built.save.regions.sunlit_valley.metrics.cash, baseCash);
+
+  // Toggling Demo Mode off restores normal cash enforcement immediately
+  const normalAgain = {
+    ...built.save,
+    judgeDemoMode: false,
+    regions: {
+      ...built.save.regions,
+      sunlit_valley: {
+        ...built.save.regions.sunlit_valley,
+        metrics: { ...built.save.regions.sunlit_valley.metrics, cash: 5 },
+      },
+    },
+  };
+  const rejected = attemptHireStaff(normalAgain);
+  assert.equal(rejected.ok, false);
+});
+
+test("Test P: territory requirements, dynamic camera bounds per tier, 1s economy ticks, projects & what-if simulation", () => {
+  let save = createDefaultRealmSave({ name: "ScopeTester" });
+  const reg = save.regions.sunlit_valley;
+
+  const req1 = getNextTierRequirements(reg);
+  assert.equal(req1.currentTier, 1);
+  assert.equal(req1.nextTier, 2);
+  assert.ok(req1.requirements.length >= 2);
+
+  // Camera bounds widen with unlocked territory tier
+  const b1 = getCameraBoundsForTier(1);
+  const b2 = getCameraBoundsForTier(2);
+  const b4 = getCameraBoundsForTier(4);
+  assert.ok(b2.panHalf > b1.panHalf);
+  assert.ok(b4.panHalf > b2.panHalf);
+  assert.ok(b4.maxZoom > b1.maxZoom);
+
+  // Continuous 1s economy ticks advance realTimeSeconds and accrue treasury deterministically
+  const startCash = reg.metrics.cash;
+  const startSec = reg.realTimeSeconds ?? 0;
+  let ticked = save;
+  for (let i = 0; i < 15; i++) {
+    ticked = tickRegionEconomySecond(ticked, 1);
+  }
+  assert.equal(ticked.regions.sunlit_valley.realTimeSeconds, startSec + 15);
+  assert.notEqual(ticked.regions.sunlit_valley.metrics.cash, startCash);
+
+  // What-If simulator does zero mutation while predicting net/sec delta
+  const regBeforeWhatIf = JSON.stringify(ticked.regions.sunlit_valley);
+  const simRes = simulateWhatIfAction(ticked.regions.sunlit_valley, { kind: "buy_bus" });
+  assert.equal(JSON.stringify(ticked.regions.sunlit_valley), regBeforeWhatIf);
+  assert.ok(simRes.metrics.length >= 4);
+
+  // Town projects reconcile step progress automatically + memory appends cleanly
+  const tpl = generateTownProjectTemplates(reg)[0];
+  assert.ok(tpl);
+  const reconciled = reconcileTownProjects({ ...reg, townProjects: [tpl] });
+  assert.equal(reconciled.length, 1);
+
+  const mem = appendTownMemoryEntry(reg.townMemory, {
+    day: reg.dayCount,
+    kind: "advice",
+    summary: "Checked utilities",
+    detail: "Solar capacity sufficient.",
+  });
+  assert.equal(mem[0].summary, "Checked utilities");
+});
+

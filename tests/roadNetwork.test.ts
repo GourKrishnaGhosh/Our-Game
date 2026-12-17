@@ -20,6 +20,7 @@ import {
   analyzeRoadNetwork,
   buildRoadPathSegments,
   findShortestRoadRoute,
+  getRoadClassificationGuide,
   isPlazaInteriorEdge,
   makeRoadEdgeId,
   makeRoadNodeKey,
@@ -335,3 +336,57 @@ test("Strict parcel road adjacency enforces build access, offline efficiency, re
   const finalAnalysis = analyzeRoadNetwork(builtReg.grid, getRegionRoads(builtReg));
   assert.ok(finalAnalysis.summary.unconnectedBuiltBuildings >= 1);
 });
+
+test("Road upgrades never silently downgrade stronger roads and guide covers all 4 tiers", () => {
+  let save = createDefaultRealmSave({ name: "UpgradeGuardTester" });
+  const guide = getRoadClassificationGuide();
+  assert.equal(guide.length, 4);
+  assert.deepEqual(
+    guide.map((g) => g.category),
+    ["local", "collector", "boulevard", "transit"]
+  );
+
+  // Pave a Boulevard segment along row line 2, cols 3..5
+  const blvd = attemptBuildRoadPath(
+    save,
+    { rLine: 2, cLine: 3 },
+    { rLine: 2, cLine: 5 },
+    "boulevard"
+  );
+  assert.equal(blvd.ok, true);
+  save = blvd.save;
+
+  // Attempt to pave a Local road straight across the same Boulevard corridor (lines 2, cols 3..6)
+  const localAttempt = attemptBuildRoadPath(
+    save,
+    { rLine: 2, cLine: 3 },
+    { rLine: 2, cLine: 6 },
+    "local"
+  );
+  assert.equal(localAttempt.ok, true);
+  // Only the unbuilt segment (cLine 5..6) was charged; existing boulevard segments kept "boulevard"
+  assert.equal(localAttempt.cost, ROAD_CATEGORY_SPECS.local.cost);
+  const roadsAfter = getRegionRoads(localAttempt.save.regions.sunlit_valley);
+  assert.equal(
+    roadsAfter.find((r) => r.id === makeRoadEdgeId("h", 2, 3))?.category,
+    "boulevard"
+  );
+  assert.equal(
+    roadsAfter.find((r) => r.id === makeRoadEdgeId("h", 2, 4))?.category,
+    "boulevard"
+  );
+  assert.equal(
+    roadsAfter.find((r) => r.id === makeRoadEdgeId("h", 2, 5))?.category,
+    "local"
+  );
+
+  // Dragging exclusively over equal/higher segments rejects cleanly with 0 cost
+  const pureDowngrade = attemptBuildRoadPath(
+    localAttempt.save,
+    { rLine: 2, cLine: 3 },
+    { rLine: 2, cLine: 5 },
+    "collector"
+  );
+  assert.equal(pureDowngrade.ok, false);
+});
+

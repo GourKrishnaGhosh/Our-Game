@@ -124,3 +124,204 @@ test("Test K3: client generateCouncilDilemma returns transparent fallback with r
   }
   assert.ok(result.chronicleEcho?.includes("Inspect water grid"));
 });
+
+test("Test K4: Express /api/ask-town validates payloads (400), missing key (503), and rate limit (429)", async () => {
+  const app = createApp({
+    aiQuotaConfig: { maxPerMin: 2 },
+    geminiClientFactory: () =>
+      ({
+        interactions: {
+          create: async () => ({
+            output_text: JSON.stringify({
+              answer: "Check roads.",
+              problems: [],
+              opportunities: [],
+              recommendations: [],
+            }),
+          }),
+        },
+      }) as never,
+  });
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise<void>((resolve) => server.once("listening", () => resolve()));
+
+  try {
+    const port = (server.address() as AddressInfo).port;
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    const badQ = await fetch(`${baseUrl}/api/ask-town`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question: "   ", context: { regionName: "Sunlit" } }),
+    });
+    assert.equal(badQ.status, 400);
+
+    const badCtx = await fetch(`${baseUrl}/api/ask-town`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question: "How are utilities?", context: {} }),
+    });
+    assert.equal(badCtx.status, 400);
+
+    const r1 = await fetch(`${baseUrl}/api/ask-town`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ question: "Check roads 1", context: { regionName: "Sunlit Valley" } }),
+    });
+    assert.equal(r1.status, 200);
+    const cookie = r1.headers.get("set-cookie")?.split(";")[0] ?? "";
+
+    const r2 = await fetch(`${baseUrl}/api/ask-town`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({ question: "Check roads 2", context: { regionName: "Sunlit Valley" } }),
+    });
+    assert.equal(r2.status, 200);
+
+    const rateLimited = await fetch(`${baseUrl}/api/ask-town`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify({
+        question: "Check roads 3",
+        context: { regionName: "Sunlit Valley" },
+      }),
+    });
+    assert.equal(rateLimited.status, 429);
+    assert.ok(rateLimited.headers.get("retry-after"));
+  } finally {
+    await new Promise<void>((resolve, reject) =>
+      server.close((err) => (err ? reject(err) : resolve()))
+    );
+  }
+
+  const appNoKey = createApp({
+    maxRequestsPerMinute: 10,
+    geminiClientFactory: () => null,
+  });
+  const serverNoKey = appNoKey.listen(0, "127.0.0.1");
+  await new Promise<void>((resolve) => serverNoKey.once("listening", () => resolve()));
+
+  try {
+    const port = (serverNoKey.address() as AddressInfo).port;
+    const missingKeyRes = await fetch(`http://127.0.0.1:${port}/api/ask-town`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        question: "What should we build next?",
+        context: { regionName: "Sunlit Valley" },
+      }),
+    });
+    assert.equal(missingKeyRes.status, 503);
+  } finally {
+    await new Promise<void>((resolve, reject) =>
+      serverNoKey.close((err) => (err ? reject(err) : resolve()))
+    );
+  }
+});
+
+test("Test K5: /api/health, /api/ask-town/quota, server response caching, and failure cooldown work without leaking keys", async () => {
+  let geminiCalls = 0;
+  let shouldFail = false;
+
+  const mockClient = {
+    interactions: {
+      create: async () => {
+        geminiCalls++;
+        if (shouldFail) {
+          throw new Error("Simulated upstream Gemini 500");
+        }
+        return {
+          output_text: JSON.stringify({
+            answer: "Add a Market next to starter housing.",
+            problems: [],
+            opportunities: [],
+            recommendations: [],
+          }),
+        };
+      },
+    },
+  };
+
+  const app = createApp({
+    aiQuotaConfig: {
+      maxPerMin: 2,
+      maxPerDay: 5,
+      failureCooldownMs: 10_000,
+      cacheTtlMs: 60_000,
+    },
+    geminiClientFactory: () => mockClient as never,
+  });
+
+  const server = app.listen(0, "127.0.0.1");
+  await new Promise<void>((resolve) => server.once("listening", () => resolve()));
+
+  try {
+    const port = (server.address() as AddressInfo).port;
+    const baseUrl = `http://127.0.0.1:${port}`;
+
+    const health = await fetch(`${baseUrl}/api/health`);
+    assert.equal(health.status, 200);
+    const healthJson = (await health.json()) as { ok: boolean; geminiConfigured: boolean };
+    assert.equal(healthJson.ok, true);
+
+    const quotaBefore = await fetch(`${baseUrl}/api/ask-town/quota`);
+    assert.equal(quotaBefore.status, 200);
+    const cookie = quotaBefore.headers.get("set-cookie");
+    assert.ok(cookie && cookie.includes("nl_sid="));
+
+    const payload = {
+      question: "Where should we build next?",
+      context: { regionName: "Sunlit Valley", treasury: 600, tier: 1, buildings: [], roads: {} },
+    };
+
+    const first = await fetch(`${baseUrl}/api/ask-town`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie.split(";")[0] },
+      body: JSON.stringify(payload),
+    });
+    assert.equal(first.status, 200);
+    const firstJson = (await first.json()) as { answer: string; quota: { dayUsed: number } };
+    assert.equal(firstJson.quota.dayUsed, 1);
+    assert.equal(geminiCalls, 1);
+
+    // Same normalized question/state hits server cache -> 0 new Gemini calls & dayUsed stays 1
+    const second = await fetch(`${baseUrl}/api/ask-town`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie.split(";")[0] },
+      body: JSON.stringify(payload),
+    });
+    assert.equal(second.status, 200);
+    const secondJson = (await second.json()) as { cached?: boolean; quota: { dayUsed: number } };
+    assert.equal(secondJson.cached, true);
+    assert.equal(secondJson.quota.dayUsed, 1);
+    assert.equal(geminiCalls, 1);
+
+    // Upstream failure triggers cooldown
+    shouldFail = true;
+    const failed = await fetch(`${baseUrl}/api/ask-town`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie.split(";")[0] },
+      body: JSON.stringify({
+        question: "How is transit?",
+        context: { regionName: "Sunlit Valley", treasury: 600, tier: 1 },
+      }),
+    });
+    assert.equal(failed.status, 502);
+
+    const cooledDown = await fetch(`${baseUrl}/api/ask-town`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Cookie: cookie.split(";")[0] },
+      body: JSON.stringify({
+        question: "Another question",
+        context: { regionName: "Sunlit Valley", treasury: 600, tier: 1 },
+      }),
+    });
+    assert.equal(cooledDown.status, 429);
+    assert.equal(geminiCalls, 2);
+  } finally {
+    await new Promise<void>((resolve, reject) =>
+      server.close((err) => (err ? reject(err) : resolve()))
+    );
+  }
+});
+

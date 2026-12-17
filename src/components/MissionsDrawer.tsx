@@ -6,12 +6,10 @@ import type { CityRegionState, CivicContract, FacilityType } from "../types/city
 interface MissionsDrawerProps {
   region: CityRegionState;
   openContracts: CivicContract[];
-  canAskToday: boolean;
-  loadingDilemma: boolean;
   onFocusVacantPlot: (preferredFacility?: Exclude<FacilityType, "none">) => void;
   onFocusParcel: (row: number, col: number) => void;
   onCompleteContract: (contractId: string) => void;
-  onOpenDirector: (followUpTopic?: string) => void;
+  onOpenAskTown: (followUpTopic?: string) => void;
   onClose: () => void;
   stopCanvasPropagation: (e: React.SyntheticEvent) => void;
 }
@@ -19,12 +17,10 @@ interface MissionsDrawerProps {
 export function MissionsDrawer({
   region,
   openContracts,
-  canAskToday,
-  loadingDilemma,
   onFocusVacantPlot,
   onFocusParcel,
   onCompleteContract,
-  onOpenDirector,
+  onOpenAskTown,
   onClose,
   stopCanvasPropagation,
 }: MissionsDrawerProps) {
@@ -62,10 +58,10 @@ export function MissionsDrawer({
       {activeMissions.length === 0 ? (
         <button
           type="button"
-          onClick={() => onOpenDirector()}
+          onClick={() => onOpenAskTown()}
           className="w-full p-3 rounded-xl bg-amber-400/15 hover:bg-amber-400/25 border border-amber-300/30 text-left text-xs text-amber-100"
         >
-          No active missions right now. Ask the World Director for your next city objective.
+          No active missions right now. Open Ask My Town to inspect city priorities.
         </button>
       ) : (
         <div className="space-y-2">
@@ -116,13 +112,12 @@ export function MissionsDrawer({
       {completedMissions[0]?.followUpTopic && (
         <button
           type="button"
-          disabled={loadingDilemma || !canAskToday}
-          onClick={() => onOpenDirector(completedMissions[0].followUpTopic)}
-          className="w-full flex items-center gap-2 p-2.5 rounded-xl bg-emerald-950/70 hover:bg-emerald-900/80 border border-emerald-400/30 text-left text-[11px] text-emerald-200 disabled:opacity-40"
+          onClick={() => onOpenAskTown(completedMissions[0].followUpTopic)}
+          className="w-full flex items-center gap-2 p-2.5 rounded-xl bg-emerald-950/70 hover:bg-emerald-900/80 border border-emerald-400/30 text-left text-[11px] text-emerald-200"
         >
           <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-300" />
           <span className="line-clamp-2">
-            Next Stage: {completedMissions[0].followUpTopic}
+            Ask Next Stage: {completedMissions[0].followUpTopic}
           </span>
         </button>
       )}

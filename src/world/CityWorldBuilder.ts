@@ -6,7 +6,6 @@ import {
   analyzeRoadNetwork,
   buildRoadPathSegments,
   isAirportAnchorBlock,
-  makeRoadEdgeId,
   makeRoadNodeKey,
   ROAD_CATEGORY_SPECS,
   roadNodeToWorld,
@@ -16,9 +15,11 @@ import {
 } from "../state/roadNetwork";
 import {
   getRegionRoads,
+  validateFacilityMove,
   validateMultiParcelAirportPlacement,
   validateRoadPathConstruction,
   validateRoadRemoval,
+  validateToggleBusStop,
 } from "../state/cityStore";
 import {
   createAirportMaterialSet,
@@ -59,11 +60,61 @@ import { buildSpatialPrototype, type SpatialPrototypeResult } from "./SpatialPro
 import type { PreviewTierOption } from "./PrototypePreviewControl";
 import { buildGraphicsWorldSnapshot } from "./graphicsContract";
 import { gridCellCenter } from "./StreetNetwork";
+import {
+  createTrafficSimulation,
+  getIntersectionLightState,
+  stepTrafficSimulation,
+  syncTrafficNetworkAndFleet,
+  type TrafficSimulationState,
+  type VehicleKind,
+} from "./trafficSimulation";
+
+function computeStructuralWorldSignature(region: CityRegionState): string {
+  const roads = (region.roads ?? [])
+    .map((s) => `${s.id}:${s.category}`)
+    .sort()
+    .join("|");
+  const stops = (region.busStopSegmentIds ?? []).slice().sort().join(",");
+  const blocks = region.grid
+    .map((b) =>
+      b.unlocked || b.monumentId || b.facility !== "none"
+        ? `${b.row},${b.col},${b.unlocked ? 1 : 0},${b.facility},${b.facilityLevel ?? 1},${b.monumentId ?? ""},${b.hasSolarRoof ? 1 : 0},${b.hasProtest ? 1 : 0},${b.airportFootprint ? `${b.airportFootprint.anchorRow},${b.airportFootprint.anchorCol},${b.airportFootprint.rotationQuarter}` : ""}`
+        : `${b.row},${b.col},0`
+    )
+    .join(";");
+  return [
+    region.id,
+    region.tier,
+    region.upgrades.infrastructure,
+    region.upgrades.transit,
+    region.purchasedBuses ?? 0,
+    region.factions.commons.resistance,
+    roads,
+    stops,
+    blocks,
+  ].join("#");
+}
+
+export function getCameraBoundsForTier(tier: CityTier): { panHalf: number; maxZoom: number } {
+  switch (tier) {
+    case 1:
+      return { panHalf: 84, maxZoom: 138 };
+    case 2:
+      return { panHalf: 112, maxZoom: 168 };
+    case 3:
+      return { panHalf: 140, maxZoom: 200 };
+    case 4:
+    default:
+      return { panHalf: 162, maxZoom: 230 };
+  }
+}
 
 export type WorldInteractionMode =
   | { type: "inspect" }
   | { type: "build_road"; category: RoadCategory }
   | { type: "remove_road" }
+  | { type: "toggle_bus_stop" }
+  | { type: "move_building"; fromRow: number; fromCol: number }
   | { type: "build_airport"; level: 1 | 2; rotation: 0 | 1 | 2 | 3 };
 
 export interface RoadPreviewFeedback {
@@ -74,6 +125,24 @@ export interface RoadPreviewFeedback {
   segmentCount: number;
   cost: number;
   refund: number;
+  permitted: boolean;
+  reason: string | null;
+}
+
+export interface MovePreviewFeedback {
+  fromRow: number;
+  fromCol: number;
+  toRow: number;
+  toCol: number;
+  cost: number;
+  permitted: boolean;
+  reason: string | null;
+}
+
+export interface BusStopPreviewFeedback {
+  segmentId: string;
+  action: "add" | "remove" | "blocked";
+  cost: number;
   permitted: boolean;
   reason: string | null;
 }
@@ -95,6 +164,10 @@ export interface CityWorldCallbacks {
   onBuildRoadPath?: (start: RoadNodeCoord, end: RoadNodeCoord, category: RoadCategory) => void;
   onRemoveRoadPath?: (start: RoadNodeCoord, end: RoadNodeCoord) => void;
   onHoverRoadPreview?: (preview: RoadPreviewFeedback | null) => void;
+  onToggleBusStop?: (segmentId: string) => void;
+  onHoverBusStopPreview?: (preview: BusStopPreviewFeedback | null) => void;
+  onMoveFacility?: (fromRow: number, fromCol: number, toRow: number, toCol: number) => void;
+  onHoverMovePreview?: (preview: MovePreviewFeedback | null) => void;
   onBuildAirport?: (
     anchorRow: number,
     anchorCol: number,
@@ -353,22 +426,22 @@ export function createCityWorld(
   const weatherParticles = new THREE.Points(pGeo, pMat);
   scene.add(weatherParticles);
 
-  // Surrounding rolling countryside hills framing the horizon
+  // Surrounding rolling countryside hills framing the horizon strictly outside the 12x12 city limits (±168m)
   const ridgeGeos: THREE.BufferGeometry[] = [];
   const ridgePositions: Array<[number, number, number, number]> = [
-    [-250, -310, 175, 19],
-    [-40, -330, 195, 22],
-    [175, -300, 170, 18],
-    [-310, -85, 150, 15],
-    [300, -95, 155, 15],
-    [-260, 260, 145, 13],
-    [250, 265, 150, 14],
+    [-245, -365, 165, 19],
+    [0, -375, 180, 22],
+    [235, -360, 165, 18],
+    [-400, -55, 145, 15],
+    [400, -55, 145, 15],
+    [-320, 345, 145, 13],
+    [320, 345, 145, 14],
   ];
   ridgePositions.forEach(([rx, rz, rr, rh]) => {
     const rGeo = new THREE.CylinderGeometry(rr * 0.45, rr, rh, 24, 1, false);
     ridgeGeos.push(rGeo);
     const ridge = new THREE.Mesh(rGeo, mats.outskirtsSoil);
-    ridge.scale.set(1.35, 1, 0.52);
+    ridge.scale.set(1.05, 1, 0.52);
     ridge.position.set(rx, rh / 2 - 0.4, rz);
     ridge.receiveShadow = true;
     scene.add(ridge);
@@ -495,6 +568,8 @@ export function createCityWorld(
   let roadDraftStart: RoadNodeCoord | null = null;
   let roadHoverNode: RoadNodeCoord | null = null;
   let airportHoverCell: { row: number; col: number } | null = null;
+  let moveHoverCell: { row: number; col: number } | null = null;
+  let busStopHoverSegId: string | null = null;
 
   const updateSelectionRingPos = () => {
     const blk = currentRegionState.grid[selectedCell.row * 12 + selectedCell.col];
@@ -518,18 +593,7 @@ export function createCityWorld(
   };
   updateSelectionRingPos();
 
-  interface TrafficActor {
-    mesh: THREE.Group;
-    axis: "x" | "z";
-    laneCoord: number;
-    dir: 1 | -1;
-    speed: number;
-    minTransitLevel: number;
-    minTier?: CityTier;
-    kind: "pickup" | "scooter" | "bus" | "tram";
-    contractActive: boolean;
-    brownoutMult: number;
-  }
+  let lastStructuralSignature: string = computeStructuralWorldSignature(initialRegion);
 
   interface PedestrianActor {
     mesh: THREE.Group;
@@ -545,7 +609,54 @@ export function createCityWorld(
     isFarLod: boolean;
   }
 
-  const trafficActors: TrafficActor[] = [];
+  let trafficSim: TrafficSimulationState = createTrafficSimulation(
+    initialRegion,
+    currentRoadAnalysis
+  );
+  const trafficMeshes = new Map<string, { mesh: THREE.Group; kind: VehicleKind }>();
+
+  // 4 phase material pairs shared across all intersection signal poles (zero per-frame allocations)
+  const signalPhaseMats = Array.from({ length: 4 }, () => ({
+    ns: new THREE.MeshStandardMaterial({
+      color: "#22C55E",
+      emissive: "#22C55E",
+      emissiveIntensity: 1.1,
+      roughness: 0.35,
+    }),
+    ew: new THREE.MeshStandardMaterial({
+      color: "#EF4444",
+      emissive: "#EF4444",
+      emissiveIntensity: 1.1,
+      roughness: 0.35,
+    }),
+  }));
+  const busStopBannerMat = new THREE.MeshStandardMaterial({
+    color: "#0EA5E9",
+    emissive: "#0369A1",
+    emissiveIntensity: 0.35,
+    roughness: 0.45,
+  });
+
+  const syncTrafficMeshes = () => {
+    const activeIds = new Set(trafficSim.vehicles.map((v) => v.id));
+    trafficMeshes.forEach((entry, id) => {
+      if (!activeIds.has(id)) {
+        scene.remove(entry.mesh);
+        disposeObjectGeometries(entry.mesh);
+        trafficMeshes.delete(id);
+      }
+    });
+    for (const v of trafficSim.vehicles) {
+      if (!trafficMeshes.has(v.id)) {
+        const mesh = buildVehicle(mats, v.kind);
+        mesh.position.set(v.x, 0.1, v.z);
+        mesh.rotation.y = v.yaw;
+        scene.add(mesh);
+        trafficMeshes.set(v.id, { mesh, kind: v.kind });
+      }
+    }
+  };
+
   const pedestrianActors: PedestrianActor[] = [];
   const pedestrianPaths = buildValidatedPedestrianPaths();
 
@@ -581,21 +692,6 @@ export function createCityWorld(
   let lastTreeLodCamX = Number.NaN;
   let lastTreeLodCamZ = Number.NaN;
 
-  const syncTrafficContractCache = () => {
-    for (let i = 0; i < trafficActors.length; i++) {
-      const actor = trafficActors[i];
-      const match = graphicsSnapshot.vehicles.find(
-        (v) =>
-          v.vehicleType === actor.kind &&
-          v.route.axis === actor.axis &&
-          Math.abs(v.route.laneCoord - actor.laneCoord) < 0.01 &&
-          v.route.direction === actor.dir
-      );
-      actor.contractActive = Boolean(match);
-      actor.brownoutMult = match?.operationalState === "paused_brownout" ? 0.25 : 1.0;
-    }
-  };
-
   const syncActiveHitMeshes = () => {
     blockHitMeshes.length = 0;
     if (previewTierOverride !== null) {
@@ -614,9 +710,12 @@ export function createCityWorld(
     hoverRing.visible =
       !inPreviewMode && interactionMode.type === "inspect" && hoveredCell !== null;
     roadPreviewGroup.visible = !inPreviewMode && interactionMode.type !== "inspect";
-    trafficActors.forEach((actor) => {
-      actor.mesh.visible = !inPreviewMode && actor.contractActive;
-    });
+    for (const v of trafficSim.vehicles) {
+      const entry = trafficMeshes.get(v.id);
+      if (entry) {
+        entry.mesh.visible = !inPreviewMode && v.active;
+      }
+    }
     const targetActivePeds = Math.min(
       pedestrianActors.length,
       graphicsSnapshot.citizens.length
@@ -875,9 +974,10 @@ export function createCityWorld(
       });
     }
     if (tramV) {
-      pushBatchItem(batch.trackBeds, cx, rz, 0, 0, 0.078, 0, 1.48, 0.05, wH);
+      const yOffset = tramH ? -0.0008 : 0;
+      pushBatchItem(batch.trackBeds, cx, rz, 0, 0, 0.078 + yOffset, 0, 1.48, 0.05, wH);
       [-0.52, 0.52].forEach((offX) => {
-        pushBatchItem(batch.rails, cx, rz, 0, offX, 0.09, 0, 0.09, 0.075, wH);
+        pushBatchItem(batch.rails, cx, rz, 0, offX, 0.09 + yOffset, 0, 0.09, 0.075, wH);
       });
     }
 
@@ -1087,8 +1187,8 @@ export function createCityWorld(
       region.tier * 37;
     const rand = seededRand(seed);
 
-    // 1. Central Civic Square tucked strictly inside inner boulevard sidewalks ([-23.3, +23.3])
-    const plazaSpan = (BLOCK_SIZE - BOULEVARD_ROAD_HALF_WIDTH - 1.6) * 2; // 46.6
+    // 1. Central Civic Square tucked cleanly inside inner boulevard sidewalks ([-23.1, +23.1])
+    const plazaSpan = (BLOCK_SIZE - BOULEVARD_ROAD_HALF_WIDTH - 1.8) * 2; // 46.2
     const sqWalk = new THREE.Mesh(
       new THREE.BoxGeometry(plazaSpan, 0.14, plazaSpan),
       mats.sidewalkConcrete
@@ -1165,7 +1265,6 @@ export function createCityWorld(
     const halfSpanIdx = region.tier === 1 ? 3 : region.tier === 2 ? 4 : region.tier === 3 ? 5 : 6;
     const minLine = 6 - halfSpanIdx;
     const maxLine = 6 + halfSpanIdx;
-    const minCoord = (minLine - 6) * BLOCK_SIZE;
     const maxCoord = (maxLine - 6) * BLOCK_SIZE;
     const upgradeBusLanes = region.upgrades.transit >= 1;
     const upgradeTramTracks = region.upgrades.transit >= 3;
@@ -1206,28 +1305,47 @@ export function createCityWorld(
       nodeDims.set(key, { wV, wH, swV, swH });
     });
 
-    // Regional approach highway connection points on line 7 (z = +28, x = +28)
+    // Regional approach highway connection points on line 7 — dynamically anchored to outermost built line-7 road node so outer player roads never overlap
+    let westApproachLine = minLine;
+    let eastApproachLine = maxLine;
+    let northApproachLine = minLine;
+    let southApproachLine = maxLine;
+    roadAnalysis.nodes.forEach((n) => {
+      if (n.rLine === 7) {
+        if (n.cLine < westApproachLine) westApproachLine = n.cLine;
+        if (n.cLine > eastApproachLine) eastApproachLine = n.cLine;
+      }
+      if (n.cLine === 7) {
+        if (n.rLine < northApproachLine) northApproachLine = n.rLine;
+        if (n.rLine > southApproachLine) southApproachLine = n.rLine;
+      }
+    });
+    const westApproachCoord = (westApproachLine - 6) * BLOCK_SIZE;
+    const eastApproachCoord = (eastApproachLine - 6) * BLOCK_SIZE;
+    const northApproachCoord = (northApproachLine - 6) * BLOCK_SIZE;
+    const southApproachCoord = (southApproachLine - 6) * BLOCK_SIZE;
+
     const approachReach = Math.max(maxCoord, 6 * BLOCK_SIZE) + 150;
-    const hasWestApproach = roadAnalysis.nodes.has(makeRoadNodeKey(7, minLine));
-    const hasEastApproach = roadAnalysis.nodes.has(makeRoadNodeKey(7, maxLine));
-    const hasNorthApproach = roadAnalysis.nodes.has(makeRoadNodeKey(minLine, 7));
-    const hasSouthApproach = roadAnalysis.nodes.has(makeRoadNodeKey(maxLine, 7));
+    const hasWestApproach = roadAnalysis.nodes.has(makeRoadNodeKey(7, westApproachLine));
+    const hasEastApproach = roadAnalysis.nodes.has(makeRoadNodeKey(7, eastApproachLine));
+    const hasNorthApproach = roadAnalysis.nodes.has(makeRoadNodeKey(northApproachLine, 7));
+    const hasSouthApproach = roadAnalysis.nodes.has(makeRoadNodeKey(southApproachLine, 7));
 
     if (hasWestApproach) {
-      const nd = nodeDims.get(makeRoadNodeKey(7, minLine))!;
-      addRoadSpan(-approachReach, BLOCK_SIZE, minCoord - nd.wV * 0.5, BLOCK_SIZE, 5.8, 1.2, "boulevard", false, false, false, false, false, false, roadBatch);
+      const nd = nodeDims.get(makeRoadNodeKey(7, westApproachLine))!;
+      addRoadSpan(-approachReach, BLOCK_SIZE, westApproachCoord - nd.wV * 0.5, BLOCK_SIZE, 5.8, 1.2, "boulevard", false, false, false, false, false, false, roadBatch);
     }
     if (hasEastApproach) {
-      const nd = nodeDims.get(makeRoadNodeKey(7, maxLine))!;
-      addRoadSpan(maxCoord + nd.wV * 0.5, BLOCK_SIZE, approachReach, BLOCK_SIZE, 5.8, 1.2, "boulevard", false, false, false, false, false, false, roadBatch);
+      const nd = nodeDims.get(makeRoadNodeKey(7, eastApproachLine))!;
+      addRoadSpan(eastApproachCoord + nd.wV * 0.5, BLOCK_SIZE, approachReach, BLOCK_SIZE, 5.8, 1.2, "boulevard", false, false, false, false, false, false, roadBatch);
     }
     if (hasNorthApproach) {
-      const nd = nodeDims.get(makeRoadNodeKey(minLine, 7))!;
-      addRoadSpan(BLOCK_SIZE, -approachReach, BLOCK_SIZE, minCoord - nd.wH * 0.5, 5.8, 1.2, "boulevard", false, false, false, false, false, false, roadBatch);
+      const nd = nodeDims.get(makeRoadNodeKey(northApproachLine, 7))!;
+      addRoadSpan(BLOCK_SIZE, -approachReach, BLOCK_SIZE, northApproachCoord - nd.wH * 0.5, 5.8, 1.2, "boulevard", false, false, false, false, false, false, roadBatch);
     }
     if (hasSouthApproach) {
-      const nd = nodeDims.get(makeRoadNodeKey(maxLine, 7))!;
-      addRoadSpan(BLOCK_SIZE, maxCoord + nd.wH * 0.5, BLOCK_SIZE, approachReach, 5.8, 1.2, "boulevard", false, false, false, false, false, false, roadBatch);
+      const nd = nodeDims.get(makeRoadNodeKey(southApproachLine, 7))!;
+      addRoadSpan(BLOCK_SIZE, southApproachCoord + nd.wH * 0.5, BLOCK_SIZE, approachReach, 5.8, 1.2, "boulevard", false, false, false, false, false, false, roadBatch);
     }
 
     // All built road spans
@@ -1435,6 +1553,48 @@ export function createCityWorld(
     flushBatch(roadBatch.drains, unitBox, mats.ironDark, false);
     flushBatch(roadBatch.manholes, unitCyl, mats.ironDark, false);
     flushBatch(roadBatch.disconnectedMarkers, unitBox, mats.protestCrimson, false);
+
+    // 2b. Compact 3D intersection traffic signal posts & bus stop signs
+    const poleGeo = getSharedCylinderGeo(0.08, 0.1, 3.2, 6);
+    const housingGeo = getSharedBoxGeo(0.36, 0.56, 0.36);
+    const bulbGeo = getSharedBoxGeo(0.24, 0.22, 0.42);
+    trafficSim.graph.signalNodes.forEach((sigNode) => {
+      const phaseIdx = (((sigNode.rLine * 3 + sigNode.cLine * 5) % 4) + 4) % 4;
+      const pMats = signalPhaseMats[phaseIdx];
+      const dims = nodeDims.get(sigNode.nodeKey);
+      const offsetX = (dims ? dims.wV * 0.5 : 2.6) + 0.45;
+      const offsetZ = (dims ? dims.wH * 0.5 : 2.6) + 0.45;
+
+      const pole = makeSharedMesh(poleGeo, mats.ironDark, false, false);
+      pole.position.set(sigNode.x + offsetX, 1.65, sigNode.z + offsetZ);
+      townGroup.add(pole);
+
+      const head = makeSharedMesh(housingGeo, mats.charcoalTrim, false, false);
+      head.position.set(sigNode.x + offsetX, 3.1, sigNode.z + offsetZ);
+      townGroup.add(head);
+
+      const nsBulb = makeSharedMesh(bulbGeo, pMats.ns, false, false);
+      nsBulb.position.set(sigNode.x + offsetX, 3.1, sigNode.z + offsetZ);
+      townGroup.add(nsBulb);
+
+      const ewBulb = makeSharedMesh(bulbGeo, pMats.ew, false, false);
+      ewBulb.rotation.y = Math.PI / 2;
+      ewBulb.position.set(sigNode.x + offsetX, 3.1, sigNode.z + offsetZ);
+      townGroup.add(ewBulb);
+    });
+
+    const stopSignPostGeo = getSharedCylinderGeo(0.06, 0.08, 2.3, 6);
+    const stopSignBoardGeo = getSharedBoxGeo(0.55, 0.45, 0.14);
+    for (const stop of trafficSim.graph.busStops) {
+      const post = makeSharedMesh(stopSignPostGeo, mats.metalSteel, false, false);
+      post.position.set(stop.curbX, 1.2, stop.curbZ);
+      townGroup.add(post);
+
+      const sign = makeSharedMesh(stopSignBoardGeo, busStopBannerMat, false, false);
+      sign.position.set(stop.curbX, 2.35, stop.curbZ);
+      sign.rotation.y = stop.yaw;
+      townGroup.add(sign);
+    }
 
     // 3. Project ALL 144 parcels + conditional Zoning Overlay (shared geometries!)
     const padSize = parcelPadSize;
@@ -1836,10 +1996,10 @@ export function createCityWorld(
       if (!clear) return false;
 
       // Check 4 outer approach highways if connected
-      if (hasWestApproach && Math.abs(wz - BLOCK_SIZE) < 4.7 + extraMargin && wx < minCoord) return false;
-      if (hasEastApproach && Math.abs(wz - BLOCK_SIZE) < 4.7 + extraMargin && wx > maxCoord) return false;
-      if (hasNorthApproach && Math.abs(wx - BLOCK_SIZE) < 4.7 + extraMargin && wz < minCoord) return false;
-      if (hasSouthApproach && Math.abs(wx - BLOCK_SIZE) < 4.7 + extraMargin && wz > maxCoord) return false;
+      if (hasWestApproach && Math.abs(wz - BLOCK_SIZE) < 4.7 + extraMargin && wx < westApproachCoord) return false;
+      if (hasEastApproach && Math.abs(wz - BLOCK_SIZE) < 4.7 + extraMargin && wx > eastApproachCoord) return false;
+      if (hasNorthApproach && Math.abs(wx - BLOCK_SIZE) < 4.7 + extraMargin && wz < northApproachCoord) return false;
+      if (hasSouthApproach && Math.abs(wx - BLOCK_SIZE) < 4.7 + extraMargin && wz > southApproachCoord) return false;
 
       return true;
     };
@@ -2209,52 +2369,7 @@ export function createCityWorld(
   let cameraFocusTarget: { x: number; z: number } | null = null;
 
   const spawnActors = () => {
-    const laneOffset = BLOCK_SIZE; // +/- 28 civic boulevards
-    const collectorOffset = BLOCK_SIZE * 2; // +/- 56 collector avenues
-    const configs: Array<{
-      kind: "pickup" | "scooter" | "bus" | "tram";
-      axis: "x" | "z";
-      laneCoord: number;
-      dir: 1 | -1;
-      speed: number;
-      minTransitLevel: number;
-      minTier?: CityTier;
-      startPos: number;
-    }> = [
-      { kind: "pickup", axis: "x", laneCoord: laneOffset + 1.45, dir: 1, speed: 12, minTransitLevel: 0, startPos: -40 },
-      { kind: "pickup", axis: "z", laneCoord: laneOffset - 1.45, dir: -1, speed: 11, minTransitLevel: 0, startPos: 45 },
-      { kind: "scooter", axis: "x", laneCoord: -laneOffset - 1.35, dir: -1, speed: 15, minTransitLevel: 0, startPos: 28 },
-      { kind: "pickup", axis: "z", laneCoord: -laneOffset + 1.45, dir: 1, speed: 12.5, minTransitLevel: 0, startPos: -22 },
-      { kind: "bus", axis: "x", laneCoord: laneOffset - 1.5, dir: -1, speed: 14, minTransitLevel: 1, startPos: 65 },
-      { kind: "bus", axis: "z", laneCoord: laneOffset + 1.5, dir: 1, speed: 13.5, minTransitLevel: 2, startPos: -50 },
-      { kind: "bus", axis: "x", laneCoord: -collectorOffset + 1.15, dir: 1, speed: 13, minTransitLevel: 2, minTier: 2, startPos: -30 },
-      { kind: "tram", axis: "z", laneCoord: -laneOffset, dir: 1, speed: 16, minTransitLevel: 3, startPos: -55 },
-      { kind: "tram", axis: "x", laneCoord: laneOffset, dir: -1, speed: 16.5, minTransitLevel: 4, startPos: 42 },
-    ];
-
-    configs.forEach((cfg) => {
-      const mesh = buildVehicle(mats, cfg.kind);
-      if (cfg.axis === "x") {
-        mesh.position.set(cfg.startPos, 0.1, cfg.laneCoord);
-        mesh.rotation.y = cfg.dir > 0 ? Math.PI / 2 : -Math.PI / 2;
-      } else {
-        mesh.position.set(cfg.laneCoord, 0.1, cfg.startPos);
-        mesh.rotation.y = cfg.dir > 0 ? 0 : Math.PI;
-      }
-      scene.add(mesh);
-      trafficActors.push({
-        mesh,
-        axis: cfg.axis,
-        laneCoord: cfg.laneCoord,
-        dir: cfg.dir,
-        speed: cfg.speed,
-        minTransitLevel: cfg.minTransitLevel,
-        minTier: cfg.minTier,
-        kind: cfg.kind,
-        contractActive: true,
-        brownoutMult: 1.0,
-      });
-    });
+    syncTrafficMeshes();
 
     for (let i = 0; i < 18; i++) {
       const ped = buildPedestrian(mats, 500 + i * 31);
@@ -2284,7 +2399,6 @@ export function createCityWorld(
   };
   const aviationSystem = createAviationSystem(scene, airMats);
   spawnActors();
-  syncTrafficContractCache();
 
   applyEnvironmentAtmosphere(initialRegion);
   rebuildTown(initialRegion);
@@ -2334,7 +2448,7 @@ export function createCityWorld(
   const pointer = new THREE.Vector2();
   const roadGroundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.1);
   const _planeHit = new THREE.Vector3();
-  const halfLimit = worldSpan / 2 - 14;
+  const getActiveCameraBounds = () => getCameraBoundsForTier(currentRegionState.tier);
 
   const updateRoadPreviewVisuals = () => {
     for (let i = 0; i < previewPool.length; i++) {
@@ -2347,8 +2461,107 @@ export function createCityWorld(
       roadAnchorMesh.visible = false;
       callbacks.onHoverRoadPreview?.(null);
       callbacks.onHoverAirportPreview?.(null);
+      callbacks.onHoverMovePreview?.(null);
+      callbacks.onHoverBusStopPreview?.(null);
       return;
     }
+
+    if (interactionMode.type === "move_building") {
+      roadCursorMesh.visible = false;
+      roadAnchorMesh.visible = false;
+      callbacks.onHoverRoadPreview?.(null);
+      callbacks.onHoverAirportPreview?.(null);
+      callbacks.onHoverBusStopPreview?.(null);
+
+      // Highlight origin block in amber
+      const originPos = gridCellCenter(interactionMode.fromRow, interactionMode.fromCol, BLOCK_SIZE);
+      const originMesh = previewPool[0];
+      originMesh.material = previewRemoveMat;
+      originMesh.position.set(originPos.x, 0.24, originPos.z);
+      originMesh.scale.set(BLOCK_SIZE - 4.4, 0.24, BLOCK_SIZE - 4.4);
+      originMesh.visible = true;
+
+      if (!moveHoverCell) {
+        callbacks.onHoverMovePreview?.(null);
+        return;
+      }
+
+      const moveVal = validateFacilityMove(
+        currentRegionState,
+        interactionMode.fromRow,
+        interactionMode.fromCol,
+        moveHoverCell.row,
+        moveHoverCell.col
+      );
+      const targetPos = gridCellCenter(moveHoverCell.row, moveHoverCell.col, BLOCK_SIZE);
+      const targetMesh = previewPool[1];
+      targetMesh.material = moveVal.permitted ? previewValidMat : previewInvalidMat;
+      targetMesh.position.set(targetPos.x, 0.26, targetPos.z);
+      targetMesh.scale.set(BLOCK_SIZE - 4.4, 0.26, BLOCK_SIZE - 4.4);
+      targetMesh.visible = true;
+
+      callbacks.onHoverMovePreview?.({
+        fromRow: interactionMode.fromRow,
+        fromCol: interactionMode.fromCol,
+        toRow: moveHoverCell.row,
+        toCol: moveHoverCell.col,
+        cost: moveVal.cost,
+        permitted: moveVal.permitted,
+        reason: moveVal.reason,
+      });
+      return;
+    }
+
+    if (interactionMode.type === "toggle_bus_stop") {
+      roadCursorMesh.visible = false;
+      roadAnchorMesh.visible = false;
+      callbacks.onHoverRoadPreview?.(null);
+      callbacks.onHoverAirportPreview?.(null);
+      callbacks.onHoverMovePreview?.(null);
+
+      if (!busStopHoverSegId) {
+        callbacks.onHoverBusStopPreview?.(null);
+        return;
+      }
+
+      const stopVal = validateToggleBusStop(currentRegionState, busStopHoverSegId);
+      const seg = currentRoadAnalysis.segmentsById.get(busStopHoverSegId);
+      if (seg) {
+        const mesh = previewPool[0];
+        mesh.material =
+          stopVal.permitted && stopVal.action === "remove"
+            ? previewRemoveMat
+            : stopVal.permitted
+              ? previewValidMat
+              : previewInvalidMat;
+        const spec = ROAD_CATEGORY_SPECS[seg.category];
+        const wTotal = spec.width + spec.sidewalkWidth * 1.4;
+        if (seg.orientation === "h") {
+          const pA = roadNodeToWorld(seg.line, seg.pos);
+          const pB = roadNodeToWorld(seg.line, seg.pos + 1);
+          mesh.position.set((pA.x + pB.x) * 0.5, 0.26, pA.z);
+          mesh.scale.set(BLOCK_SIZE * 0.55, 0.22, wTotal);
+        } else {
+          const pA = roadNodeToWorld(seg.pos, seg.line);
+          const pB = roadNodeToWorld(seg.pos + 1, seg.line);
+          mesh.position.set(pA.x, 0.26, (pA.z + pB.z) * 0.5);
+          mesh.scale.set(wTotal, 0.22, BLOCK_SIZE * 0.55);
+        }
+        mesh.visible = true;
+      }
+
+      callbacks.onHoverBusStopPreview?.({
+        segmentId: busStopHoverSegId,
+        action: stopVal.action,
+        cost: stopVal.cost,
+        permitted: stopVal.permitted,
+        reason: stopVal.reason,
+      });
+      return;
+    }
+
+    callbacks.onHoverMovePreview?.(null);
+    callbacks.onHoverBusStopPreview?.(null);
 
     if (interactionMode.type === "build_airport") {
       roadCursorMesh.visible = false;
@@ -2596,6 +2809,36 @@ export function createCityWorld(
     return { row, col };
   };
 
+  const pickNearestRoadEdgeFromPointer = (clientX: number, clientY: number): string | null => {
+    updatePointerNdc(clientX, clientY);
+    raycaster.setFromCamera(pointer, camera);
+    const hit = raycaster.ray.intersectPlane(roadGroundPlane, _planeHit);
+    if (!hit) return null;
+    let bestId: string | null = null;
+    let bestDist = 8.5;
+    currentRoadAnalysis.segmentsById.forEach((seg) => {
+      let mx = 0;
+      let mz = 0;
+      if (seg.orientation === "h") {
+        const pA = roadNodeToWorld(seg.line, seg.pos);
+        const pB = roadNodeToWorld(seg.line, seg.pos + 1);
+        mx = (pA.x + pB.x) * 0.5;
+        mz = pA.z;
+      } else {
+        const pA = roadNodeToWorld(seg.pos, seg.line);
+        const pB = roadNodeToWorld(seg.pos + 1, seg.line);
+        mx = pA.x;
+        mz = (pA.z + pB.z) * 0.5;
+      }
+      const d = Math.hypot(hit.x - mx, hit.z - mz);
+      if (d < bestDist) {
+        bestDist = d;
+        bestId = seg.id;
+      }
+    });
+    return bestId;
+  };
+
   const onContextMenu = (e: MouseEvent) => {
     if (interactionMode.type !== "inspect" && roadDraftStart) {
       e.preventDefault();
@@ -2618,6 +2861,7 @@ export function createCityWorld(
   };
 
   const onPointerMove = (e: PointerEvent) => {
+    const { panHalf } = getActiveCameraBounds();
     if (startedOnCanvas && pointerDownPos && lastDragPos) {
       const totalMoved = Math.hypot(e.clientX - pointerDownPos.x, e.clientY - pointerDownPos.y);
       if (totalMoved > 6) {
@@ -2628,13 +2872,13 @@ export function createCityWorld(
         const panScale = zoomDistance * 0.0022;
         inspector.position.x = THREE.MathUtils.clamp(
           inspector.position.x - (dx + dy) * panScale * 0.72,
-          -halfLimit,
-          halfLimit
+          -panHalf,
+          panHalf
         );
         inspector.position.z = THREE.MathUtils.clamp(
           inspector.position.z + (dx - dy) * panScale * 0.72,
-          -halfLimit,
-          halfLimit
+          -panHalf,
+          panHalf
         );
         lastDragPos = { x: e.clientX, y: e.clientY };
         renderer.domElement.style.cursor = "grabbing";
@@ -2647,21 +2891,49 @@ export function createCityWorld(
         hoveredCell !== null ||
         hoverRing.visible ||
         roadHoverNode !== null ||
-        airportHoverCell !== null
+        airportHoverCell !== null ||
+        moveHoverCell !== null ||
+        busStopHoverSegId !== null
       ) {
         hoveredCell = null;
         hoverRing.visible = false;
         roadHoverNode = null;
         airportHoverCell = null;
+        moveHoverCell = null;
+        busStopHoverSegId = null;
         updateRoadPreviewVisuals();
         renderer.domElement.style.cursor = "default";
       }
       return;
     }
 
+    if (interactionMode.type === "move_building" && previewTierOverride === null) {
+      moveHoverCell = pickParcelFromPointer(e.clientX, e.clientY);
+      airportHoverCell = null;
+      roadHoverNode = null;
+      busStopHoverSegId = null;
+      hoverRing.visible = false;
+      updateRoadPreviewVisuals();
+      renderer.domElement.style.cursor = "pointer";
+      return;
+    }
+
+    if (interactionMode.type === "toggle_bus_stop" && previewTierOverride === null) {
+      busStopHoverSegId = pickNearestRoadEdgeFromPointer(e.clientX, e.clientY);
+      airportHoverCell = null;
+      roadHoverNode = null;
+      moveHoverCell = null;
+      hoverRing.visible = false;
+      updateRoadPreviewVisuals();
+      renderer.domElement.style.cursor = "crosshair";
+      return;
+    }
+
     if (interactionMode.type === "build_airport" && previewTierOverride === null) {
       airportHoverCell = pickParcelFromPointer(e.clientX, e.clientY);
       roadHoverNode = null;
+      moveHoverCell = null;
+      busStopHoverSegId = null;
       hoverRing.visible = false;
       updateRoadPreviewVisuals();
       renderer.domElement.style.cursor = "crosshair";
@@ -2672,6 +2944,8 @@ export function createCityWorld(
       const node = pickRoadNodeFromPointer(e.clientX, e.clientY);
       roadHoverNode = node;
       airportHoverCell = null;
+      moveHoverCell = null;
+      busStopHoverSegId = null;
       hoverRing.visible = false;
       updateRoadPreviewVisuals();
       renderer.domElement.style.cursor = "crosshair";
@@ -2707,6 +2981,24 @@ export function createCityWorld(
     resetPointerState();
 
     if (wasDrag || !wasCanvasOrigin || e.target !== renderer.domElement || e.button !== 0) {
+      return;
+    }
+
+    if (interactionMode.type === "move_building" && previewTierOverride === null) {
+      const cell = pickParcelFromPointer(e.clientX, e.clientY);
+      if (!cell) return;
+      moveHoverCell = cell;
+      callbacks.onMoveFacility?.(interactionMode.fromRow, interactionMode.fromCol, cell.row, cell.col);
+      updateRoadPreviewVisuals();
+      return;
+    }
+
+    if (interactionMode.type === "toggle_bus_stop" && previewTierOverride === null) {
+      const segId = pickNearestRoadEdgeFromPointer(e.clientX, e.clientY);
+      if (!segId) return;
+      busStopHoverSegId = segId;
+      callbacks.onToggleBusStop?.(segId);
+      updateRoadPreviewVisuals();
       return;
     }
 
@@ -2776,7 +3068,8 @@ export function createCityWorld(
 
   const onWheel = (e: WheelEvent) => {
     e.preventDefault();
-    zoomDistance = Math.max(28, Math.min(230, zoomDistance + e.deltaY * 0.05));
+    const { maxZoom } = getActiveCameraBounds();
+    zoomDistance = Math.max(28, Math.min(maxZoom, zoomDistance + e.deltaY * 0.05));
   };
   renderer.domElement.addEventListener("wheel", onWheel, { passive: false });
 
@@ -2796,6 +3089,7 @@ export function createCityWorld(
     rafId = requestAnimationFrame(animate);
     const dt = Math.min((now - lastNow) / 1000, 0.05);
     lastNow = now;
+    const { panHalf } = getActiveCameraBounds();
 
     let ix = extMove.dx;
     let iz = extMove.dz;
@@ -2812,13 +3106,13 @@ export function createCityWorld(
       const nz = iz / mag;
       inspector.position.x = THREE.MathUtils.clamp(
         inspector.position.x + nx * speed * dt,
-        -halfLimit,
-        halfLimit
+        -panHalf,
+        panHalf
       );
       inspector.position.z = THREE.MathUtils.clamp(
         inspector.position.z + nz * speed * dt,
-        -halfLimit,
-        halfLimit
+        -panHalf,
+        panHalf
       );
     } else if (cameraFocusTarget) {
       inspector.position.x = THREE.MathUtils.damp(
@@ -2866,57 +3160,39 @@ export function createCityWorld(
       posAttr.needsUpdate = true;
     }
 
-    const protestSlowdown =
-      currentRegionState.factions.commons.resistance === "plaza_protest" ? 0.55 : 1.0;
-    const weatherSlowdown =
-      w === "storm" || w === "flooding" ? 0.5 : w === "rain" ? 0.78 : 1.0;
-    const transitReliabilityScale =
-      0.65 + 0.35 * ((currentRegionState.transit?.reliability ?? 50) / 100);
-    const roadExtent = BLOCK_SIZE * getHalfSpanIdxForTier(currentRegionState.tier);
-
     const inPreview = previewTierOverride !== null;
-    for (let i = 0; i < trafficActors.length; i++) {
-      const actor = trafficActors[i];
-      let active = !inPreview && actor.contractActive;
-      let onRoadNow = false;
-      if (active) {
-        const lineIdx = Math.max(0, Math.min(12, Math.round(actor.laneCoord / BLOCK_SIZE + 6)));
-        const coordPos = actor.axis === "x" ? actor.mesh.position.x : actor.mesh.position.z;
-        const spanIdx = Math.max(0, Math.min(11, Math.floor(coordPos / BLOCK_SIZE + 6)));
-        const segId = makeRoadEdgeId(actor.axis === "x" ? "h" : "v", lineIdx, spanIdx);
-        onRoadNow = currentRoadAnalysis.connectedSegmentIds.has(segId);
-        if (!onRoadNow) {
-          // Skip gaps where roads don't exist; wrap only if corridor has at least 1 connected segment
-          let hasAnyOnLine = false;
-          for (let s = 0; s < 12; s++) {
-            const candidateId = makeRoadEdgeId(actor.axis === "x" ? "h" : "v", lineIdx, s);
-            if (currentRoadAnalysis.connectedSegmentIds.has(candidateId)) {
-              hasAnyOnLine = true;
-              break;
-            }
-          }
-          if (!hasAnyOnLine) active = false;
-        }
-      }
-      actor.mesh.visible = active && onRoadNow;
-      if (!active) continue;
+    const servicesNow = currentRegionState.services;
+    const powerDeficitNow = servicesNow
+      ? servicesNow.powerSupply < servicesNow.powerDemand
+      : false;
+    stepTrafficSimulation(trafficSim, dt, {
+      transitReliability: currentRegionState.transit?.reliability ?? 60,
+      protestActive: currentRegionState.factions.commons.resistance === "plaza_protest",
+      weather: w,
+      powerDeficit: powerDeficitNow,
+    });
 
-      const effectiveSpeed =
-        actor.speed * transitReliabilityScale * protestSlowdown * weatherSlowdown * actor.brownoutMult;
-      if (actor.axis === "x") {
-        actor.mesh.position.x += actor.dir * effectiveSpeed * dt;
-        if (actor.mesh.position.x > roadExtent) {
-          actor.mesh.position.x = -roadExtent;
-        } else if (actor.mesh.position.x < -roadExtent) {
-          actor.mesh.position.x = roadExtent;
-        }
-      } else {
-        actor.mesh.position.z += actor.dir * effectiveSpeed * dt;
-        if (actor.mesh.position.z > roadExtent) {
-          actor.mesh.position.z = -roadExtent;
-        } else if (actor.mesh.position.z < -roadExtent) {
-          actor.mesh.position.z = roadExtent;
-        }
+    // Update 4 intersection signal phases
+    for (let p = 0; p < 4; p++) {
+      const sampleNodeKey = p === 0 ? "0,0" : p === 1 ? "0,1" : p === 2 ? "0,2" : "1,0";
+      const sigState = getIntersectionLightState(sampleNodeKey, trafficSim.simTime);
+      const applyMatColor = (mat: THREE.MeshStandardMaterial, col: "green" | "yellow" | "red") => {
+        const hex = col === "green" ? "#22C55E" : col === "yellow" ? "#F59E0B" : "#EF4444";
+        mat.color.set(hex);
+        mat.emissive.set(hex);
+      };
+      applyMatColor(signalPhaseMats[p].ns, sigState.ns);
+      applyMatColor(signalPhaseMats[p].ew, sigState.ew);
+    }
+
+    for (let i = 0; i < trafficSim.vehicles.length; i++) {
+      const v = trafficSim.vehicles[i];
+      const entry = trafficMeshes.get(v.id);
+      if (!entry) continue;
+      entry.mesh.visible = !inPreview && v.active;
+      if (entry.mesh.visible) {
+        entry.mesh.position.set(v.x, 0.1, v.z);
+        entry.mesh.rotation.y = v.yaw;
       }
     }
 
@@ -2998,11 +3274,23 @@ export function createCityWorld(
     updateRegion: (nextRegion: CityRegionState) => {
       currentRegionState = nextRegion;
       graphicsSnapshot = buildGraphicsWorldSnapshot(nextRegion);
-      syncTrafficContractCache();
       applyEnvironmentAtmosphere(nextRegion);
-      rebuildTown(nextRegion);
-      updateSelectionRingPos();
-      updateRoadPreviewVisuals();
+      const { panHalf, maxZoom } = getCameraBoundsForTier(nextRegion.tier);
+      inspector.position.x = THREE.MathUtils.clamp(inspector.position.x, -panHalf, panHalf);
+      inspector.position.z = THREE.MathUtils.clamp(inspector.position.z, -panHalf, panHalf);
+      zoomDistance = Math.min(maxZoom, zoomDistance);
+      const nextSig = computeStructuralWorldSignature(nextRegion);
+      if (nextSig !== lastStructuralSignature) {
+        lastStructuralSignature = nextSig;
+        currentRoadAnalysis = analyzeRoadNetwork(nextRegion.grid, getRegionRoads(nextRegion));
+        syncTrafficNetworkAndFleet(trafficSim, nextRegion, currentRoadAnalysis);
+        syncTrafficMeshes();
+        rebuildTown(nextRegion);
+        updateSelectionRingPos();
+        updateRoadPreviewVisuals();
+      } else {
+        applyPreviewModeVisibility();
+      }
     },
     getGraphicsSnapshot: () => graphicsSnapshot,
     setSelectedBlock: (row: number, col: number) => {
@@ -3013,7 +3301,11 @@ export function createCityWorld(
       selectedCell = { row, col };
       updateSelectionRingPos();
       const { x, z } = gridCellCenter(row, col, BLOCK_SIZE);
-      cameraFocusTarget = { x, z };
+      const { panHalf } = getActiveCameraBounds();
+      cameraFocusTarget = {
+        x: THREE.MathUtils.clamp(x, -panHalf, panHalf),
+        z: THREE.MathUtils.clamp(z, -panHalf, panHalf),
+      };
     },
     setZoningOverlay: (enabled: boolean) => {
       zoningOverlayEnabled = enabled;
@@ -3023,19 +3315,24 @@ export function createCityWorld(
       interactionMode = mode;
       roadDraftStart = null;
       if (mode.type !== "build_airport") airportHoverCell = null;
+      if (mode.type !== "move_building") moveHoverCell = null;
+      if (mode.type !== "toggle_bus_stop") busStopHoverSegId = null;
       applyPreviewModeVisibility();
       updateRoadPreviewVisuals();
     },
     cancelRoadDraft: () => {
       roadDraftStart = null;
       airportHoverCell = null;
+      moveHoverCell = null;
+      busStopHoverSegId = null;
       updateRoadPreviewVisuals();
     },
     setMoveInput: (dx: number, dz: number, boost: boolean) => {
       extMove = { dx, dz, boost };
     },
     adjustZoom: (delta: number) => {
-      zoomDistance = Math.max(28, Math.min(230, zoomDistance + delta));
+      const { maxZoom } = getActiveCameraBounds();
+      zoomDistance = Math.max(28, Math.min(maxZoom, zoomDistance + delta));
     },
     setPreviewTier: (opt: PreviewTierOption) => {
       setPreviewTierInternal(opt);
@@ -3056,7 +3353,16 @@ export function createCityWorld(
       disposePrototypeInstance();
       disposeObjectGeometries(townGroup);
       disposeObjectGeometries(zoningOverlayGroup);
-      trafficActors.forEach((a) => disposeObjectGeometries(a.mesh));
+      trafficMeshes.forEach((entry) => {
+        scene.remove(entry.mesh);
+        disposeObjectGeometries(entry.mesh);
+      });
+      trafficMeshes.clear();
+      signalPhaseMats.forEach((pair) => {
+        pair.ns.dispose();
+        pair.ew.dispose();
+      });
+      busStopBannerMat.dispose();
       pedestrianActors.forEach((p) => disposeObjectGeometries(p.mesh));
       groundGeo.dispose();
       floodGeo.dispose();

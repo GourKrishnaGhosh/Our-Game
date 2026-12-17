@@ -1,42 +1,38 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Minus, Plus } from "lucide-react";
-import {
-  buildFallbackDilemma,
-  generateCouncilDilemma,
-  type DilemmaOption,
-  type GeneratedDilemma,
-} from "./ai/dilemmaEngine";
+import { AskMyTownModal } from "./components/AskMyTownModal";
+import { BottomManagementPanel } from "./components/BottomManagementPanel";
 import { ChronicleModal } from "./components/ChronicleModal";
 import { CityOverviewModal } from "./components/CityOverviewModal";
 import { CommunityRequestsModal } from "./components/CommunityRequestsModal";
 import { MissionsDrawer } from "./components/MissionsDrawer";
 import { NotificationToastContainer } from "./components/NotificationToast";
 import { ParcelDrawer } from "./components/ParcelDrawer";
-import { RoadToolbar } from "./components/RoadToolbar";
 import { TopHudBar } from "./components/TopHudBar";
-import { TownPlannerModal } from "./components/TownPlannerModal";
-import { WorldDirectorModal } from "./components/WorldDirectorModal";
+import { TutorialOverlay } from "./components/TutorialOverlay";
+import { TUTORIAL_STEPS } from "./state/tutorialSteps";
 import { deriveCityAlerts } from "./state/cityAlerts";
 import {
   claimCommunityReward,
   evaluateCommunityRequests,
 } from "./state/communityRequests";
 import { notificationStore } from "./state/notificationStore";
-import { generateTownPlanReport } from "./state/townPlanner";
 import { soundEngine } from "./world/soundEngine";
 import {
-  advanceDay,
-  appendCouncilHistory,
-  applyChronicleResolution,
+  appendTownMemoryEntry,
   attemptBuildRoadPath,
+  attemptBuyBus,
   attemptCompleteContract,
   attemptConstructAirport,
   attemptConstructFacility,
   attemptDemolishFacility,
+  attemptHireStaff,
+  attemptMoveFacility,
   attemptRemoveRoadPath,
+  attemptToggleBusStop,
   attemptUpgradeDistrict,
   attemptUpgradeFacility,
-  canAskDilemmaToday,
+  attemptUpgradeRoadBatch,
   createDefaultRealmSave,
   exportRealmSaveJson,
   FACILITY_CATALOG,
@@ -44,20 +40,25 @@ import {
   importRealmSaveJson,
   loadRealmSave,
   persistRealmSave,
-  refreshDailyQuota,
+  reconcileTownProjects,
+  tickRegionEconomySecond,
 } from "./state/cityStore";
 import type {
+  AskTownConversationItem,
   FacilityType,
-  FactionId,
   LivingRealmSave,
   QuarterId,
   RegionId,
+  TownMemoryEntry,
+  TownProject,
   UpgradeCategory,
 } from "./types/city";
 import {
   createCityWorld,
   type AirportPreviewFeedback,
+  type BusStopPreviewFeedback,
   type CityWorldController,
+  type MovePreviewFeedback,
   type RoadPreviewFeedback,
   type WorldInteractionMode,
 } from "./world/CityWorldBuilder";
@@ -86,20 +87,15 @@ function stopCanvasPropagation(e: React.SyntheticEvent) {
 
 export function App() {
   const [save, setSave] = useState<LivingRealmSave>(() => loadRealmSave());
-  const [topicInput, setTopicInput] = useState<string>(
-    "How can we improve residents' daily quality of life?"
-  );
-  const [focusAdvisor, setFocusAdvisor] = useState<FactionId | "all">("all");
-  const [loadingDilemma, setLoadingDilemma] = useState<boolean>(false);
 
   // Contextual panels: closed by default so the 3D city is the primary focus.
   const [selectedBlock, setSelectedBlock] = useState<{ row: number; col: number } | null>(null);
   const [missionsOpen, setMissionsOpen] = useState<boolean>(false);
   const [overviewOpen, setOverviewOpen] = useState<boolean>(false);
-  const [councilOpen, setCouncilOpen] = useState<boolean>(false);
+  const [askTownOpen, setAskTownOpen] = useState<boolean>(false);
+  const [askTownInitialPrompt, setAskTownInitialPrompt] = useState<string | undefined>(undefined);
   const [chronicleOpen, setChronicleOpen] = useState<boolean>(false);
   const [requestsOpen, setRequestsOpen] = useState<boolean>(false);
-  const [plannerOpen, setPlannerOpen] = useState<boolean>(false);
   const [isMuted, setIsMuted] = useState<boolean>(() => soundEngine.isMuted());
 
   const [zoningOverlay, setZoningOverlay] = useState<boolean>(false);
@@ -111,6 +107,8 @@ export function App() {
   });
   const [roadPreview, setRoadPreview] = useState<RoadPreviewFeedback | null>(null);
   const [airportPreview, setAirportPreview] = useState<AirportPreviewFeedback | null>(null);
+  const [busStopPreview, setBusStopPreview] = useState<BusStopPreviewFeedback | null>(null);
+  const [movePreview, setMovePreview] = useState<MovePreviewFeedback | null>(null);
   const [statusNote, setStatusNote] = useState<string>("");
 
   const activeRegion = save.regions[save.activeRegionId];
@@ -152,23 +150,43 @@ export function App() {
     return () => window.clearTimeout(timer);
   }, [statusNote]);
 
-  const quota = useMemo(() => refreshDailyQuota(save.quota), [save.quota]);
-  const canAskToday = canAskDilemmaToday(save);
-  const quotaLabel = save.judgeDemoMode
-    ? "∞"
-    : `${quota.questionsUsed}/${quota.maxQuestionsPerDay}`;
-
-  const [dilemma, setDilemma] = useState<GeneratedDilemma>(() =>
-    buildFallbackDilemma(topicInput, save.governor, activeRegion)
-  );
-  const [hasPendingDilemma, setHasPendingDilemma] = useState<boolean>(false);
-
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
   const worldCtrlRef = useRef<CityWorldController | null>(null);
+  const latestSaveRef = useRef<LivingRealmSave>(save);
+  const lastPersistedAtRef = useRef<number>(0);
+  const lastPersistedSecondsRef = useRef<number>(activeRegion.realTimeSeconds ?? 0);
 
   useEffect(() => {
-    persistRealmSave(save);
+    latestSaveRef.current = save;
+    const now = Date.now();
+    const regSec = save.regions[save.activeRegionId].realTimeSeconds ?? 0;
+    const secondsAdvanced = regSec !== lastPersistedSecondsRef.current;
+    // Persist immediately on user actions, or every 5 seconds during passive economy ticks
+    if (!secondsAdvanced || now - lastPersistedAtRef.current >= 5000) {
+      lastPersistedSecondsRef.current = regSec;
+      lastPersistedAtRef.current = now;
+      persistRealmSave(save);
+    }
   }, [save]);
+
+  useEffect(() => {
+    const flushSave = () => {
+      persistRealmSave(latestSaveRef.current);
+    };
+    window.addEventListener("beforeunload", flushSave);
+    return () => {
+      window.removeEventListener("beforeunload", flushSave);
+      flushSave();
+    };
+  }, []);
+
+  // Single deterministic real-time economy loop (1s ticks, cleaned up cleanly)
+  useEffect(() => {
+    const intervalId = window.setInterval(() => {
+      setSave((prev) => tickRegionEconomySecond(prev, 1));
+    }, 1000);
+    return () => window.clearInterval(intervalId);
+  }, []);
 
   useEffect(() => {
     const host = canvasHostRef.current;
@@ -252,6 +270,37 @@ export function App() {
         }
       },
       onHoverAirportPreview: setAirportPreview,
+      onToggleBusStop: (segmentId) => {
+        runAtomicTransaction(
+          (prev) => attemptToggleBusStop(prev, segmentId),
+          () => {
+            soundEngine.playUpgrade();
+            notificationStore.push({
+              type: "construction",
+              title: "Bus Stop Updated",
+              message: `Updated roadside bus stop on ${segmentId}`,
+            });
+          }
+        );
+      },
+      onHoverBusStopPreview: setBusStopPreview,
+      onMoveFacility: (fromRow, fromCol, toRow, toCol) => {
+        runAtomicTransaction(
+          (prev) => attemptMoveFacility(prev, fromRow, fromCol, toRow, toCol),
+          () => {
+            soundEngine.playBuild();
+            notificationStore.push({
+              type: "construction",
+              title: "Building Relocated",
+              message: `Moved facility from (${fromRow + 1},${fromCol + 1}) to (${toRow + 1},${toCol + 1})`,
+            });
+            setInteractionMode({ type: "inspect" });
+            setMovePreview(null);
+            setSelectedBlock({ row: toRow, col: toCol });
+          }
+        );
+      },
+      onHoverMovePreview: setMovePreview,
     });
     if (selectedBlockRef.current) {
       ctrl.setSelectedBlock(selectedBlockRef.current.row, selectedBlockRef.current.col);
@@ -290,9 +339,17 @@ export function App() {
     } else {
       setRoadPreview(null);
       setAirportPreview(null);
+      setBusStopPreview(null);
+      setMovePreview(null);
     }
     if (next.type !== "build_airport") {
       setAirportPreview(null);
+    }
+    if (next.type !== "toggle_bus_stop") {
+      setBusStopPreview(null);
+    }
+    if (next.type !== "move_building") {
+      setMovePreview(null);
     }
   }
 
@@ -319,6 +376,8 @@ export function App() {
         setInteractionMode({ type: "inspect" });
         setRoadPreview(null);
         setAirportPreview(null);
+        setBusStopPreview(null);
+        setMovePreview(null);
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -351,150 +410,218 @@ export function App() {
     [activeRegion]
   );
 
-  const townPlanReport = useMemo(
-    () => generateTownPlanReport(activeRegion),
-    [activeRegion]
-  );
+  const tutorialState = save.tutorialState ?? {
+    stepIndex: 0,
+    completed: false,
+    dismissed: false,
+    skippedSteps: [],
+  };
+  const tutorialVisible = !tutorialState.dismissed && !tutorialState.completed;
 
-  async function runDirectorQuery(
-    promptOverride?: string,
-    advisorOverride?: FactionId | "all"
-  ) {
-    const query = (promptOverride ?? topicInput).trim();
-    const targetAdv = advisorOverride ?? focusAdvisor;
-    if (!query || loadingDilemma) return;
-    if (!canAskToday) {
-      setStatusNote(
-        `Daily Director limit reached (${quota.questionsUsed}/${quota.maxQuestionsPerDay})`
-      );
-      return;
-    }
-
-    if (promptOverride) setTopicInput(promptOverride);
-    if (advisorOverride) setFocusAdvisor(advisorOverride);
-    setLoadingDilemma(true);
-    try {
-      const next = await generateCouncilDilemma(query, save.governor, activeRegion, {
-        focusAdvisor: targetAdv,
-        conversationHistory: activeRegion.councilHistory ?? [],
-      });
-      setDilemma(next);
-      setHasPendingDilemma(true);
-      setMissionsOpen(false);
-      setOverviewOpen(false);
-      setChronicleOpen(false);
-      setCouncilOpen(true);
-
-      setSave((prev) => {
-        const withHistory = appendCouncilHistory(prev, [
-          {
-            role: "governor",
-            focusAdvisor: targetAdv,
-            message: query,
-            day: prev.regions[prev.activeRegionId].dayCount,
-          },
-          {
-            role: "director",
-            focusAdvisor: targetAdv,
-            message: next.diagnosis,
-            day: prev.regions[prev.activeRegionId].dayCount,
-          },
-        ]);
-        if (withHistory.judgeDemoMode) return withHistory;
-        const freshQuota = refreshDailyQuota(withHistory.quota);
-        return {
-          ...withHistory,
-          quota: {
-            ...freshQuota,
-            questionsUsed: Math.min(
-              freshQuota.maxQuestionsPerDay,
-              freshQuota.questionsUsed + 1
-            ),
-          },
-        };
-      });
-    } finally {
-      setLoadingDilemma(false);
-    }
-  }
-
-  function handleAskCouncil(e: React.FormEvent) {
-    e.preventDefault();
-    void runDirectorQuery();
-  }
-
-  function handleResolveOption(option: DilemmaOption) {
-    if (!canAskToday && !hasPendingDilemma) return;
-
-    const monumentTarget = selectedBlock ?? { row: 4, col: 6 };
-    const monument = option.erectsMonument
-      ? {
-          id: `mon_${Date.now()}`,
-          title: option.erectsMonument.title,
-          inscription: option.erectsMonument.inscription,
-          row: monumentTarget.row,
-          col: monumentTarget.col,
-        }
-      : undefined;
-
+  function updateTutorialState(updater: (prev: NonNullable<LivingRealmSave["tutorialState"]>) => NonNullable<LivingRealmSave["tutorialState"]>) {
     setSave((prev) => {
-      const resolved = applyChronicleResolution(
-        prev,
-        {
-          question: dilemma.question,
-          chosenStance: `${option.id}: ${option.stanceLabel}`,
-          advisorPushback: option.advisorPushback,
-          consequenceSummary: option.consequenceSummary,
-          pillarDelta: option.pillarDelta,
-          factionDelta: option.factionDelta,
-          commands: option.commands,
-          erectedMonument: monument,
-        },
-        false
+      const current = prev.tutorialState ?? {
+        stepIndex: 0,
+        completed: false,
+        dismissed: false,
+        skippedSteps: [],
+      };
+      return {
+        ...prev,
+        tutorialState: updater(current),
+        lastSavedAt: Date.now(),
+      };
+    });
+  }
+
+  function handleAdoptProject(project: TownProject) {
+    setSave((prev) => {
+      const reg = prev.regions[prev.activeRegionId];
+      const existing = reg.townProjects ?? [];
+      if (existing.some((p) => p.title === project.title && p.status === "active")) {
+        return prev;
+      }
+      const nextReg = {
+        ...reg,
+        townProjects: reconcileTownProjects({
+          ...reg,
+          townProjects: [project, ...existing].slice(0, 6),
+        }),
+        townMemory: appendTownMemoryEntry(reg.townMemory, {
+          day: reg.dayCount,
+          kind: "project",
+          summary: `Adopted project: ${project.title}`,
+          detail: project.summary,
+        }),
+      };
+      return {
+        ...prev,
+        regions: { ...prev.regions, [reg.id]: nextReg },
+        lastSavedAt: Date.now(),
+      };
+    });
+    setStatusNote(`Adopted plan: ${project.title}`);
+  }
+
+  function handleAbandonProject(projectId: string) {
+    setSave((prev) => {
+      const reg = prev.regions[prev.activeRegionId];
+      const nextProjects = (reg.townProjects ?? []).map((p) =>
+        p.id === projectId ? { ...p, status: "abandoned" as const } : p
       );
-      return appendCouncilHistory(resolved, [
-        {
-          role: "governor",
-          focusAdvisor: dilemma.focusAdvisor,
-          message: `Enacted ${option.id}: ${option.stanceLabel}`,
-          day: resolved.regions[resolved.activeRegionId].dayCount,
+      return {
+        ...prev,
+        regions: {
+          ...prev.regions,
+          [reg.id]: { ...reg, townProjects: nextProjects },
         },
-      ]);
+        lastSavedAt: Date.now(),
+      };
     });
-    setStatusNote(`Applied: ${option.stanceLabel}`);
-    setCouncilOpen(false);
-    setHasPendingDilemma(false);
   }
 
-  function handleIndependentDismiss() {
-    setSave((prev) =>
-      applyChronicleResolution(
-        prev,
-        {
-          question: dilemma.question,
-          chosenStance: "Independent Governance (Declined All Proposals)",
-          advisorPushback: "All three advisors noted your refusal to adopt their templates.",
-          consequenceSummary: "Maintained current policy without accepting faction conditions.",
-          pillarDelta: { trust: 1 },
-          factionDelta: { guild: -1, commons: -1, directorate: -1 },
+  function handleRecordTownMemory(entry: Omit<TownMemoryEntry, "id" | "timestamp">) {
+    setSave((prev) => {
+      const reg = prev.regions[prev.activeRegionId];
+      return {
+        ...prev,
+        regions: {
+          ...prev.regions,
+          [reg.id]: {
+            ...reg,
+            townMemory: appendTownMemoryEntry(reg.townMemory, entry),
+          },
         },
-        false
-      )
+        lastSavedAt: Date.now(),
+      };
+    });
+    setStatusNote("Saved note to Town Memory");
+  }
+
+  function handleRecordAskHistory(item: AskTownConversationItem) {
+    setSave((prev) => {
+      const reg = prev.regions[prev.activeRegionId];
+      if (!reg) return prev;
+      const existing = reg.askTownHistory ?? [];
+      const idx = existing.findIndex((e) => e.id === item.id);
+      const updatedHistory =
+        idx >= 0
+          ? existing.map((e, i) => (i === idx ? item : e))
+          : [item, ...existing];
+      return {
+        ...prev,
+        regions: {
+          ...prev.regions,
+          [reg.id]: {
+            ...reg,
+            askTownHistory: updatedHistory.slice(0, 50),
+          },
+        },
+        lastSavedAt: Date.now(),
+      };
+    });
+  }
+
+  function handleClearAskHistory() {
+    setSave((prev) => {
+      const reg = prev.regions[prev.activeRegionId];
+      if (!reg) return prev;
+      return {
+        ...prev,
+        regions: {
+          ...prev.regions,
+          [reg.id]: {
+            ...reg,
+            askTownHistory: [],
+          },
+        },
+        lastSavedAt: Date.now(),
+      };
+    });
+  }
+
+  function openAskMyTownModal(initialPrompt?: string) {
+    setAskTownInitialPrompt(initialPrompt);
+    setMissionsOpen(false);
+    setOverviewOpen(false);
+    setChronicleOpen(false);
+    setRequestsOpen(false);
+    setAskTownOpen(true);
+  }
+
+  function handlePreviewPlacement(
+    row: number,
+    col: number,
+    facility?: Exclude<FacilityType, "none">
+  ) {
+    setInteractionMode({ type: "inspect" });
+    setSelectedBlock({ row, col });
+    if (facility) {
+      setSelectedBlueprint(facility);
+    }
+    worldCtrlRef.current?.focusBlock(row, col);
+    setStatusNote(
+      facility
+        ? `Previewing ${FACILITY_CATALOG[facility].label} at (${row + 1},${col + 1})`
+        : `Focused parcel (${row + 1},${col + 1})`
     );
-    setStatusNote("Decided independently");
-    setCouncilOpen(false);
-    setHasPendingDilemma(false);
   }
 
-  function handleAdvanceDay() {
-    setSave((prev) => advanceDay(prev));
-    soundEngine.playDayAdvance();
-    notificationStore.push({
-      type: "info",
-      title: `Dawn of Day ${activeRegion.dayCount + 1}`,
-      message: `Daily taxes collected and municipal services simulated in ${activeRegion.name}`,
-    });
-    setStatusNote(`Advanced to Day ${activeRegion.dayCount + 1}`);
+  function handleHireStaff() {
+    runAtomicTransaction(
+      (prev) => attemptHireStaff(prev),
+      () => {
+        soundEngine.playUpgrade();
+        notificationStore.push({
+          type: "success",
+          title: "Staff Hired",
+          message: "Recruited new municipal staff (+4 workers, +3 skilled)",
+        });
+      }
+    );
+  }
+
+  function handleBuyBus() {
+    runAtomicTransaction(
+      (prev) => attemptBuyBus(prev),
+      () => {
+        soundEngine.playUpgrade();
+        notificationStore.push({
+          type: "success",
+          title: "Transit Bus Added",
+          message: "Commissioned a new municipal bus onto active routes",
+        });
+      }
+    );
+  }
+
+  function handleUpgradeRoadBatch() {
+    runAtomicTransaction(
+      (prev) => attemptUpgradeRoadBatch(prev),
+      () => {
+        soundEngine.playRoadPave();
+        notificationStore.push({
+          type: "construction",
+          title: "Corridors Upgraded",
+          message: "Modernized connected street segments",
+        });
+      }
+    );
+  }
+
+  function handleUpgradeFacilityAt(row: number, col: number) {
+    setSelectedBlock({ row, col });
+    runAtomicTransaction(
+      (prev) => attemptUpgradeFacility(prev, row, col),
+      () => {
+        soundEngine.playUpgrade();
+        notificationStore.push({
+          type: "success",
+          title: "Facility Upgraded",
+          message: `Upgraded facility on parcel (${row + 1},${col + 1})`,
+        });
+      }
+    );
   }
 
   function runAtomicTransaction(
@@ -643,16 +770,8 @@ export function App() {
     if (!target || (!target.unlocked && !save.judgeDemoMode)) return;
     setSelectedBlock(null);
     setOverviewOpen(false);
+    setAskTownOpen(false);
     setSave((prev) => ({ ...prev, activeRegionId: regionId }));
-    setDilemma(
-      buildFallbackDilemma(
-        `What is the priority in ${target.name} today?`,
-        save.governor,
-        target,
-        { focusAdvisor: "all", conversationHistory: target.councilHistory ?? [] }
-      )
-    );
-    setHasPendingDilemma(false);
     setStatusNote(`Switched to ${target.name}`);
   }
 
@@ -679,14 +798,8 @@ export function App() {
         setSave(imported);
         setSelectedBlock(null);
         setOverviewOpen(false);
-        setDilemma(
-          buildFallbackDilemma(topicInput, imported.governor, nextReg, {
-            focusAdvisor: "all",
-            conversationHistory: nextReg.councilHistory ?? [],
-          })
-        );
-        setHasPendingDilemma(false);
-        setStatusNote(`Loaded ${nextReg.name} (Day ${nextReg.dayCount})`);
+        setAskTownOpen(false);
+        setStatusNote(`Loaded ${nextReg.name} (Cycle ${nextReg.dayCount})`);
       } else {
         setStatusNote("Invalid save file");
       }
@@ -703,8 +816,7 @@ export function App() {
     setSave(fresh);
     setSelectedBlock(null);
     setOverviewOpen(false);
-    setDilemma(buildFallbackDilemma(topicInput, fresh.governor, fresh.regions.sunlit_valley));
-    setHasPendingDilemma(false);
+    setAskTownOpen(false);
     setStatusNote("City reset");
   }
 
@@ -718,56 +830,51 @@ export function App() {
         <TopHudBar
           region={activeRegion}
           alerts={cityAlerts}
-          quotaLabel={quotaLabel}
           activeMissionCount={activeMissions.length}
           zoningOverlay={zoningOverlay}
           missionsOpen={missionsOpen}
           overviewOpen={overviewOpen}
           requestsOpen={requestsOpen}
-          plannerOpen={plannerOpen}
+          askTownOpen={askTownOpen}
+          tutorialVisible={tutorialVisible}
+          demoMode={Boolean(save.judgeDemoMode)}
           isMuted={isMuted}
           communityRequestsCount={communityRequests.filter((r) => !r.claimed).length}
-          cityGrade={townPlanReport.cityGrade}
           onToggleZoning={() => setZoningOverlay((v) => !v)}
-          onOpenDirector={() => {
-            setMissionsOpen(false);
-            setOverviewOpen(false);
-            setChronicleOpen(false);
-            setRequestsOpen(false);
-            setPlannerOpen(false);
-            setCouncilOpen((o) => !o);
+          onOpenAskTown={() => {
+            if (askTownOpen) {
+              setAskTownOpen(false);
+            } else {
+              openAskMyTownModal();
+            }
           }}
+          onToggleTutorial={() =>
+            updateTutorialState((cur) => ({
+              ...cur,
+              dismissed: tutorialVisible,
+              completed: tutorialVisible ? cur.completed : false,
+            }))
+          }
           onToggleMissions={() => {
-            setCouncilOpen(false);
+            setAskTownOpen(false);
             setOverviewOpen(false);
             setChronicleOpen(false);
             setRequestsOpen(false);
-            setPlannerOpen(false);
             setMissionsOpen((o) => !o);
           }}
           onToggleOverview={() => {
             setMissionsOpen(false);
-            setCouncilOpen(false);
+            setAskTownOpen(false);
             setChronicleOpen(false);
             setRequestsOpen(false);
-            setPlannerOpen(false);
             setOverviewOpen((o) => !o);
           }}
           onToggleRequests={() => {
             setMissionsOpen(false);
-            setCouncilOpen(false);
+            setAskTownOpen(false);
             setChronicleOpen(false);
             setOverviewOpen(false);
-            setPlannerOpen(false);
             setRequestsOpen((o) => !o);
-          }}
-          onTogglePlanner={() => {
-            setMissionsOpen(false);
-            setCouncilOpen(false);
-            setChronicleOpen(false);
-            setOverviewOpen(false);
-            setRequestsOpen(false);
-            setPlannerOpen((o) => !o);
           }}
           onToggleSound={() => {
             const nextMuted = soundEngine.toggleMute();
@@ -777,18 +884,15 @@ export function App() {
           onOpenChronicle={() => {
             setMissionsOpen(false);
             setOverviewOpen(false);
-            setCouncilOpen(false);
+            setAskTownOpen(false);
             setRequestsOpen(false);
-            setPlannerOpen(false);
             setChronicleOpen((o) => !o);
           }}
-          onAdvanceDay={handleAdvanceDay}
           onOpenAlertOverview={() => {
             setMissionsOpen(false);
-            setCouncilOpen(false);
+            setAskTownOpen(false);
             setChronicleOpen(false);
             setRequestsOpen(false);
-            setPlannerOpen(false);
             setOverviewOpen(true);
           }}
           stopCanvasPropagation={stopCanvasPropagation}
@@ -801,9 +905,14 @@ export function App() {
             block={inspectedBlock}
             selectedBlueprint={selectedBlueprint}
             openContracts={openContracts}
+            demoMode={Boolean(save.judgeDemoMode)}
             onSelectBlueprint={setSelectedBlueprint}
             onBuild={handleBuildFacility}
             onUpgrade={handleUpgradeFacility}
+            onStartMove={(row, col) => {
+              handleChangeInteractionMode({ type: "move_building", fromRow: row, fromCol: col });
+              setStatusNote(`Click an open connected parcel to move (${row + 1},${col + 1})`);
+            }}
             onDemolish={handleDemolishParcel}
             onCompleteContract={handleCompleteContract}
             onFocusParcel={handleFocusParcel}
@@ -830,17 +939,64 @@ export function App() {
           )
         )}
 
-        {/* Interactive Road & Airport Construction Toolbar */}
-        <RoadToolbar
+        {/* Unified Bottom Management Panel & Road/Airport Dock */}
+        <BottomManagementPanel
+          region={activeRegion}
+          inspectedBlock={inspectedBlock}
           mode={interactionMode}
-          preview={roadPreview}
+          roadPreview={roadPreview}
           airportPreview={airportPreview}
+          busStopPreview={busStopPreview}
+          movePreview={movePreview}
+          demoMode={Boolean(save.judgeDemoMode)}
           regionalAirportCost={getAirportDirectCost(activeRegion, 1)}
           internationalAirportCost={getAirportDirectCost(activeRegion, 2)}
+          onHireStaff={handleHireStaff}
+          onBuyBus={handleBuyBus}
+          onUpgradeRoadBatch={handleUpgradeRoadBatch}
+          onPurchaseUpgrade={handlePurchaseUpgrade}
+          onUpgradeFacilityAt={handleUpgradeFacilityAt}
+          onFocusParcel={handleFocusParcel}
           onChangeMode={handleChangeInteractionMode}
           onCancelDraft={() => worldCtrlRef.current?.cancelRoadDraft()}
           stopCanvasPropagation={stopCanvasPropagation}
         />
+
+        {/* Progressive Non-Blocking Tutorial Guide */}
+        {tutorialVisible && !askTownOpen && !overviewOpen && (
+          <TutorialOverlay
+            stepIndex={tutorialState.stepIndex}
+            onNext={() =>
+              updateTutorialState((cur) => ({
+                ...cur,
+                stepIndex: Math.min(TUTORIAL_STEPS.length - 1, cur.stepIndex + 1),
+              }))
+            }
+            onPrev={() =>
+              updateTutorialState((cur) => ({
+                ...cur,
+                stepIndex: Math.max(0, cur.stepIndex - 1),
+              }))
+            }
+            onSkipStep={(stepId) =>
+              updateTutorialState((cur) => ({
+                ...cur,
+                skippedSteps: cur.skippedSteps.includes(stepId)
+                  ? cur.skippedSteps
+                  : [...cur.skippedSteps, stepId],
+                stepIndex: Math.min(TUTORIAL_STEPS.length - 1, cur.stepIndex + 1),
+              }))
+            }
+            onDismiss={() =>
+              updateTutorialState((cur) => ({
+                ...cur,
+                dismissed: true,
+                completed: cur.stepIndex >= TUTORIAL_STEPS.length - 1 ? true : cur.completed,
+              }))
+            }
+            stopCanvasPropagation={stopCanvasPropagation}
+          />
+        )}
 
         {/* Quiet Bottom-Right Feedback & Camera Zoom */}
         <div
@@ -908,18 +1064,12 @@ export function App() {
           <MissionsDrawer
             region={activeRegion}
             openContracts={openContracts}
-            canAskToday={canAskToday}
-            loadingDilemma={loadingDilemma}
             onFocusVacantPlot={handleSelectVacantPlot}
             onFocusParcel={handleFocusParcel}
             onCompleteContract={handleCompleteContract}
-            onOpenDirector={(followUpTopic) => {
+            onOpenAskTown={(followUpTopic) => {
               setMissionsOpen(false);
-              if (followUpTopic) {
-                void runDirectorQuery(followUpTopic, "all");
-              } else {
-                setCouncilOpen(true);
-              }
+              openAskMyTownModal(followUpTopic);
             }}
             onClose={() => setMissionsOpen(false)}
             stopCanvasPropagation={stopCanvasPropagation}
@@ -937,6 +1087,14 @@ export function App() {
           onToggleUnlimited={() =>
             setSave((prev) => ({ ...prev, judgeDemoMode: !prev.judgeDemoMode }))
           }
+          onReplayTutorial={() =>
+            updateTutorialState(() => ({
+              stepIndex: 0,
+              completed: false,
+              dismissed: false,
+              skippedSteps: [],
+            }))
+          }
           onExportSave={handleExportSave}
           onImportFile={handleImportFile}
           onResetRealm={handleResetRealm}
@@ -945,23 +1103,25 @@ export function App() {
         />
       )}
 
-      {/* World Director Modal */}
-      {councilOpen && (
-        <WorldDirectorModal
+      {/* Ask My Town Unified Advisor Modal */}
+      {askTownOpen && (
+        <AskMyTownModal
           region={activeRegion}
-          dilemma={dilemma}
-          topicInput={topicInput}
-          focusAdvisor={focusAdvisor}
-          loadingDilemma={loadingDilemma}
-          canAskToday={canAskToday}
-          hasPendingDilemma={hasPendingDilemma}
-          onChangeTopic={setTopicInput}
-          onChangeFocusAdvisor={setFocusAdvisor}
-          onSubmitQuery={handleAskCouncil}
-          onRunQuickPrompt={(prompt) => void runDirectorQuery(prompt)}
-          onResolveOption={handleResolveOption}
-          onIndependentDismiss={handleIndependentDismiss}
-          onClose={() => setCouncilOpen(false)}
+          initialPrompt={askTownInitialPrompt}
+          demoMode={Boolean(save.judgeDemoMode)}
+          onFocusParcel={handleFocusParcel}
+          onPreviewPlacement={handlePreviewPlacement}
+          onHireStaff={handleHireStaff}
+          onBuyBus={handleBuyBus}
+          onUpgradeRoads={handleUpgradeRoadBatch}
+          onPurchaseUpgrade={handlePurchaseUpgrade}
+          onUpgradeFacilityAt={handleUpgradeFacilityAt}
+          onAdoptProject={handleAdoptProject}
+          onAbandonProject={handleAbandonProject}
+          onRecordTownMemory={handleRecordTownMemory}
+          onRecordAskHistory={handleRecordAskHistory}
+          onClearAskHistory={handleClearAskHistory}
+          onClose={() => setAskTownOpen(false)}
           stopCanvasPropagation={stopCanvasPropagation}
         />
       )}
@@ -983,17 +1143,6 @@ export function App() {
           onClaimReward={handleClaimCommunityReward}
           onFocusParcel={handleFocusParcel}
           onClose={() => setRequestsOpen(false)}
-          stopCanvasPropagation={stopCanvasPropagation}
-        />
-      )}
-
-      {/* Town Planner & Urban Diagnostics Modal */}
-      {plannerOpen && (
-        <TownPlannerModal
-          region={activeRegion}
-          onFocusParcel={handleFocusParcel}
-          onSelectBlueprint={handleSelectVacantPlot}
-          onClose={() => setPlannerOpen(false)}
           stopCanvasPropagation={stopCanvasPropagation}
         />
       )}

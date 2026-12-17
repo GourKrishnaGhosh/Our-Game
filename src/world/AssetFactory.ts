@@ -4294,11 +4294,11 @@ export function buildTownBuilding(
     sideWing.position.set(w * 0.32, wingH * 0.5 + 0.15, d * 0.1);
     fallback.add(sideWing);
 
-    addWindowBay(fallback, mats, "front", w * 0.32, wingH * 0.54 + 0.15, d * 0.48, 1.0 * scaleMult, 1.1 * scaleMult, {
+    addWindowBay(fallback, mats, "front", w * 0.32, wingH * 0.54 + 0.15, d * 0.48 + 0.015, 1.0 * scaleMult, 1.1 * scaleMult, {
       shutters: mats.sageFacade,
       warmLit: true,
     });
-    addWindowBay(fallback, mats, "right", d * 0.1, wingH * 0.54 + 0.15, w * 0.5, 0.9 * scaleMult, 1.0 * scaleMult);
+    addWindowBay(fallback, mats, "right", d * 0.1, wingH * 0.54 + 0.15, w * 0.5 + 0.015, 0.9 * scaleMult, 1.0 * scaleMult);
 
     const roofMain = new THREE.Group();
     addPitchedRoof(roofMain, w * 0.72, d, 1.45 * scaleMult, h + 0.15, mats.brickTerracotta, mats.limestoneLight);
@@ -4466,8 +4466,8 @@ export function buildTownBuilding(
     plinth.position.y = 0.16;
     fallback.add(plinth);
 
-    // Rusticated limestone ground floor arcade
-    const groundArcade = new THREE.Mesh(new THREE.BoxGeometry(w + 0.12, gH, d + 0.12), mats.limestoneLight);
+    // Rusticated limestone ground floor arcade (inset slightly so ground trims & doors stay proud without clipping)
+    const groundArcade = new THREE.Mesh(new THREE.BoxGeometry(w + 0.06, gH, d + 0.06), mats.limestoneLight);
     groundArcade.position.y = gH * 0.5 + 0.22;
     fallback.add(groundArcade);
 
@@ -4476,11 +4476,11 @@ export function buildTownBuilding(
     fallback.add(upperTower);
 
     // Projecting front vertical brick-and-stone bay
-    const centerBay = new THREE.Mesh(new THREE.BoxGeometry(w * 0.34, totalH - 0.4, 0.72 * scaleMult), mats.brickWarm);
-    centerBay.position.set(0, totalH * 0.5 + 0.15, d * 0.5 + 0.24 * scaleMult);
+    const centerBay = new THREE.Mesh(new THREE.BoxGeometry(w * 0.34, totalH - 0.4, 0.68 * scaleMult), mats.brickWarm);
+    centerBay.position.set(0, totalH * 0.5 + 0.15, d * 0.5 + 0.2 * scaleMult);
     fallback.add(centerBay);
 
-    addFacadeTrim(fallback, w, d, totalH, mats, false, floors);
+    addFacadeTrim(fallback, w + 0.08, d + 0.08, totalH, mats, false, floors);
 
     for (let f = 1; f < floors - 1; f++) {
       [-w * 0.29, w * 0.29].forEach((bx) => {
@@ -4514,9 +4514,9 @@ export function buildTownBuilding(
     mainHall.position.set(0, h * 0.5 + 0.35, -d * 0.04);
     fallback.add(mainHall);
 
-    // Tall glazed flanking wings
+    // Tall glazed flanking wings (distinct depth to eliminate coplanar front/back Z-fighting with mainHall)
     [-w * 0.34, w * 0.34].forEach((wx) => {
-      const glassWing = new THREE.Mesh(new THREE.BoxGeometry(w * 0.24, h * 0.72, d * 0.88), mats.glassTower);
+      const glassWing = new THREE.Mesh(new THREE.BoxGeometry(w * 0.24, h * 0.72, d * 0.89), mats.glassTower);
       glassWing.position.set(wx, h * 0.5 + 0.35, -d * 0.04);
       fallback.add(glassWing);
     });
@@ -5120,20 +5120,20 @@ export function buildFacilityBuilding(
         const hallFloor = new THREE.Mesh(getSharedBoxGeo(13.6, 0.24, 6.8), mats.architecturalConcrete);
         hallFloor.position.set(-0.6, 0.22, -3.3);
         g.add(hallFloor);
-        const hall = new THREE.Mesh(getSharedBoxGeo(13.6, 4.2, 4.9), mats.architecturalConcrete);
-        hall.position.set(-0.6, 2.24, -4.25);
+        const hall = new THREE.Mesh(getSharedBoxGeo(13.56, 4.2, 4.9), mats.architecturalConcrete);
+        hall.position.set(-0.58, 2.24, -4.25);
         g.add(hall);
-        const brickWing = new THREE.Mesh(getSharedBoxGeo(4.2, 4.45, 7.05), mats.brickWarm);
+        const brickWing = new THREE.Mesh(getSharedBoxGeo(4.24, 4.45, 7.05), mats.brickWarm);
         brickWing.position.set(-5.3, 2.36, -3.3);
         g.add(brickWing);
         const eastPier = new THREE.Mesh(getSharedBoxGeo(0.7, 4.2, 1.9), mats.architecturalConcrete);
-        eastPier.position.set(5.85, 2.24, -0.85);
+        eastPier.position.set(5.87, 2.24, -0.85);
         g.add(eastPier);
         const fasciaHeader = new THREE.Mesh(getSharedBoxGeo(9.4, 1.15, 2.1), mats.architecturalConcrete);
-        fasciaHeader.position.set(1.5, 3.75, -0.9);
+        fasciaHeader.position.set(1.5, 3.76, -0.9);
         g.add(fasciaHeader);
         const roofCoping = new THREE.Mesh(getSharedBoxGeo(13.9, 0.28, 7.1), mats.slateRoof);
-        roofCoping.position.set(-0.6, 4.48, -3.3);
+        roofCoping.position.set(-0.6, 4.5, -3.3);
         g.add(roofCoping);
 
         // Raised illuminated fascia tower
@@ -5276,19 +5276,19 @@ export function buildFacilityBuilding(
         const salesFloor = new THREE.Mesh(getSharedBoxGeo(hallW, 0.24, hallD), mats.architecturalConcrete);
         salesFloor.position.set(hallCenterX, 0.24, hallCenterZ);
         g.add(salesFloor);
-        const backWall = new THREE.Mesh(getSharedBoxGeo(hallW, hallH, 0.55), mats.architecturalConcrete);
+        const backWall = new THREE.Mesh(getSharedBoxGeo(hallW - 0.12, hallH, 0.55), mats.architecturalConcrete);
         backWall.position.set(hallCenterX, 0.24 + hallH * 0.5, hallCenterZ - hallD * 0.5 + 0.27);
         g.add(backWall);
-        const westWall = new THREE.Mesh(getSharedBoxGeo(0.55, hallH, hallD), mats.brickWarm);
+        const westWall = new THREE.Mesh(getSharedBoxGeo(0.55, hallH, hallD + 0.04), mats.brickWarm);
         westWall.position.set(hallCenterX - hallW * 0.5 + 0.27, 0.24 + hallH * 0.5, hallCenterZ);
         g.add(westWall);
-        const eastWall = new THREE.Mesh(getSharedBoxGeo(0.55, hallH, hallD), mats.brickWarm);
+        const eastWall = new THREE.Mesh(getSharedBoxGeo(0.55, hallH, hallD + 0.04), mats.brickWarm);
         eastWall.position.set(hallCenterX + hallW * 0.5 - 0.27, 0.24 + hallH * 0.5, hallCenterZ);
         g.add(eastWall);
 
         // Dark interior backdrop wall behind the display floor + glowing ceiling light coves
         const interiorCore = new THREE.Mesh(getSharedBoxGeo(hallW - 1.4, hallH - 0.5, hallD - 2.6), mats.charcoalTrim);
-        interiorCore.position.set(hallCenterX, 0.24 + (hallH - 0.5) * 0.5, hallCenterZ - 0.95);
+        interiorCore.position.set(hallCenterX, 0.36 + (hallH - 0.5) * 0.5, hallCenterZ - 0.95);
         g.add(interiorCore);
 
         // Visible interior shelves, produce islands, checkout counters & warm ceiling light strips
@@ -5694,11 +5694,11 @@ export function buildFacilityBuilding(
 
       if (facilityLevel >= 2) {
         const eastWing = new THREE.Mesh(new THREE.BoxGeometry(4.2, 5.4, 8.2), mats.clinicWhite);
-        eastWing.position.set(6.2, 2.8, -1.6);
+        eastWing.position.set(6.35, 2.8, -1.6);
         g.add(eastWing);
         [2.2, 4.0].forEach((gy) => {
-          const glassStripe = new THREE.Mesh(new THREE.BoxGeometry(4.36, 0.72, 6.2), mats.glassWindow);
-          glassStripe.position.set(6.2, gy, -1.6);
+          const glassStripe = new THREE.Mesh(new THREE.BoxGeometry(4.32, 0.72, 6.2), mats.glassWindow);
+          glassStripe.position.set(6.42, gy, -1.6);
           g.add(glassStripe);
         });
       }
@@ -5937,7 +5937,7 @@ export function buildFacilityBuilding(
         const northBase = new THREE.Mesh(getSharedBoxGeo(14.3, 0.56, 5.05), mats.architecturalConcrete);
         northBase.position.set(northX, 0.4, northZ);
         g.add(northBase);
-        const northBody = new THREE.Mesh(getSharedBoxGeo(14.0, 5.8, 4.8), mats.brickWarm);
+        const northBody = new THREE.Mesh(getSharedBoxGeo(13.88, 5.8, 4.8), mats.brickWarm);
         northBody.position.set(northX, 3.45, northZ);
         g.add(northBody);
         const northFloorBand = new THREE.Mesh(getSharedBoxGeo(14.3, 0.26, 5.05), mats.limestoneLight);
@@ -6407,7 +6407,7 @@ export function buildFacilityBuilding(
       pathA.position.y = 0.09;
       g.add(pathA);
       const pathB = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.17, 18.2), mats.plazaStone);
-      pathB.position.y = 0.09;
+      pathB.position.y = 0.093;
       g.add(pathB);
 
       const gazeboBase = new THREE.Mesh(new THREE.CylinderGeometry(2.75, 2.95, 0.35, 8), mats.plazaStone);

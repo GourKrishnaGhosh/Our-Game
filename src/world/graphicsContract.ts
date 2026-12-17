@@ -90,7 +90,11 @@ function buildVehicleContracts(region: CityRegionState): GraphicsVehicleEntity[]
   const hubLevels = region.grid
     .filter((b) => b.unlocked && b.facility === "transit_hub")
     .reduce((sum, b) => sum + (b.facilityLevel ?? 1), 0);
-  const transitPower = region.upgrades.transit + hubLevels;
+  const purchasedBuses = Math.max(
+    0,
+    region.purchasedBuses ?? region.transit?.purchasedBuses ?? 0
+  );
+  const transitPower = region.upgrades.transit + hubLevels + purchasedBuses;
   const services =
     region.services ??
     computeServicesFromGrid(
@@ -131,7 +135,8 @@ function buildVehicleContracts(region: CityRegionState): GraphicsVehicleEntity[]
     return (
       spec.minTransitLevel === 0 ||
       region.upgrades.transit >= spec.minTransitLevel ||
-      transitPower >= spec.minTransitLevel + 1
+      transitPower >= spec.minTransitLevel + 1 ||
+      (spec.kind === "bus" && purchasedBuses > 0)
     );
   });
 

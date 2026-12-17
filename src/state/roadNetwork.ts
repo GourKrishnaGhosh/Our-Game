@@ -104,6 +104,41 @@ export const ROAD_CATEGORY_RANK: Record<RoadCategory, number> = {
   transit: 4,
 };
 
+export interface RoadClassificationGuideItem {
+  category: RoadCategory;
+  label: string;
+  cost: number;
+  dailyUpkeep: number;
+  capacity: number;
+  supportsBus: boolean;
+  supportsTram: boolean;
+  whenToUse: string;
+}
+
+export function getRoadClassificationGuide(): RoadClassificationGuideItem[] {
+  return ROAD_CATEGORY_ORDER.map((category) => {
+    const spec = ROAD_CATEGORY_SPECS[category];
+    const whenToUse =
+      category === "local"
+        ? "Best for low-cost housing side streets and connecting single plots."
+        : category === "collector"
+          ? "Links neighborhoods to shops & services; supports municipal bus stops."
+          : category === "boulevard"
+            ? "High-capacity tree-lined avenues for dense commercial & transit corridors."
+            : "Dedicated bus lane & light-rail tramway boosting city-wide transit fares & capacity.";
+    return {
+      category,
+      label: spec.label,
+      cost: spec.cost,
+      dailyUpkeep: spec.dailyUpkeep,
+      capacity: spec.capacity,
+      supportsBus: spec.supportsBus,
+      supportsTram: spec.supportsTram,
+      whenToUse,
+    };
+  });
+}
+
 export function makeRoadEdgeId(
   orientation: "h" | "v",
   line: number,
@@ -340,12 +375,13 @@ export function normalizeRoadSegments(
 /**
  * Generates an ordered list of grid edges along a straight line or clean L-corridor
  * between two intersection nodes. Automatically routes around the Civic Square center (6,6)
- * when an L-bend has a clear alternate corner.
+ * and prefers following existing road alignments when upgrading/extending corridors.
  */
 export function buildRoadPathSegments(
   start: RoadNodeCoord,
   end: RoadNodeCoord,
-  category: RoadCategory
+  category: RoadCategory,
+  existingRoads?: RoadSegmentRecord[]
 ): {
   segments: RoadSegmentRecord[];
   blockedReason: string | null;
@@ -391,7 +427,15 @@ export function buildRoadPathSegments(
   const validA = candA.every((s) => isValidRoadEdgeCoords(s.orientation, s.line, s.pos));
   const validB = candB.every((s) => isValidRoadEdgeCoords(s.orientation, s.line, s.pos));
 
-  const chosen = validA ? candA : validB ? candB : candA;
+  let chosen = validA ? candA : validB ? candB : candA;
+  if (validA && validB && existingRoads && existingRoads.length > 0) {
+    const existingSet = new Set(existingRoads.map((r) => r.id));
+    const hitsA = candA.filter((s) => existingSet.has(s.id)).length;
+    const hitsB = candB.filter((s) => existingSet.has(s.id)).length;
+    if (hitsB > hitsA) {
+      chosen = candB;
+    }
+  }
   const allValid = validA || validB;
 
   return {

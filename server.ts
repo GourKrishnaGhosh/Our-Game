@@ -1,4 +1,5 @@
 import express from "express";
+import crypto from "node:crypto";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { GoogleGenAI, Type, type Schema } from "@google/genai";
@@ -13,6 +14,24 @@ import type {
 const PORT = Number(process.env.PORT || 3000);
 const HOST = "0.0.0.0";
 const GEMINI_MODELS = ["gemini-3.5-flash-lite", "gemini-4-hydrogen"] as const;
+
+export const DEFAULT_AI_QUOTA_CONFIG = {
+  maxPerMin: 10,
+  maxPerDay: 100,
+  maxConcurrent: 1,
+  failureCooldownMs: 15_000,
+  cacheTtlMs: 180_000,
+  maxOutputTokens: 420,
+} as const;
+
+export interface AiQuotaConfig {
+  maxPerMin: number;
+  maxPerDay: number;
+  maxConcurrent: number;
+  failureCooldownMs: number;
+  cacheTtlMs: number;
+  maxOutputTokens: number;
+}
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -352,10 +371,110 @@ function isValidRegionPayload(region: unknown): region is CityRegionState {
 export function createDilemmaRouter(options?: {
   maxRequestsPerMinute?: number;
   geminiClientFactory?: () => GoogleGenAI | null;
+  aiQuotaConfig?: Partial<AiQuotaConfig>;
+  nowFn?: () => number;
 }) {
   const router = express.Router();
   const checkRateLimit = createRateLimiter(options?.maxRequestsPerMinute ?? 18, 60_000);
   const getAiClient = options?.geminiClientFactory ?? createGeminiClient;
+  const nowFn = options?.nowFn ?? (() => Date.now());
+  const aiConfig: AiQuotaConfig = {
+    ...DEFAULT_AI_QUOTA_CONFIG,
+    ...(options?.aiQuotaConfig ?? {}),
+  };
+
+  // Signed HttpOnly session cookie + IP quota ledger so page reloads cannot bypass Ask AI limits
+  const sessionSecret = process.env.AI_SESSION_SECRET?.trim() || crypto.randomBytes(24).toString("hex");
+  const signSid = (sid: string) =>
+    crypto.createHmac("sha256", sessionSecret).update(sid).digest("hex").slice(0, 16);
+
+  const resolveQuotaActorKey = (req: express.Request, res?: express.Response): string => {
+    const rawCookie = req.headers.cookie ?? "";
+    const match = rawCookie.match(/(?:^|;\s*)nl_sid=([a-zA-Z0-9_-]+)\.([a-f0-9]{16})/);
+    let sid: string | null = null;
+    if (match && signSid(match[1]) === match[2]) {
+      sid = match[1];
+    }
+    if (!sid && res) {
+      sid = crypto.randomBytes(12).toString("base64url");
+      const sig = signSid(sid);
+      res.setHeader(
+        "Set-Cookie",
+        `nl_sid=${sid}.${sig}; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400`
+      );
+    }
+    const ip = req.ip || req.socket.remoteAddress || "unknown";
+    return sid ? `${sid}|${ip}` : `ip:${ip}`;
+  };
+
+  interface ActorQuotaState {
+    minuteTimestamps: number[];
+    dayKey: string;
+    dayCount: number;
+    inFlight: number;
+    cooldownUntil: number;
+  }
+
+  const actorQuotaMap = new Map<string, ActorQuotaState>();
+  const getDayKey = (ts: number) => new Date(ts).toISOString().slice(0, 10);
+
+  const getOrInitActorState = (key: string, now: number): ActorQuotaState => {
+    const dayKey = getDayKey(now);
+    let st = actorQuotaMap.get(key);
+    if (!st) {
+      st = { minuteTimestamps: [], dayKey, dayCount: 0, inFlight: 0, cooldownUntil: 0 };
+      actorQuotaMap.set(key, st);
+    }
+    if (st.dayKey !== dayKey) {
+      st.dayKey = dayKey;
+      st.dayCount = 0;
+    }
+    st.minuteTimestamps = st.minuteTimestamps.filter((t) => t > now - 60_000);
+    return st;
+  };
+
+  const buildQuotaSnapshot = (st: ActorQuotaState, now: number) => ({
+    minuteUsed: st.minuteTimestamps.length,
+    minuteLimit: aiConfig.maxPerMin,
+    dayUsed: st.dayCount,
+    dayLimit: aiConfig.maxPerDay,
+    cooldownRemainingSec: st.cooldownUntil > now ? Math.ceil((st.cooldownUntil - now) / 1000) : 0,
+    concurrentActive: st.inFlight > 0,
+  });
+
+  // Normalized server-side response cache (cache hits do NOT count against quota)
+  const askCache = new Map<string, { expiresAt: number; payload: Record<string, unknown> }>();
+
+  const buildAskCacheKey = (question: string, ctx: Record<string, unknown>): string => {
+    const normQ = question.trim().toLowerCase().replace(/\s+/g, " ");
+    const treasuryBand = typeof ctx.treasury === "number" ? Math.floor(ctx.treasury / 25) : 0;
+    const normCtx = {
+      regionId: ctx.regionId,
+      tier: ctx.tier,
+      cycle: ctx.cycle,
+      treasuryBand,
+      population: ctx.population,
+      workforce: ctx.workforce,
+      services: ctx.services,
+      transit: ctx.transit,
+      roads: ctx.roads,
+      upgrades: ctx.upgrades,
+      buildings: Array.isArray(ctx.buildings) ? ctx.buildings.length : 0,
+      vacant: Array.isArray(ctx.vacantConnectedPlots) ? ctx.vacantConnectedPlots.length : 0,
+    };
+    return `${normQ}::${JSON.stringify(normCtx)}`;
+  };
+
+  router.get("/health", (_req, res) => {
+    res.json({ ok: true, geminiConfigured: Boolean(process.env.GEMINI_API_KEY?.trim()) });
+  });
+
+  router.get("/ask-town/quota", (req, res) => {
+    const now = nowFn();
+    const actorKey = resolveQuotaActorKey(req, res);
+    const st = getOrInitActorState(actorKey, now);
+    res.json(buildQuotaSnapshot(st, now));
+  });
 
   router.post("/dilemma", async (req, res) => {
     const rate = checkRateLimit(req.ip || req.socket.remoteAddress || "unknown");
@@ -495,12 +614,251 @@ export function createDilemmaRouter(options?: {
     });
   });
 
+  const askTownSchema = {
+    type: "object",
+    properties: {
+      answer: { type: "string" },
+      problems: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: {
+            title: { type: "string" },
+            detail: { type: "string" },
+            row: { type: "integer" },
+            col: { type: "integer" },
+            suggestedFacility: { type: "string" },
+          },
+          required: ["title", "detail"],
+        },
+      },
+      opportunities: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: {
+            title: { type: "string" },
+            detail: { type: "string" },
+            row: { type: "integer" },
+            col: { type: "integer" },
+            suggestedFacility: { type: "string" },
+          },
+          required: ["title", "detail"],
+        },
+      },
+      recommendations: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: {
+            title: { type: "string" },
+            rationale: { type: "string" },
+            priority: {
+              type: "string",
+              enum: ["critical", "high", "medium", "low"],
+            },
+            actionKind: {
+              type: "string",
+              enum: [
+                "focus_parcel",
+                "preview_build",
+                "hire_staff",
+                "buy_bus",
+                "upgrade_roads",
+                "upgrade_district",
+                "upgrade_facility",
+              ],
+            },
+            row: { type: "integer" },
+            col: { type: "integer" },
+            suggestedFacility: { type: "string" },
+            upgradeCategory: {
+              type: "string",
+              enum: ["infrastructure", "transit", "workers"],
+            },
+          },
+          required: ["title", "rationale", "priority", "actionKind"],
+        },
+      },
+    },
+    required: ["answer", "problems", "opportunities", "recommendations"],
+  };
+
+  router.post("/ask-town", async (req, res) => {
+    const now = nowFn();
+    const actorKey = resolveQuotaActorKey(req, res);
+    const st = getOrInitActorState(actorKey, now);
+
+    const body = (req.body ?? {}) as {
+      question?: unknown;
+      context?: unknown;
+    };
+
+    const question = typeof body.question === "string" ? body.question.trim().slice(0, 500) : "";
+    if (!question) {
+      res.status(400).json({ error: "Missing or invalid question.", quota: buildQuotaSnapshot(st, now) });
+      return;
+    }
+    if (
+      !body.context ||
+      typeof body.context !== "object" ||
+      typeof (body.context as { regionName?: unknown }).regionName !== "string"
+    ) {
+      res.status(400).json({
+        error: "Invalid or missing grounded town context.",
+        quota: buildQuotaSnapshot(st, now),
+      });
+      return;
+    }
+
+    const ctxObj = body.context as Record<string, unknown>;
+    const cacheKey = buildAskCacheKey(question, ctxObj);
+    const cachedHit = askCache.get(cacheKey);
+    if (cachedHit && cachedHit.expiresAt > now) {
+      res.json({
+        ...cachedHit.payload,
+        cached: true,
+        quota: buildQuotaSnapshot(st, now),
+      });
+      return;
+    }
+
+    if (st.inFlight >= aiConfig.maxConcurrent) {
+      res.status(429).json({
+        error: "An Ask My Town AI query is already in progress. Please wait.",
+        quota: buildQuotaSnapshot(st, now),
+      });
+      return;
+    }
+
+    if (st.cooldownUntil > now) {
+      const waitSec = Math.ceil((st.cooldownUntil - now) / 1000);
+      res.setHeader("Retry-After", String(waitSec));
+      res.status(429).json({
+        error: `AI advisor is cooling down after a service error. Retry in ${waitSec}s (deterministic analysis stays available).`,
+        quota: buildQuotaSnapshot(st, now),
+      });
+      return;
+    }
+
+    if (st.minuteTimestamps.length >= aiConfig.maxPerMin) {
+      const oldest = st.minuteTimestamps[0] ?? now;
+      const retryAfterSec = Math.max(1, Math.ceil((oldest + 60_000 - now) / 1000));
+      res.setHeader("Retry-After", String(retryAfterSec));
+      res.status(429).json({
+        error: `AI limit reached (${aiConfig.maxPerMin}/min). Retry in ${retryAfterSec}s or use instant Town Pulse & Local Analysis.`,
+        quota: buildQuotaSnapshot(st, now),
+      });
+      return;
+    }
+
+    if (st.dayCount >= aiConfig.maxPerDay) {
+      res.status(429).json({
+        error: `Daily AI advisor cap reached (${aiConfig.maxPerDay}/day). Instant Town Pulse, What-if & Local Q&A stay unlimited.`,
+        quota: buildQuotaSnapshot(st, now),
+      });
+      return;
+    }
+
+    const ai = getAiClient();
+    if (!ai) {
+      res.status(503).json({
+        error: "GEMINI_API_KEY is not configured on the server.",
+        quota: buildQuotaSnapshot(st, now),
+      });
+      return;
+    }
+
+    const systemInstruction = [
+      "You are Ask My Town, the grounded municipal advisor for the Newleaf city simulation.",
+      "STRICT GROUNDING RULES:",
+      "- Use ONLY buildings, facilities, population, roads, treasury, and vacantConnectedPlots explicitly listed in the provided town JSON.",
+      "- NEVER invent buildings, statistics, resources, or parcel coordinates.",
+      "- Reference row and col as 0-indexed integers in JSON fields when recommending a real plot from vacantConnectedPlots or buildings.",
+      "- Never claim to mutate money, population, or grid state directly; propose validated actionKinds instead.",
+      "- Keep answer concise (2-4 sentences), factual, and actionable.",
+    ].join("\n");
+
+    const promptPayload = JSON.stringify({
+      question,
+      townState: body.context,
+    });
+
+    st.inFlight++;
+    try {
+      const interaction = await ai.interactions.create({
+        model: "gemini-3.5-flash-lite",
+        system_instruction: systemInstruction,
+        input: promptPayload,
+        store: false,
+        generation_config: {
+          max_output_tokens: aiConfig.maxOutputTokens,
+        },
+        response_format: {
+          type: "text",
+          mime_type: "application/json",
+          schema: askTownSchema,
+        },
+      });
+
+      const rawText = interaction.output_text?.trim() || "";
+      if (!rawText) {
+        st.cooldownUntil = nowFn() + aiConfig.failureCooldownMs;
+        res.status(502).json({
+          error: "Empty response from Gemini Interactions API.",
+          quota: buildQuotaSnapshot(st, nowFn()),
+        });
+        return;
+      }
+
+      const parsed = JSON.parse(rawText) as Record<string, unknown>;
+      if (typeof parsed.answer !== "string") {
+        st.cooldownUntil = nowFn() + aiConfig.failureCooldownMs;
+        res.status(502).json({
+          error: "Malformed Ask My Town response.",
+          quota: buildQuotaSnapshot(st, nowFn()),
+        });
+        return;
+      }
+
+      const doneNow = nowFn();
+      st.minuteTimestamps.push(doneNow);
+      st.dayCount++;
+
+      if (askCache.size >= 80) {
+        const firstKey = askCache.keys().next().value;
+        if (firstKey) askCache.delete(firstKey);
+      }
+      askCache.set(cacheKey, {
+        expiresAt: doneNow + aiConfig.cacheTtlMs,
+        payload: parsed,
+      });
+
+      res.json({
+        ...parsed,
+        cached: false,
+        quota: buildQuotaSnapshot(st, doneNow),
+      });
+    } catch {
+      const failNow = nowFn();
+      st.cooldownUntil = failNow + aiConfig.failureCooldownMs;
+      res.status(502).json({
+        error: "Ask My Town AI temporarily unavailable. Using deterministic local analysis.",
+        quota: buildQuotaSnapshot(st, failNow),
+      });
+    } finally {
+      st.inFlight = Math.max(0, st.inFlight - 1);
+    }
+  });
+
   return router;
 }
 
 export function createApp(options?: {
   maxRequestsPerMinute?: number;
   geminiClientFactory?: () => GoogleGenAI | null;
+  aiQuotaConfig?: Partial<AiQuotaConfig>;
+  nowFn?: () => number;
 }) {
   const app = express();
   app.set("trust proxy", 1);
