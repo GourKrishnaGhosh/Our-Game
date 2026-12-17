@@ -8,6 +8,9 @@ import {
   createDefaultRealmSave,
   exportRealmSaveJson,
   importRealmSaveJson,
+  loadRealmSave,
+  persistRealmSave,
+  REALM_SAVE_KEY,
 } from "../src/state/cityStore.ts";
 import { getCameraBoundsForTier } from "../src/world/CityWorldBuilder.ts";
 
@@ -25,6 +28,13 @@ test("Reset 1: Fresh save generation matches the intended canonical starting gam
   assert.equal(region.metrics.cash, 650);
   assert.equal(region.dayCount, 1);
   assert.equal(region.realTimeSeconds ?? 0, 0);
+
+  // Empty Tier-1 starter grid: 32 empty buildable parcels, 4 Town Square parcels, 0 preset buildings, starter roads intact
+  const buildable = region.grid.filter((b) => b.unlocked && b.quarter !== "civic_square");
+  assert.equal(buildable.length, 32);
+  assert.equal(region.grid.filter((b) => b.quarter === "civic_square").length, 4);
+  assert.equal(region.grid.filter((b) => b.facility !== "none").length, 0);
+  assert.ok((region.roads ?? []).length > 0);
 
   // Workforce & Transit
   assert.equal(region.hiredStaff ?? 0, 0);
@@ -93,6 +103,11 @@ test("Reset 2: Resetting from an advanced game state restores all canonical star
   assert.equal(resetReg.tier, 1);
   assert.equal(resetReg.dayCount, 1);
   assert.equal(resetReg.realTimeSeconds ?? 0, 0);
+  assert.equal(resetReg.grid.filter((b) => b.facility !== "none").length, 0);
+  assert.equal(
+    resetReg.grid.filter((b) => b.unlocked && b.quarter !== "civic_square" && b.facility === "none").length,
+    32
+  );
   assert.equal(resetReg.hiredStaff ?? 0, 0);
   assert.equal(resetReg.purchasedBuses ?? 0, 0);
   assert.equal(resetReg.upgrades.infrastructure, 0);
@@ -200,4 +215,56 @@ test("Reset 5: Confirmation dialog flow (Cancel preserves city, Confirm executes
   // Immediate second click (simulating accidental double-click) is ignored
   handleConfirmReset();
   assert.equal(resetExecutionCount, 1);
+});
+
+test("Reset 6: loadRealmSave creates empty starter city for new players and preserves existing saved buildings", () => {
+  const store = new Map<string, string>();
+  const prevStorage = (globalThis as { localStorage?: unknown }).localStorage;
+  (globalThis as { localStorage?: unknown }).localStorage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      store.set(k, v);
+    },
+    removeItem: (k: string) => {
+      store.delete(k);
+    },
+  };
+
+  try {
+    // 1. Empty localStorage -> new player receives empty 32-parcel starter city
+    const newPlayerSave = loadRealmSave();
+    const newReg = newPlayerSave.regions.sunlit_valley;
+    assert.equal(newReg.grid.filter((b) => b.facility !== "none").length, 0);
+    assert.equal(
+      newReg.grid.filter((b) => b.unlocked && b.quarter !== "civic_square" && b.facility === "none").length,
+      32
+    );
+
+    // 2. Existing save with explicitly placed buildings -> loadRealmSave preserves them intact
+    let existingSave = createDefaultRealmSave({ name: "ReturningMayor" });
+    existingSave = attemptConstructFacility(existingSave, 4, 4, "market").save;
+    existingSave = attemptConstructFacility(existingSave, 4, 7, "housing").save;
+    persistRealmSave(existingSave);
+
+    const rawBeforeLoad = store.get(REALM_SAVE_KEY);
+    assert.ok(rawBeforeLoad);
+
+    const reloaded = loadRealmSave();
+    assert.equal(reloaded.governor.name, "ReturningMayor");
+    assert.equal(
+      reloaded.regions.sunlit_valley.grid.find((b) => b.row === 4 && b.col === 4)?.facility,
+      "market"
+    );
+    assert.equal(
+      reloaded.regions.sunlit_valley.grid.find((b) => b.row === 4 && b.col === 7)?.facility,
+      "housing"
+    );
+    assert.equal(reloaded.regions.sunlit_valley.grid.filter((b) => b.facility !== "none").length, 2);
+  } finally {
+    if (prevStorage === undefined) {
+      delete (globalThis as { localStorage?: unknown }).localStorage;
+    } else {
+      (globalThis as { localStorage?: unknown }).localStorage = prevStorage;
+    }
+  }
 });

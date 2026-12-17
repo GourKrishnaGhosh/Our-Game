@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   attemptConstructAirport,
+  attemptConstructFacility,
   attemptDemolishFacility,
   attemptRemoveRoadPath,
   attemptUpgradeDistrict,
@@ -96,7 +97,9 @@ test("Multi-parcel airport validation rejects locked plots, Town Square, existin
   assert.match(plaza.reason ?? "", /Town Square|interior road|Overlaps/i);
 
   // Overlaps existing Housing at (4,7)
-  const existing = validateMultiParcelAirportPlacement(reg, 4, 7, 1, 0);
+  const builtHousing = attemptConstructFacility(save, 4, 7, "housing");
+  assert.equal(builtHousing.ok, true);
+  const existing = validateMultiParcelAirportPlacement(builtHousing.save.regions.sunlit_valley, 4, 7, 1, 0);
   assert.equal(existing.permitted, false);
   assert.match(existing.reason ?? "", /Overlaps/i);
 

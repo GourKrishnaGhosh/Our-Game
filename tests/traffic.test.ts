@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   attemptBuyBus,
+  attemptConstructFacility,
   attemptToggleBusStop,
   createDefaultRealmSave,
   getRegionRoadAnalysis,
@@ -22,8 +23,15 @@ test("Traffic: vehicles stay on road graph for 60s with zero map-edge teleportin
 
   assert.ok(sim.graph.orderedEdges.length > 0);
   assert.ok(sim.vehicles.length >= 6);
-  // Default starter city has ONLY the connected transit_hub stop (zero auto-scattered stops)
-  assert.equal(sim.graph.busStops.length, 1);
+  // Empty starter city has zero bus stops until a transit_hub is constructed or a Bus Stop is placed
+  assert.equal(sim.graph.busStops.length, 0);
+
+  // Constructing a connected transit_hub adds exactly 1 Transit Hub stop
+  const hubParcel = region.grid.find((b) => b.row === 7 && b.col === 7)!;
+  const withHub = attemptConstructFacility(save, hubParcel.row, hubParcel.col, "transit_hub");
+  assert.equal(withHub.ok, true);
+  const hubSim = createTrafficSimulation(withHub.save.regions[withHub.save.activeRegionId]);
+  assert.equal(hubSim.graph.busStops.length, 1);
 
   const dt = 0.05;
   const maxStep = 22 * dt + 0.5;

@@ -8,17 +8,25 @@ import {
   queryAskMyTown,
   sanitizeAndGroundTownResponse,
 } from "../src/ai/askMyTown.ts";
-import { createDefaultRealmSave, FACILITY_CATALOG } from "../src/state/cityStore.ts";
+import { attemptConstructFacility, createDefaultRealmSave, FACILITY_CATALOG } from "../src/state/cityStore.ts";
 
 test("AskMyTown: context grounds real buildings, plots, population, roads, and utilities", () => {
   const save = createDefaultRealmSave({ name: "Planner" });
-  const region = save.regions[save.activeRegionId];
+  const emptyCtx = buildAskTownContext(save.regions[save.activeRegionId]);
+  assert.equal(emptyCtx.buildings.length, 0);
+  assert.equal(emptyCtx.vacantConnectedPlots.length, 32);
+
+  const openPlot = save.regions[save.activeRegionId].grid.find(
+    (b) => b.unlocked && b.quarter !== "civic_square" && b.facility === "none"
+  )!;
+  const builtSave = attemptConstructFacility(save, openPlot.row, openPlot.col, "housing").save;
+  const region = builtSave.regions[builtSave.activeRegionId];
   const ctx = buildAskTownContext(region);
 
   assert.equal(ctx.regionName, region.name);
   assert.equal(ctx.population.total, region.population.total);
-  assert.ok(ctx.buildings.length > 0);
-  assert.ok(ctx.vacantConnectedPlots.length > 0);
+  assert.equal(ctx.buildings.length, 1);
+  assert.equal(ctx.vacantConnectedPlots.length, 31);
   for (const b of ctx.buildings) {
     assert.equal(b.label, FACILITY_CATALOG[b.facility].label);
   }

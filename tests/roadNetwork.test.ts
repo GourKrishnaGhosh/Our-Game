@@ -298,8 +298,10 @@ test("Strict parcel road adjacency enforces build access, offline efficiency, re
   assert.match(buildCheck38.reason ?? "", /disconnected/i);
 
   // If a building already exists on a parcel whose road connection is later removed:
-  // starter market is on (3,4) -> demolish all 4 edges bordering (3,4): H:3:4, H:4:4, V:4:3, V:5:3
-  let builtSave = structuredClone(save);
+  // construct a market on (3,4), then demolish all 4 edges bordering (3,4): H:3:4, H:4:4, V:4:3, V:5:3
+  const builtMarket = attemptConstructFacility(save, 3, 4, "market");
+  assert.equal(builtMarket.ok, true);
+  let builtSave = structuredClone(builtMarket.save);
   for (const [a, b] of [
     [{ rLine: 3, cLine: 4 }, { rLine: 3, cLine: 5 }],
     [{ rLine: 4, cLine: 4 }, { rLine: 4, cLine: 5 }],
@@ -322,11 +324,11 @@ test("Strict parcel road adjacency enforces build access, offline efficiency, re
   assert.ok(alerts.some((a) => a.id === "unconnected_buildings"));
 
   // Advance day and verify net daily cash delta is lower than fully connected baseline
-  const baselineNext = advanceDay(save);
+  const baselineNext = advanceDay(builtMarket.save);
   const disconnectedNext = advanceDay(builtSave);
   const baselineDelta =
     baselineNext.regions.sunlit_valley.metrics.cash -
-    save.regions.sunlit_valley.metrics.cash;
+    builtMarket.save.regions.sunlit_valley.metrics.cash;
   const disconnectedDelta =
     disconnectedNext.regions.sunlit_valley.metrics.cash -
     builtReg.metrics.cash;

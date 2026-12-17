@@ -56,9 +56,12 @@ import type {
 } from "./types/city";
 import {
   createCityWorld,
+  loadGraphicsQualitySetting,
   type AirportPreviewFeedback,
   type BusStopPreviewFeedback,
   type CityWorldController,
+  type EffectiveGraphicsQuality,
+  type GraphicsQualityMode,
   type MovePreviewFeedback,
   type RoadPreviewFeedback,
   type WorldInteractionMode,
@@ -112,6 +115,16 @@ export function App() {
   const [movePreview, setMovePreview] = useState<MovePreviewFeedback | null>(null);
   const [statusNote, setStatusNote] = useState<string>("");
   const [resetConfirmOpen, setResetConfirmOpen] = useState<boolean>(false);
+  const [graphicsQuality, setGraphicsQuality] = useState<GraphicsQualityMode>(() =>
+    loadGraphicsQualitySetting()
+  );
+  const [effectiveGraphicsQuality, setEffectiveGraphicsQuality] =
+    useState<EffectiveGraphicsQuality>("high");
+  const graphicsQualityRef = useRef<GraphicsQualityMode>(graphicsQuality);
+
+  useEffect(() => {
+    graphicsQualityRef.current = graphicsQuality;
+  }, [graphicsQuality]);
 
   const activeRegion = save.regions[save.activeRegionId];
   const activeRegionRef = useRef(activeRegion);
@@ -303,6 +316,11 @@ export function App() {
         );
       },
       onHoverMovePreview: setMovePreview,
+      initialGraphicsQuality: graphicsQualityRef.current,
+      onGraphicsQualityChange: (mode, effective) => {
+        setGraphicsQuality(mode);
+        setEffectiveGraphicsQuality(effective);
+      },
     });
     if (selectedBlockRef.current) {
       ctrl.setSelectedBlock(selectedBlockRef.current.row, selectedBlockRef.current.col);
@@ -395,7 +413,20 @@ export function App() {
     );
   }, [activeRegion.grid, selectedBlock]);
 
-  const cityAlerts = useMemo(() => deriveCityAlerts(activeRegion, 2), [activeRegion]);
+  const debtCashKey = activeRegion.metrics.cash < 0 ? activeRegion.metrics.cash : 0;
+  const cityAlerts = useMemo(
+    () => deriveCityAlerts(activeRegion, 2),
+    [
+      activeRegion.services,
+      activeRegion.workforce,
+      activeRegion.roadNetwork,
+      activeRegion.environment,
+      activeRegion.factions,
+      activeRegion.population,
+      activeRegion.grid,
+      debtCashKey,
+    ]
+  );
 
   const activeMissions = useMemo(
     () => activeRegion.missions.filter((m) => m.status === "active"),
@@ -409,7 +440,16 @@ export function App() {
 
   const communityRequests = useMemo(
     () => evaluateCommunityRequests(activeRegion),
-    [activeRegion]
+    [
+      activeRegion.grid,
+      activeRegion.services,
+      activeRegion.environment,
+      activeRegion.population,
+      activeRegion.roadNetwork,
+      activeRegion.communityRequests,
+      activeRegion.dayCount,
+      activeRegion.id,
+    ]
   );
 
   const tutorialState = save.tutorialState ?? {
@@ -1115,6 +1155,12 @@ export function App() {
         <CityOverviewModal
           save={save}
           region={activeRegion}
+          graphicsQuality={graphicsQuality}
+          effectiveGraphicsQuality={effectiveGraphicsQuality}
+          onChangeGraphicsQuality={(mode) => {
+            setGraphicsQuality(mode);
+            worldCtrlRef.current?.setGraphicsQuality?.(mode);
+          }}
           onPurchaseUpgrade={handlePurchaseUpgrade}
           onSwitchRegion={handleSwitchRegion}
           onToggleUnlimited={() =>

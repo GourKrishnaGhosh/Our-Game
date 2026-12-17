@@ -110,7 +110,8 @@ function attachGlbModel(
   fallbackGroup: THREE.Group,
   url: string,
   desiredHeight: number,
-  desiredWidth: number | null
+  desiredWidth: number | null,
+  castShadow = true
 ) {
   target.userData.disposed = false;
   target.userData.skipMerge = true;
@@ -120,7 +121,7 @@ function attachGlbModel(
     clone.traverse((child) => {
       child.userData.isSharedGlb = true;
       if (child instanceof THREE.Mesh) {
-        child.castShadow = true;
+        child.castShadow = castShadow;
         child.receiveShadow = true;
       }
     });
@@ -1179,11 +1180,11 @@ export function buildStreetLamp(mats: StylizedMaterialSet): THREE.Group {
   const g = new THREE.Group();
   const fallback = new THREE.Group();
 
-  const plinth = makeSharedMesh(getSharedCylinderGeo(0.11, 0.15, 0.24, 8), mats.ironDark, true, true);
+  const plinth = makeSharedMesh(getSharedCylinderGeo(0.11, 0.15, 0.24, 8), mats.ironDark, false, true);
   plinth.position.y = 0.12;
   fallback.add(plinth);
 
-  const post = makeSharedMesh(getSharedCylinderGeo(0.045, 0.075, 2.75, 8), mats.ironDark, true, true);
+  const post = makeSharedMesh(getSharedCylinderGeo(0.045, 0.075, 2.75, 8), mats.ironDark, false, true);
   post.position.y = 1.5;
   fallback.add(post);
 
@@ -1204,7 +1205,7 @@ export function buildStreetLamp(mats: StylizedMaterialSet): THREE.Group {
   fallback.add(lantern);
 
   g.add(fallback);
-  attachGlbModel(g, fallback, "/models/street_lamp.glb", 3.0, 0.6);
+  attachGlbModel(g, fallback, "/models/street_lamp.glb", 3.0, 0.6, false);
   return g;
 }
 
@@ -1610,7 +1611,7 @@ export function buildPedestrian(_mats: StylizedMaterialSet, seed: number): THREE
     const skirt = makeSharedMesh(
       geos.skirtFlare,
       archetype === "office" ? jacketMat : shirtMat,
-      true,
+      false,
       true
     );
     skirt.position.y = -0.08;
@@ -1642,7 +1643,7 @@ export function buildPedestrian(_mats: StylizedMaterialSet, seed: number): THREE
   // Archetype layered garments
   if (archetype === "construction") {
     const vestMat = mats.hiVis[Math.floor(rand() * mats.hiVis.length)];
-    const vest = makeSharedMesh(geos.jacketShell, vestMat, true, true);
+    const vest = makeSharedMesh(geos.jacketShell, vestMat, false, true);
     torsoPivot.add(vest);
 
     const bandLo = makeSharedMesh(geos.vestStripe, mats.reflective, false, true);
@@ -1656,15 +1657,15 @@ export function buildPedestrian(_mats: StylizedMaterialSet, seed: number): THREE
     torsoPivot.add(bandHi);
   } else if (archetype === "shop") {
     const apronMat = mats.aprons[Math.floor(rand() * mats.aprons.length)];
-    const apronBib = makeSharedMesh(geos.apronBib, apronMat, true, true);
+    const apronBib = makeSharedMesh(geos.apronBib, apronMat, false, true);
     apronBib.position.set(0, 0.22, 0.112);
     apronBib.rotation.x = -0.07;
     torsoPivot.add(apronBib);
-    const apronWrapMesh = makeSharedMesh(geos.apronWrap, apronMat, true, true);
+    const apronWrapMesh = makeSharedMesh(geos.apronWrap, apronMat, false, true);
     apronWrapMesh.position.set(0, 0.02, 0.008);
     torsoPivot.add(apronWrapMesh);
   } else if (hasJacket) {
-    const jacket = makeSharedMesh(geos.jacketShell, jacketMat, true, true);
+    const jacket = makeSharedMesh(geos.jacketShell, jacketMat, false, true);
     torsoPivot.add(jacket);
 
     ([-1, 1] as const).forEach((side) => {
@@ -1723,7 +1724,7 @@ export function buildPedestrian(_mats: StylizedMaterialSet, seed: number): THREE
   const neckMesh = makeSharedMesh(geos.neck, skinMat, false, true);
   headPivot.add(neckMesh);
 
-  const headMesh = makeSharedMesh(geos.head, skinMat, true, true);
+  const headMesh = makeSharedMesh(geos.head, skinMat, false, true);
   headMesh.position.y = 0.19;
   headPivot.add(headMesh);
 
@@ -1852,7 +1853,7 @@ export function buildPedestrian(_mats: StylizedMaterialSet, seed: number): THREE
     { arm: armRPivot, elbow: elbowRPivot, isRight: true },
   ].forEach(({ arm, elbow, isRight }) => {
     arm.add(makeSharedMesh(geos.shoulderCap, sleeveMat, false, true));
-    arm.add(makeSharedMesh(geos.upperArm, sleeveMat, true, true));
+    arm.add(makeSharedMesh(geos.upperArm, sleeveMat, false, true));
 
     if (hasShortSleeves) {
       const cuff = makeSharedMesh(geos.cuff, sleeveMat, false, false);
@@ -1861,7 +1862,7 @@ export function buildPedestrian(_mats: StylizedMaterialSet, seed: number): THREE
     }
 
     elbow.add(makeSharedMesh(geos.elbowSphere, forearmMat, false, true));
-    elbow.add(makeSharedMesh(geos.forearm, forearmMat, true, true));
+    elbow.add(makeSharedMesh(geos.forearm, forearmMat, false, true));
 
     const hand = makeSharedMesh(geos.hand, skinMat, false, false);
     hand.scale.set(0.82, 1.15, 0.68);
@@ -1917,9 +1918,9 @@ export function buildPedestrian(_mats: StylizedMaterialSet, seed: number): THREE
     { leg: legLPivot, knee: kneeLPivot, ankle: ankleLPivot },
     { leg: legRPivot, knee: kneeRPivot, ankle: ankleRPivot },
   ].forEach(({ leg, knee, ankle }) => {
-    leg.add(makeSharedMesh(geos.thigh, legMat, true, true));
+    leg.add(makeSharedMesh(geos.thigh, legMat, false, true));
     knee.add(makeSharedMesh(geos.kneeSphere, legMat, false, true));
-    knee.add(makeSharedMesh(geos.shin, legMat, true, true));
+    knee.add(makeSharedMesh(geos.shin, legMat, false, true));
 
     const shoeBody = makeSharedMesh(geos.shoeBody, shoeMat, false, true);
     shoeBody.position.set(0, -0.0475, 0.025);
@@ -3688,7 +3689,23 @@ export function buildVehicle(
   }
 
   g.userData.skipMerge = true;
-  return shadowMesh(g);
+  g.updateMatrixWorld(true);
+  g.traverse((child) => {
+    if (child instanceof THREE.Mesh) {
+      child.receiveShadow = true;
+      if (!child.geometry.boundingBox) child.geometry.computeBoundingBox();
+      if (child.geometry.boundingBox) {
+        _tmpBox.copy(child.geometry.boundingBox).applyMatrix4(child.matrixWorld);
+        _tmpBox.getSize(_tmpSize);
+        const maxDim = Math.max(_tmpSize.x, _tmpSize.y, _tmpSize.z);
+        // Only major chassis/body parts cast shadows; skip tiny wheels, mirrors, lamps, and trims
+        child.castShadow = maxDim >= 0.7;
+      } else {
+        child.castShadow = false;
+      }
+    }
+  });
+  return g;
 }
 
 function addPitchedRoof(
@@ -4631,7 +4648,7 @@ export function buildShrubCluster(mats: StylizedMaterialSet, seed = 1): THREE.Gr
       : styleIdx === 1
         ? mats.treeLeafOrnamental
         : mats.treeLeafDeep;
-  const shrubMesh = makeSharedMesh(getSharedShrubLeafGeo(styleIdx), leafMat, true, true);
+  const shrubMesh = makeSharedMesh(getSharedShrubLeafGeo(styleIdx), leafMat, false, true);
   shrubMesh.scale.set(1.0 + rand() * 0.18, 0.92 + rand() * 0.2, 1.0 + rand() * 0.18);
   shrubMesh.rotation.y = rand() * Math.PI * 2;
   g.add(shrubMesh);

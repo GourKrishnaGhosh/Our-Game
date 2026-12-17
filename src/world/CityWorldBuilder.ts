@@ -159,6 +159,116 @@ export interface AirportPreviewFeedback {
   reason: string | null;
 }
 
+export type GraphicsQualityMode = "auto" | "low" | "medium" | "high";
+export type EffectiveGraphicsQuality = "low" | "medium" | "high";
+
+export interface GraphicsQualityProfile {
+  id: EffectiveGraphicsQuality;
+  maxDpr: number;
+  shadowMapSize: 512 | 1024 | 2048;
+  softShadows: boolean;
+  shadowRadius: number;
+  treeCastShadow: boolean;
+  grassDensity: number;
+  vegNearDist: number;
+  vegPlantDist: number;
+  vegMidDist: number;
+  treeFarDist: number;
+  pedFarDist: number;
+}
+
+export const GRAPHICS_QUALITY_STORAGE_KEY = "newleaf_graphics_quality";
+
+const GRAPHICS_PROFILES: Record<EffectiveGraphicsQuality, GraphicsQualityProfile> = {
+  high: {
+    id: "high",
+    maxDpr: 2,
+    shadowMapSize: 2048,
+    softShadows: true,
+    shadowRadius: 2.4,
+    treeCastShadow: true,
+    grassDensity: 1.0,
+    vegNearDist: 128,
+    vegPlantDist: 116,
+    vegMidDist: 205,
+    treeFarDist: 142,
+    pedFarDist: 140,
+  },
+  medium: {
+    id: "medium",
+    maxDpr: 1.25,
+    shadowMapSize: 1024,
+    softShadows: false,
+    shadowRadius: 1.2,
+    treeCastShadow: true,
+    grassDensity: 0.55,
+    vegNearDist: 92,
+    vegPlantDist: 82,
+    vegMidDist: 150,
+    treeFarDist: 105,
+    pedFarDist: 85,
+  },
+  low: {
+    id: "low",
+    maxDpr: 1,
+    shadowMapSize: 512,
+    softShadows: false,
+    shadowRadius: 1.0,
+    treeCastShadow: false,
+    grassDensity: 0.22,
+    vegNearDist: 62,
+    vegPlantDist: 54,
+    vegMidDist: 110,
+    treeFarDist: 72,
+    pedFarDist: 50,
+  },
+};
+
+export function getGraphicsQualityProfile(
+  quality: EffectiveGraphicsQuality
+): GraphicsQualityProfile {
+  return GRAPHICS_PROFILES[quality];
+}
+
+export function resolveInitialAutoQuality(
+  isSoftwareGl: boolean,
+  hw?: { hardwareConcurrency?: number; deviceMemory?: number }
+): EffectiveGraphicsQuality {
+  if (isSoftwareGl) return "low";
+  const nav =
+    typeof navigator !== "undefined"
+      ? (navigator as { hardwareConcurrency?: number; deviceMemory?: number })
+      : undefined;
+  const cores = hw?.hardwareConcurrency ?? nav?.hardwareConcurrency;
+  const mem = hw?.deviceMemory ?? nav?.deviceMemory;
+  if ((typeof cores === "number" && cores > 0 && cores <= 4) || (typeof mem === "number" && mem > 0 && mem <= 4)) {
+    return "medium";
+  }
+  return "high";
+}
+
+export function loadGraphicsQualitySetting(): GraphicsQualityMode {
+  try {
+    if (typeof localStorage === "undefined") return "auto";
+    const raw = localStorage.getItem(GRAPHICS_QUALITY_STORAGE_KEY);
+    if (raw === "auto" || raw === "low" || raw === "medium" || raw === "high") {
+      return raw;
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+  return "auto";
+}
+
+export function saveGraphicsQualitySetting(mode: GraphicsQualityMode): void {
+  try {
+    if (typeof localStorage === "undefined") return;
+    localStorage.setItem(GRAPHICS_QUALITY_STORAGE_KEY, mode);
+  } catch {
+    // Ignore storage write errors
+  }
+}
+
 export interface CityWorldCallbacks {
   onSelectBlock?: (row: number, col: number) => void;
   onBuildRoadPath?: (start: RoadNodeCoord, end: RoadNodeCoord, category: RoadCategory) => void;
@@ -175,6 +285,11 @@ export interface CityWorldCallbacks {
     rotation: 0 | 1 | 2 | 3
   ) => void;
   onHoverAirportPreview?: (preview: AirportPreviewFeedback | null) => void;
+  initialGraphicsQuality?: GraphicsQualityMode;
+  onGraphicsQualityChange?: (
+    mode: GraphicsQualityMode,
+    effective: EffectiveGraphicsQuality
+  ) => void;
 }
 
 export interface CityWorldController {
@@ -188,6 +303,7 @@ export interface CityWorldController {
   setMoveInput: (dx: number, dz: number, boost: boolean) => void;
   adjustZoom: (delta: number) => void;
   setPreviewTier?: (tier: PreviewTierOption) => void;
+  setGraphicsQuality?: (mode: GraphicsQualityMode) => void;
   resetCamera?: () => void;
   dispose: () => void;
 }
@@ -323,8 +439,16 @@ export function createCityWorld(
   initialRegion: CityRegionState,
   callbacks: CityWorldCallbacks = {}
 ): CityWorldController {
-  retainSharedAssetPools();
+  const retainPools = retainSharedAssetPools();
+  void retainPools;
   const isSoftwareGl = detectSoftwareWebGL();
+  let qualityMode: GraphicsQualityMode =
+    callbacks.initialGraphicsQuality ?? loadGraphicsQualitySetting();
+  let effectiveQuality: EffectiveGraphicsQuality =
+    qualityMode === "auto" ? resolveInitialAutoQuality(isSoftwareGl) : qualityMode;
+  let activeProfile: GraphicsQualityProfile = getGraphicsQualityProfile(effectiveQuality);
+  callbacks.onGraphicsQualityChange?.(qualityMode, effectiveQuality);
+
   const mats: StylizedMaterialSet = createStylizedMaterialSet();
   const airMats: AirportMaterialSet = createAirportMaterialSet();
 
@@ -350,9 +474,13 @@ export function createCityWorld(
     powerPreference: "high-performance",
   });
   renderer.setSize(width, height);
-  renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setPixelRatio(
+    isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, activeProfile.maxDpr)
+  );
   renderer.shadowMap.enabled = !isSoftwareGl;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.type = activeProfile.softShadows
+    ? THREE.PCFSoftShadowMap
+    : THREE.PCFShadowMap;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.08;
@@ -375,7 +503,7 @@ export function createCityWorld(
   const sunLight = new THREE.DirectionalLight(initAtmo.sunHex, initAtmo.sunIntensity);
   sunLight.position.set(125, 185, 105);
   sunLight.castShadow = !isSoftwareGl;
-  sunLight.shadow.mapSize.set(2048, 2048);
+  sunLight.shadow.mapSize.set(activeProfile.shadowMapSize, activeProfile.shadowMapSize);
   sunLight.shadow.camera.near = 20;
   sunLight.shadow.camera.far = 600;
   const bound = 230;
@@ -385,7 +513,7 @@ export function createCityWorld(
   sunLight.shadow.camera.bottom = -bound;
   sunLight.shadow.bias = -0.0005;
   sunLight.shadow.normalBias = 0.02;
-  sunLight.shadow.radius = 2.4;
+  sunLight.shadow.radius = activeProfile.shadowRadius;
   scene.add(sunLight);
 
   const worldSpan = BLOCK_SIZE * 12;
@@ -595,6 +723,12 @@ export function createCityWorld(
   updateSelectionRingPos();
 
   let lastStructuralSignature: string = computeStructuralWorldSignature(initialRegion);
+  const computeSnapshotStateKey = (reg: CityRegionState, structSig: string): string =>
+    `${structSig}|${reg.dayCount}|${reg.population.total}|${reg.environment.weather}|${reg.environment.pollution}|${reg.metrics.reputation}|${reg.metrics.stability}|${reg.metrics.trust}|${reg.metrics.momentum}|${reg.upgrades.workers}|${reg.metrics.cash < 0 ? 1 : 0}`;
+  const computeAtmoKey = (reg: CityRegionState): string =>
+    `${reg.id}|${reg.tier}|${reg.environment.weather}|${reg.environment.pollution}|${reg.environment.floodRisk}`;
+  let lastSnapshotStateKey: string = computeSnapshotStateKey(initialRegion, lastStructuralSignature);
+  let lastAtmoKey: string = "";
 
   interface PedestrianActor {
     mesh: THREE.Group;
@@ -692,6 +826,8 @@ export function createCityWorld(
   let treeBatchGroups: TreeBatchGroup[] = [];
   let lastTreeLodCamX = Number.NaN;
   let lastTreeLodCamZ = Number.NaN;
+  let lastVegLodCamX = Number.NaN;
+  let lastVegLodCamZ = Number.NaN;
 
   const syncActiveHitMeshes = () => {
     blockHitMeshes.length = 0;
@@ -1076,8 +1212,9 @@ export function createCityWorld(
     lastTreeLodCamX = camX;
     lastTreeLodCamZ = camZ;
 
-    const enterFarSq = 142 * 142;
-    const exitFarSq = 132 * 132;
+    const enterFarSq = activeProfile.treeFarDist * activeProfile.treeFarDist;
+    const exitFarDist = Math.max(20, activeProfile.treeFarDist - 10);
+    const exitFarSq = exitFarDist * exitFarDist;
 
     for (let g = 0; g < treeBatchGroups.length; g++) {
       const grp = treeBatchGroups[g];
@@ -1139,13 +1276,23 @@ export function createCityWorld(
     }
   };
 
-  const updateVegChunkLod = (camX: number, camZ: number) => {
-    const nearEnterSq = 128 * 128;
-    const nearExitSq = 138 * 138;
-    const plantEnterSq = 116 * 116;
-    const plantExitSq = 126 * 126;
-    const midEnterSq = 205 * 205;
-    const midExitSq = 218 * 218;
+  const updateVegChunkLod = (camX: number, camZ: number, force = false) => {
+    if (!force && Number.isFinite(lastVegLodCamX)) {
+      const movedSq = (camX - lastVegLodCamX) ** 2 + (camZ - lastVegLodCamZ) ** 2;
+      if (movedSq < 9) return;
+    }
+    lastVegLodCamX = camX;
+    lastVegLodCamZ = camZ;
+
+    const nearEnterSq = activeProfile.vegNearDist * activeProfile.vegNearDist;
+    const nearExitDist = activeProfile.vegNearDist + 10;
+    const nearExitSq = nearExitDist * nearExitDist;
+    const plantEnterSq = activeProfile.vegPlantDist * activeProfile.vegPlantDist;
+    const plantExitDist = activeProfile.vegPlantDist + 10;
+    const plantExitSq = plantExitDist * plantExitDist;
+    const midEnterSq = activeProfile.vegMidDist * activeProfile.vegMidDist;
+    const midExitDist = activeProfile.vegMidDist + 13;
+    const midExitSq = midExitDist * midExitDist;
 
     for (let i = 0; i < vegChunks.length; i++) {
       const ch = vegChunks[i];
@@ -1182,6 +1329,8 @@ export function createCityWorld(
     treeBatchGroups = [];
     lastTreeLodCamX = Number.NaN;
     lastTreeLodCamZ = Number.NaN;
+    lastVegLodCamX = Number.NaN;
+    lastVegLodCamZ = Number.NaN;
 
     const seed =
       region.id.split("").reduce((acc, ch) => acc + ch.charCodeAt(0), 0) +
@@ -1559,6 +1708,9 @@ export function createCityWorld(
     const poleGeo = getSharedCylinderGeo(0.08, 0.1, 3.2, 6);
     const housingGeo = getSharedBoxGeo(0.36, 0.56, 0.36);
     const bulbGeo = getSharedBoxGeo(0.24, 0.22, 0.42);
+    const signalPoleMatrices: THREE.Matrix4[] = [];
+    const signalHeadMatrices: THREE.Matrix4[] = [];
+    const _sigDummy = new THREE.Object3D();
     trafficSim.graph.signalNodes.forEach((sigNode) => {
       const phaseIdx = (((sigNode.rLine * 3 + sigNode.cLine * 5) % 4) + 4) % 4;
       const pMats = signalPhaseMats[phaseIdx];
@@ -1566,13 +1718,15 @@ export function createCityWorld(
       const offsetX = (dims ? dims.wV * 0.5 : 2.6) + 0.45;
       const offsetZ = (dims ? dims.wH * 0.5 : 2.6) + 0.45;
 
-      const pole = makeSharedMesh(poleGeo, mats.ironDark, false, false);
-      pole.position.set(sigNode.x + offsetX, 1.65, sigNode.z + offsetZ);
-      townGroup.add(pole);
+      _sigDummy.rotation.set(0, 0, 0);
+      _sigDummy.scale.set(1, 1, 1);
+      _sigDummy.position.set(sigNode.x + offsetX, 1.65, sigNode.z + offsetZ);
+      _sigDummy.updateMatrix();
+      signalPoleMatrices.push(_sigDummy.matrix.clone());
 
-      const head = makeSharedMesh(housingGeo, mats.charcoalTrim, false, false);
-      head.position.set(sigNode.x + offsetX, 3.1, sigNode.z + offsetZ);
-      townGroup.add(head);
+      _sigDummy.position.set(sigNode.x + offsetX, 3.1, sigNode.z + offsetZ);
+      _sigDummy.updateMatrix();
+      signalHeadMatrices.push(_sigDummy.matrix.clone());
 
       const nsBulb = makeSharedMesh(bulbGeo, pMats.ns, false, false);
       nsBulb.position.set(sigNode.x + offsetX, 3.1, sigNode.z + offsetZ);
@@ -1583,6 +1737,8 @@ export function createCityWorld(
       ewBulb.position.set(sigNode.x + offsetX, 3.1, sigNode.z + offsetZ);
       townGroup.add(ewBulb);
     });
+    flushBatch(signalPoleMatrices, poleGeo, mats.ironDark, false);
+    flushBatch(signalHeadMatrices, housingGeo, mats.charcoalTrim, false);
 
     const stopSignPostGeo = getSharedCylinderGeo(0.06, 0.08, 2.3, 6);
     const stopSignBoardGeo = getSharedBoxGeo(0.55, 0.45, 0.14);
@@ -1597,36 +1753,33 @@ export function createCityWorld(
       townGroup.add(sign);
     }
 
-    // 3. Project ALL 144 parcels + conditional Zoning Overlay (shared geometries!)
+    // 3. Project ALL 144 parcels + conditional Zoning Overlay (instanced ground pads + shared geometries!)
     const padSize = parcelPadSize;
-    const parcelGrassGeo = getSharedBoxGeo(padSize, 0.04, padSize);
-    const hitPadGeo = getSharedBoxGeo(BLOCK_SIZE - 5.2, 0.05, BLOCK_SIZE - 5.2);
+    const hitPadSpan = BLOCK_SIZE - 5.2;
     const zoneOverlayGeo = getSharedBoxGeo(padSize + 0.6, 0.1, padSize + 0.6);
 
     const parcelWorldBoxes = new Map<string, Array<{ minX: number; maxX: number; minZ: number; maxZ: number }>>();
     const treePositions: Array<{ x: number; z: number; y: number; scale: number }> = [];
     const builtAirports: BuiltAirportInstance[] = [];
+    const turfLushMatrices: THREE.Matrix4[] = [];
+    const turfOliveMatrices: THREE.Matrix4[] = [];
+    const _turfDummy = new THREE.Object3D();
 
     for (const block of region.grid) {
       const { x, z } = gridCellCenter(block.row, block.col, BLOCK_SIZE);
       const isCenterPlaza = block.quarter === "civic_square";
 
-      // Invisible/ground raycast hit pad so every single parcel (even outskirts) is selectable
-      const hitTile = makeSharedMesh(
-        hitPadGeo,
-        block.unlocked
-          ? block.kind === "park"
-            ? mats.foliageLush
-            : mats.foliageOlive
-          : mats.groundGrass,
-        false,
-        true
-      );
-      hitTile.position.set(x, block.unlocked ? 0.015 : -0.01, z);
-      hitTile.userData.row = block.row;
-      hitTile.userData.col = block.col;
-      townGroup.add(hitTile);
-      townHitMeshes.push(hitTile);
+      if (block.unlocked) {
+        _turfDummy.position.set(x, 0.015, z);
+        _turfDummy.rotation.set(0, 0, 0);
+        _turfDummy.scale.set(hitPadSpan, 0.05, hitPadSpan);
+        _turfDummy.updateMatrix();
+        if (block.kind === "park") {
+          turfLushMatrices.push(_turfDummy.matrix.clone());
+        } else {
+          turfOliveMatrices.push(_turfDummy.matrix.clone());
+        }
+      }
 
       // Conditional Zoning Grid Overlay mesh (only shown when Zoning Grid mode is toggled on)
       if (!isCenterPlaza) {
@@ -1826,17 +1979,15 @@ export function createCityWorld(
         }
       } else {
         // Vacant buildable urban parcel: natural grass lot with low shrubs/sapling (no neon grid box!)
-        const vacantLawn = makeSharedMesh(
-          parcelGrassGeo,
-          block.kind === "park" ? mats.foliageLush : mats.foliageOlive,
-          false,
-          true
-        );
-        vacantLawn.position.set(x, 0.025, z);
-        vacantLawn.userData.row = block.row;
-        vacantLawn.userData.col = block.col;
-        townGroup.add(vacantLawn);
-        townHitMeshes.push(vacantLawn);
+        _turfDummy.position.set(x, 0.025, z);
+        _turfDummy.rotation.set(0, 0, 0);
+        _turfDummy.scale.set(padSize, 0.04, padSize);
+        _turfDummy.updateMatrix();
+        if (block.kind === "park") {
+          turfLushMatrices.push(_turfDummy.matrix.clone());
+        } else {
+          turfOliveMatrices.push(_turfDummy.matrix.clone());
+        }
 
         const shrubs = buildShrubCluster(mats, seed + block.row * 29 + block.col);
         shrubs.position.set(x - 5.5 + rand() * 3, 0.04, z + 5.0 - rand() * 2);
@@ -1855,6 +2006,9 @@ export function createCityWorld(
         townGroup.add(mon);
       }
     }
+
+    flushBatch(turfLushMatrices, unitBox, mats.foliageLush, true);
+    flushBatch(turfOliveMatrices, unitBox, mats.foliageOlive, true);
 
     // 4. Promote ALL trees across plaza, boulevards, parks, yards, and countryside into Near/Far LOD InstancedMesh batches
     townGroup.updateMatrixWorld(true);
@@ -1920,10 +2074,26 @@ export function createCityWorld(
       const farBark = new THREE.InstancedMesh(meta.template.barkFar, meta.barkMat, maxCount);
       const farFoliage = new THREE.InstancedMesh(meta.template.foliageFar, meta.foliageMat, maxCount);
 
+      let cx = 0;
+      let cz = 0;
+      for (let i = 0; i < entries.length; i++) {
+        cx += entries[i].x;
+        cz += entries[i].z;
+      }
+      cx /= maxCount;
+      cz /= maxCount;
+      let maxR = 0;
+      for (let i = 0; i < entries.length; i++) {
+        const d = Math.hypot(entries[i].x - cx, entries[i].z - cz);
+        if (d > maxR) maxR = d;
+      }
+      const batchSphere = new THREE.Sphere(new THREE.Vector3(cx, 2.5, cz), maxR + 6);
+
       [nearBark, nearFoliage, farBark, farFoliage].forEach((im, idx) => {
         im.userData.isSharedGeometry = true;
-        im.frustumCulled = false;
-        im.castShadow = idx < 2; // selective shadows ONLY on near detailed trees
+        im.boundingSphere = batchSphere.clone();
+        im.frustumCulled = true;
+        im.castShadow = idx < 2 && !isSoftwareGl && activeProfile.treeCastShadow;
         im.receiveShadow = true;
         townGroup.add(im);
       });
@@ -2114,7 +2284,9 @@ export function createCityWorld(
     };
 
     // 5a. Civic Plaza 4 lush quadrants (y = 0.18)
-    for (let i = 0; i < 1100; i++) {
+    const grassScale = activeProfile.grassDensity;
+    const plazaSamples = Math.max(120, Math.round(1100 * grassScale));
+    for (let i = 0; i < plazaSamples; i++) {
       const qx = (i % 2 === 0 ? 1 : -1) * (2.4 + vegRand() * 17.5);
       const qz = (i % 4 < 2 ? 1 : -1) * (2.4 + vegRand() * 17.5);
       if (qx * qx + qz * qz < 9.7 * 9.7) continue;
@@ -2122,9 +2294,9 @@ export function createCityWorld(
       if (clusterNoise(qx, qz) < 0.2 && vegRand() > 0.42) continue;
 
       const s = 0.9 + vegRand() * 0.42;
-      if (i < 820) {
+      if (i < plazaSamples * 0.745) {
         pushVeg(qx, 0.18, qz, s, s * (0.72 + vegRand() * 0.3), s, "near");
-      } else if (i < 1000) {
+      } else if (i < plazaSamples * 0.909) {
         pushVeg(qx, 0.18, qz, s * 1.3, s * 0.92, s * 1.3, "mid");
       } else {
         pushVeg(qx, 0.18, qz, s * 0.92, s * 0.92, s * 0.92, vegRand() > 0.45 ? "flower" : "fern");
@@ -2139,7 +2311,8 @@ export function createCityWorld(
       if (!block.unlocked) {
         // Countryside grass clusters & meadow tufts within visible region bounds
         if (Math.abs(x) > 196 || Math.abs(z) > 196) continue;
-        const count = Math.abs(x) < 135 && Math.abs(z) < 135 ? 36 : 20;
+        const baseCount = Math.abs(x) < 135 && Math.abs(z) < 135 ? 36 : 20;
+        const count = Math.max(4, Math.round(baseCount * grassScale));
         for (let i = 0; i < count; i++) {
           const wx = x + (vegRand() - 0.5) * 23;
           const wz = z + (vegRand() - 0.5) * 23;
@@ -2157,7 +2330,8 @@ export function createCityWorld(
 
       if (!block.facility || block.facility === "none") {
         // Vacant urban meadow parcel (y = 0.045)
-        for (let i = 0; i < 180; i++) {
+        const vacantSamples = Math.max(24, Math.round(180 * grassScale));
+        for (let i = 0; i < vacantSamples; i++) {
           const lx = (vegRand() - 0.5) * 19.8;
           const lz = (vegRand() - 0.5) * 19.8;
           const wx = x + lx;
@@ -2166,9 +2340,9 @@ export function createCityWorld(
           if (clusterNoise(wx, wz) < 0.22 && vegRand() > 0.42) continue;
 
           const sc = 0.95 + vegRand() * 0.52;
-          if (i < 122) {
+          if (i < vacantSamples * 0.678) {
             pushVeg(wx, 0.045, wz, sc, sc * (0.92 + vegRand() * 0.42), sc, "near");
-          } else if (i < 164) {
+          } else if (i < vacantSamples * 0.911) {
             pushVeg(wx, 0.045, wz, sc * 1.35, sc * 1.08, sc * 1.35, "mid");
           } else {
             pushVeg(wx, 0.045, wz, sc * 0.95, sc * 0.95, sc * 0.95, vegRand() > 0.45 ? "flower" : "fern");
@@ -2183,7 +2357,7 @@ export function createCityWorld(
         const boxes = parcelWorldBoxes.get(`${block.row},${block.col}`) ?? [];
         const isPark = block.facility === "park";
         const lawnY = isPark ? 0.15 : 0.14;
-        const sampleAttempts = isPark ? 360 : 165;
+        const sampleAttempts = Math.max(20, Math.round((isPark ? 360 : 165) * grassScale));
 
         for (let i = 0; i < sampleAttempts; i++) {
           const lx = (vegRand() - 0.5) * 17.6;
@@ -2217,16 +2391,17 @@ export function createCityWorld(
     }
 
     // 5c. Extra lush grass & woodland ferns clustered organically around tree root zones
+    const treeRootCount = Math.max(1, Math.round(6 * grassScale));
     for (let i = 0; i < treePositions.length; i++) {
       const tp = treePositions[i];
-      for (let k = 0; k < 6; k++) {
+      for (let k = 0; k < treeRootCount; k++) {
         const ang = vegRand() * Math.PI * 2;
         const rad = (0.48 + vegRand() * 1.15) * tp.scale;
         const gx = tp.x + Math.cos(ang) * rad;
         const gz = tp.z + Math.sin(ang) * rad;
         if (!isClearOfRoads(gx, gz, 0.35)) continue;
         const sc = 0.88 + vegRand() * 0.45;
-        pushVeg(gx, tp.y, gz, sc, sc * 1.1, sc, k < 4 ? "near" : "fern");
+        pushVeg(gx, tp.y, gz, sc, sc * 1.1, sc, k < Math.ceil(treeRootCount * 0.67) ? "near" : "fern");
       }
     }
 
@@ -2308,7 +2483,7 @@ export function createCityWorld(
     });
 
     updateTreeLodBatches(camera.position.x, camera.position.z, true);
-    updateVegChunkLod(camera.position.x, camera.position.z);
+    updateVegChunkLod(camera.position.x, camera.position.z, true);
     aviationSystem.syncAirports(builtAirports);
 
     if (previewTierOverride !== null) {
@@ -2318,14 +2493,27 @@ export function createCityWorld(
   };
 
   const applyEnvironmentAtmosphere = (region: CityRegionState) => {
+    const atmoKey = computeAtmoKey(region);
+    if (atmoKey === lastAtmoKey) return;
+    lastAtmoKey = atmoKey;
+
     const atmo = getAtmosphereForRegion(
       region.id,
       region.tier,
       region.environment.weather,
       region.environment.pollution
     );
-    scene.background = new THREE.Color(atmo.skyHex);
-    scene.fog = new THREE.FogExp2(atmo.skyHex, atmo.fogDensity);
+    if (scene.background instanceof THREE.Color) {
+      scene.background.set(atmo.skyHex);
+    } else {
+      scene.background = new THREE.Color(atmo.skyHex);
+    }
+    if (scene.fog instanceof THREE.FogExp2) {
+      scene.fog.color.set(atmo.skyHex);
+      scene.fog.density = atmo.fogDensity;
+    } else {
+      scene.fog = new THREE.FogExp2(atmo.skyHex, atmo.fogDensity);
+    }
     sunLight.color.set(atmo.sunHex);
     sunLight.intensity = atmo.sunIntensity;
     hemiLight.intensity = atmo.hemiIntensity;
@@ -2960,16 +3148,22 @@ export function createCityWorld(
     updatePointerNdc(e.clientX, e.clientY);
     raycaster.setFromCamera(pointer, camera);
     const hits = raycaster.intersectObjects(blockHitMeshes, false);
+    let picked: { row: number; col: number } | null = null;
     if (hits.length > 0) {
       const data = hits[0].object.userData as { row?: number; col?: number };
       if (typeof data.row === "number" && typeof data.col === "number") {
-        hoveredCell = { row: data.row, col: data.col };
-        const { x, z } = gridCellCenter(data.row, data.col, BLOCK_SIZE);
-        hoverRing.position.set(x, 0.35, z);
-        hoverRing.visible = previewTierOverride === null;
-        renderer.domElement.style.cursor = "pointer";
-        return;
+        picked = { row: data.row, col: data.col };
       }
+    } else if (previewTierOverride === null) {
+      picked = pickParcelFromPointer(e.clientX, e.clientY);
+    }
+    if (picked) {
+      hoveredCell = picked;
+      const { x, z } = gridCellCenter(picked.row, picked.col, BLOCK_SIZE);
+      hoverRing.position.set(x, 0.35, z);
+      hoverRing.visible = previewTierOverride === null;
+      renderer.domElement.style.cursor = "pointer";
+      return;
     }
     hoveredCell = null;
     hoverRing.visible = false;
@@ -3050,13 +3244,19 @@ export function createCityWorld(
     updatePointerNdc(e.clientX, e.clientY);
     raycaster.setFromCamera(pointer, camera);
     const hits = raycaster.intersectObjects(blockHitMeshes, false);
+    let picked: { row: number; col: number } | null = null;
     if (hits.length > 0) {
       const data = hits[0].object.userData as { row?: number; col?: number };
       if (typeof data.row === "number" && typeof data.col === "number") {
-        selectedCell = { row: data.row, col: data.col };
-        updateSelectionRingPos();
-        callbacks.onSelectBlock(data.row, data.col);
+        picked = { row: data.row, col: data.col };
       }
+    } else if (previewTierOverride === null) {
+      picked = pickParcelFromPointer(e.clientX, e.clientY);
+    }
+    if (picked) {
+      selectedCell = picked;
+      updateSelectionRingPos();
+      callbacks.onSelectBlock(picked.row, picked.col);
     }
   };
 
@@ -3085,11 +3285,85 @@ export function createCityWorld(
 
   let rafId = 0;
   let lastNow = performance.now();
+  const lastSignalPhaseColors: Array<{ ns: string; ew: string }> = [
+    { ns: "", ew: "" },
+    { ns: "", ew: "" },
+    { ns: "", ew: "" },
+    { ns: "", ew: "" },
+  ];
+
+  // Auto-quality rolling frame monitor (steps down gracefully on sustained low FPS)
+  let autoWarmupRemaining = 2.5;
+  let autoStepCooldown = 0;
+  let autoFrameCount = 0;
+  let autoFrameTime = 0;
+
+  const applyEffectiveQualityProfile = (nextQuality: EffectiveGraphicsQuality, rebuildVeg: boolean) => {
+    const prevDensity = activeProfile.grassDensity;
+    effectiveQuality = nextQuality;
+    activeProfile = getGraphicsQualityProfile(nextQuality);
+
+    renderer.setPixelRatio(
+      isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, activeProfile.maxDpr)
+    );
+    const wNow = Math.max(1, container.clientWidth);
+    const hNow = Math.max(1, container.clientHeight);
+    renderer.setSize(wNow, hNow, false);
+
+    if (!isSoftwareGl) {
+      renderer.shadowMap.type = activeProfile.softShadows
+        ? THREE.PCFSoftShadowMap
+        : THREE.PCFShadowMap;
+      sunLight.shadow.mapSize.set(activeProfile.shadowMapSize, activeProfile.shadowMapSize);
+      sunLight.shadow.radius = activeProfile.shadowRadius;
+      if (sunLight.shadow.map) {
+        sunLight.shadow.map.dispose();
+        sunLight.shadow.map = null;
+      }
+      renderer.shadowMap.needsUpdate = true;
+    }
+
+    for (let g = 0; g < treeBatchGroups.length; g++) {
+      const cast = !isSoftwareGl && activeProfile.treeCastShadow;
+      treeBatchGroups[g].nearBark.castShadow = cast;
+      treeBatchGroups[g].nearFoliage.castShadow = cast;
+    }
+
+    if (rebuildVeg && Math.abs(prevDensity - activeProfile.grassDensity) > 0.01) {
+      rebuildTown(currentRegionState);
+    } else {
+      updateVegChunkLod(camera.position.x, camera.position.z, true);
+      updateTreeLodBatches(camera.position.x, camera.position.z, true);
+    }
+    callbacks.onGraphicsQualityChange?.(qualityMode, effectiveQuality);
+  };
 
   const animate = (now: number) => {
     rafId = requestAnimationFrame(animate);
-    const dt = Math.min((now - lastNow) / 1000, 0.05);
+    const rawDt = Math.max(0, (now - lastNow) / 1000);
+    const dt = Math.min(rawDt, 0.05);
     lastNow = now;
+
+    if (qualityMode === "auto" && effectiveQuality !== "low" && previewTierOverride === null && rawDt > 0 && rawDt < 0.25) {
+      if (autoWarmupRemaining > 0) {
+        autoWarmupRemaining -= rawDt;
+      } else if (autoStepCooldown > 0) {
+        autoStepCooldown -= rawDt;
+      } else {
+        autoFrameCount++;
+        autoFrameTime += rawDt;
+        if (autoFrameTime >= 3.0) {
+          const avgFps = autoFrameCount / autoFrameTime;
+          autoFrameCount = 0;
+          autoFrameTime = 0;
+          if (avgFps < 28) {
+            const nextTier: EffectiveGraphicsQuality = effectiveQuality === "high" ? "medium" : "low";
+            autoStepCooldown = 10.0;
+            applyEffectiveQualityProfile(nextTier, true);
+          }
+        }
+      }
+    }
     const { panHalf } = getActiveCameraBounds();
 
     let ix = extMove.dx;
@@ -3173,17 +3447,23 @@ export function createCityWorld(
       powerDeficit: powerDeficitNow,
     });
 
-    // Update 4 intersection signal phases
+    // Update 4 intersection signal phases (only touch Three.js Color when color changes)
     for (let p = 0; p < 4; p++) {
       const sampleNodeKey = p === 0 ? "0,0" : p === 1 ? "0,1" : p === 2 ? "0,2" : "1,0";
       const sigState = getIntersectionLightState(sampleNodeKey, trafficSim.simTime);
-      const applyMatColor = (mat: THREE.MeshStandardMaterial, col: "green" | "yellow" | "red") => {
-        const hex = col === "green" ? "#22C55E" : col === "yellow" ? "#F59E0B" : "#EF4444";
-        mat.color.set(hex);
-        mat.emissive.set(hex);
-      };
-      applyMatColor(signalPhaseMats[p].ns, sigState.ns);
-      applyMatColor(signalPhaseMats[p].ew, sigState.ew);
+      const cached = lastSignalPhaseColors[p];
+      if (cached.ns !== sigState.ns) {
+        cached.ns = sigState.ns;
+        const hex = sigState.ns === "green" ? "#22C55E" : sigState.ns === "yellow" ? "#F59E0B" : "#EF4444";
+        signalPhaseMats[p].ns.color.set(hex);
+        signalPhaseMats[p].ns.emissive.set(hex);
+      }
+      if (cached.ew !== sigState.ew) {
+        cached.ew = sigState.ew;
+        const hex = sigState.ew === "green" ? "#22C55E" : sigState.ew === "yellow" ? "#F59E0B" : "#EF4444";
+        signalPhaseMats[p].ew.color.set(hex);
+        signalPhaseMats[p].ew.emissive.set(hex);
+      }
     }
 
     for (let i = 0; i < trafficSim.vehicles.length; i++) {
@@ -3202,8 +3482,9 @@ export function createCityWorld(
     const camY = camera.position.y;
     const camZ = camera.position.z;
     const turnAlpha = 1 - Math.exp(-9.5 * dt);
-    const lodEnterFarSq = 140 * 140;
-    const lodExitFarSq = 132 * 132;
+    const lodEnterFarSq = activeProfile.pedFarDist * activeProfile.pedFarDist;
+    const pedExitDist = Math.max(12, activeProfile.pedFarDist - 8);
+    const lodExitFarSq = pedExitDist * pedExitDist;
 
     for (let i = 0; i < pedestrianActors.length; i++) {
       const p = pedestrianActors[i];
@@ -3273,15 +3554,29 @@ export function createCityWorld(
 
   return {
     updateRegion: (nextRegion: CityRegionState) => {
+      const prevTier = currentRegionState.tier;
       currentRegionState = nextRegion;
-      graphicsSnapshot = buildGraphicsWorldSnapshot(nextRegion);
       applyEnvironmentAtmosphere(nextRegion);
-      const { panHalf, maxZoom } = getCameraBoundsForTier(nextRegion.tier);
-      inspector.position.x = THREE.MathUtils.clamp(inspector.position.x, -panHalf, panHalf);
-      inspector.position.z = THREE.MathUtils.clamp(inspector.position.z, -panHalf, panHalf);
-      zoomDistance = Math.min(maxZoom, zoomDistance);
+
+      if (nextRegion.tier !== prevTier) {
+        const { panHalf, maxZoom } = getCameraBoundsForTier(nextRegion.tier);
+        inspector.position.x = THREE.MathUtils.clamp(inspector.position.x, -panHalf, panHalf);
+        inspector.position.z = THREE.MathUtils.clamp(inspector.position.z, -panHalf, panHalf);
+        zoomDistance = Math.min(maxZoom, zoomDistance);
+      }
+
       const nextSig = computeStructuralWorldSignature(nextRegion);
-      if (nextSig !== lastStructuralSignature) {
+      const structChanged = nextSig !== lastStructuralSignature;
+      const nextSnapKey = computeSnapshotStateKey(nextRegion, nextSig);
+      const snapChanged = nextSnapKey !== lastSnapshotStateKey;
+      if (structChanged || snapChanged) {
+        lastSnapshotStateKey = nextSnapKey;
+        graphicsSnapshot = buildGraphicsWorldSnapshot(nextRegion);
+      } else {
+        graphicsSnapshot.metrics = nextRegion.metrics;
+      }
+
+      if (structChanged) {
         lastStructuralSignature = nextSig;
         currentRoadAnalysis = analyzeRoadNetwork(nextRegion.grid, getRegionRoads(nextRegion));
         syncTrafficNetworkAndFleet(trafficSim, nextRegion, currentRoadAnalysis);
@@ -3289,11 +3584,22 @@ export function createCityWorld(
         rebuildTown(nextRegion);
         updateSelectionRingPos();
         updateRoadPreviewVisuals();
-      } else {
+      } else if (snapChanged) {
         applyPreviewModeVisibility();
       }
     },
     getGraphicsSnapshot: () => graphicsSnapshot,
+    setGraphicsQuality: (mode: GraphicsQualityMode) => {
+      qualityMode = mode;
+      saveGraphicsQualitySetting(mode);
+      autoWarmupRemaining = 2.0;
+      autoStepCooldown = 0;
+      autoFrameCount = 0;
+      autoFrameTime = 0;
+      const targetEffective: EffectiveGraphicsQuality =
+        mode === "auto" ? resolveInitialAutoQuality(isSoftwareGl) : mode;
+      applyEffectiveQualityProfile(targetEffective, true);
+    },
     setSelectedBlock: (row: number, col: number) => {
       selectedCell = { row, col };
       updateSelectionRingPos();

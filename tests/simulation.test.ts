@@ -28,8 +28,13 @@ import {
   BOULEVARD_ROAD_HALF_WIDTH,
   buildValidatedPedestrianPaths,
   getCameraBoundsForTier,
+  getGraphicsQualityProfile,
   getHalfSpanIdxForTier,
+  GRAPHICS_QUALITY_STORAGE_KEY,
+  loadGraphicsQualitySetting,
+  resolveInitialAutoQuality,
   sampleClosedWalkPath,
+  saveGraphicsQualitySetting,
 } from "../src/world/CityWorldBuilder.ts";
 import { generateTownProjectTemplates } from "../src/state/townPlanner.ts";
 import { BLOCK_SIZE } from "../src/world/AssetFactory.ts";
@@ -298,21 +303,29 @@ test("Test F: missions complete across build_facility / upgrade_at_least / metri
 
 test("Test G: save/load export, import, and legacy v2 hydration backfill", () => {
   let save = createDefaultRealmSave({ name: "Archivist" });
+  const housingPlot = findOpenParcel(save, "residential_ne");
+  const built = attemptConstructFacility(save, housingPlot.row, housingPlot.col, "housing");
+  assert.equal(built.ok, true);
+  save = built.save;
   save = appendCouncilHistory(save, [
     { role: "governor", message: "Inspect water grid", day: 1, focusAdvisor: "directorate" },
   ]);
 
   const json = exportRealmSaveJson(save);
   const parsed = JSON.parse(json) as ReturnType<typeof createDefaultRealmSave>;
-  // Simulate legacy save missing workforce, transit, councilHistory, and facilityLevel
+  // Simulate legacy save missing workforce, transit, councilHistory, and facilityLevel,
+  // plus an unlocked parcel missing facility entirely (must default to "none", never preset buildings)
   const legacyRegion = parsed.regions.sunlit_valley as unknown as Record<string, unknown>;
   delete legacyRegion.workforce;
   delete legacyRegion.transit;
   delete legacyRegion.councilHistory;
   parsed.regions.sunlit_valley.grid = parsed.regions.sunlit_valley.grid.map((b) => {
-    const copy = { ...b };
+    const copy = { ...b } as Record<string, unknown>;
     delete copy.facilityLevel;
-    return copy;
+    if (b.row === 4 && b.col === 4) {
+      delete copy.facility;
+    }
+    return copy as typeof b;
   });
 
   const restored = importRealmSaveJson(JSON.stringify(parsed));
@@ -320,17 +333,32 @@ test("Test G: save/load export, import, and legacy v2 hydration backfill", () =>
   assert.ok(restored.regions.sunlit_valley.workforce);
   assert.ok(restored.regions.sunlit_valley.transit);
   assert.ok(Array.isArray(restored.regions.sunlit_valley.councilHistory));
-  const housing = restored.regions.sunlit_valley.grid.find(
-    (b) => b.facility === "housing"
+  const restoredHousing = restored.regions.sunlit_valley.grid.find(
+    (b) => b.row === housingPlot.row && b.col === housingPlot.col
   );
-  assert.equal(housing?.facilityLevel, 1);
+  assert.equal(restoredHousing?.facility, "housing");
+  assert.equal(restoredHousing?.facilityLevel, 1);
+
+  const missingFacilityParcel = restored.regions.sunlit_valley.grid.find(
+    (b) => b.row === 4 && b.col === 4
+  );
+  assert.equal(missingFacilityParcel?.facility, "none");
+  assert.equal(
+    restored.regions.sunlit_valley.grid.filter((b) => b.facility !== "none").length,
+    1
+  );
 });
 
 test("Test H: building levels L1-L3 gated by infrastructure, workforce skilled scaling, and transit fleet scaling", () => {
   let save = createDefaultRealmSave();
   save.regions.sunlit_valley.metrics.cash = 5000;
+  const housingPlot = findOpenParcel(save, "residential_ne");
+  const builtHousing = attemptConstructFacility(save, housingPlot.row, housingPlot.col, "housing");
+  assert.equal(builtHousing.ok, true);
+  save = builtHousing.save;
+
   const housing = save.regions.sunlit_valley.grid.find(
-    (b) => b.unlocked && b.facility === "housing"
+    (b) => b.row === housingPlot.row && b.col === housingPlot.col
   );
   assert.ok(housing);
 
@@ -574,5 +602,81 @@ test("Test P: territory requirements, dynamic camera bounds per tier, 1s economy
     detail: "Solar capacity sufficient.",
   });
   assert.equal(mem[0].summary, "Checked utilities");
+});
+
+test("Test Q: new starter city has 32 empty buildable parcels, Town Square, starter roads, and viable baseline", () => {
+  const save = createDefaultRealmSave({ name: "Founder" });
+
+  for (const reg of Object.values(save.regions)) {
+    const plazaParcels = reg.grid.filter((b) => b.quarter === "civic_square");
+    const unlockedBuildable = reg.grid.filter(
+      (b) => b.unlocked && b.quarter !== "civic_square"
+    );
+    const builtParcels = reg.grid.filter((b) => b.facility !== "none");
+
+    assert.equal(plazaParcels.length, 4);
+    assert.equal(unlockedBuildable.length, 32);
+    assert.equal(builtParcels.length, 0);
+    assert.ok(unlockedBuildable.every((b) => b.facility === "none" && b.facilityLevel === undefined));
+    assert.ok((reg.roads ?? []).length > 0);
+    assert.equal(reg.roadNetwork?.connectedSegments, reg.roads?.length);
+
+    // Day-1 contracts and missions do not reference nonexistent preset buildings
+    assert.equal(reg.contracts.length, 2);
+    assert.ok(
+      reg.contracts.every((c) => !/Water Station/i.test(c.title) && !/Water Station/i.test(c.description))
+    );
+  }
+
+  const starter = save.regions.sunlit_valley;
+  assert.equal(starter.metrics.cash, 650);
+  assert.equal(starter.population.total, 20);
+  assert.equal(starter.population.housingCapacity, 24);
+  assert.equal(starter.population.jobsAvailable, 14);
+  assert.equal(starter.population.employed, 14);
+  assert.ok((starter.economy?.netPerDay ?? 0) > 0);
+  assert.ok((starter.services?.waterSupply ?? 0) > (starter.services?.waterDemand ?? 0));
+  assert.ok((starter.services?.powerSupply ?? 0) > (starter.services?.powerDemand ?? 0));
+});
+
+test("Test R: graphics quality presets (Auto, Low, Medium, High) adapt resolution, shadows, grass, and LOD", () => {
+  const low = getGraphicsQualityProfile("low");
+  const med = getGraphicsQualityProfile("medium");
+  const high = getGraphicsQualityProfile("high");
+
+  assert.ok(low.maxDpr <= med.maxDpr && med.maxDpr <= high.maxDpr);
+  assert.ok(low.shadowMapSize < med.shadowMapSize && med.shadowMapSize < high.shadowMapSize);
+  assert.ok(low.grassDensity < med.grassDensity && med.grassDensity < high.grassDensity);
+  assert.ok(low.vegNearDist < med.vegNearDist && med.vegNearDist < high.vegNearDist);
+  assert.ok(low.treeFarDist < med.treeFarDist && med.treeFarDist < high.treeFarDist);
+  assert.ok(low.pedFarDist < med.pedFarDist && med.pedFarDist < high.pedFarDist);
+  assert.equal(low.treeCastShadow, false);
+  assert.equal(high.softShadows, true);
+
+  assert.equal(resolveInitialAutoQuality(true), "low");
+  assert.equal(resolveInitialAutoQuality(false, { hardwareConcurrency: 4, deviceMemory: 8 }), "medium");
+  assert.equal(resolveInitialAutoQuality(false, { hardwareConcurrency: 8, deviceMemory: 4 }), "medium");
+  assert.equal(resolveInitialAutoQuality(false, { hardwareConcurrency: 8, deviceMemory: 16 }), "high");
+
+  const store = new Map<string, string>();
+  const prevStorage = (globalThis as { localStorage?: unknown }).localStorage;
+  (globalThis as { localStorage?: unknown }).localStorage = {
+    getItem: (k: string) => store.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      store.set(k, v);
+    },
+  };
+  try {
+    assert.equal(loadGraphicsQualitySetting(), "auto");
+    saveGraphicsQualitySetting("medium");
+    assert.equal(store.get(GRAPHICS_QUALITY_STORAGE_KEY), "medium");
+    assert.equal(loadGraphicsQualitySetting(), "medium");
+  } finally {
+    if (prevStorage === undefined) {
+      delete (globalThis as { localStorage?: unknown }).localStorage;
+    } else {
+      (globalThis as { localStorage?: unknown }).localStorage = prevStorage;
+    }
+  }
 });
 

@@ -9,6 +9,10 @@ import {
 } from "../state/cityStore";
 import { getRoadClassificationGuide } from "../state/roadNetwork";
 import type {
+  EffectiveGraphicsQuality,
+  GraphicsQualityMode,
+} from "../world/CityWorldBuilder";
+import type {
   CityRegionState,
   FactionId,
   LivingRealmSave,
@@ -41,6 +45,9 @@ const UPGRADE_DESCRIPTIONS: Record<UpgradeCategory, { title: string; summary: st
 interface CityOverviewModalProps {
   save: LivingRealmSave;
   region: CityRegionState;
+  graphicsQuality?: GraphicsQualityMode;
+  effectiveGraphicsQuality?: EffectiveGraphicsQuality;
+  onChangeGraphicsQuality?: (mode: GraphicsQualityMode) => void;
   onPurchaseUpgrade: (category: UpgradeCategory) => void;
   onSwitchRegion: (regionId: RegionId) => void;
   onToggleUnlimited: () => void;
@@ -54,9 +61,19 @@ interface CityOverviewModalProps {
 
 type OverviewTab = "services" | "upgrades" | "council";
 
+const QUALITY_MODES: Array<{ id: GraphicsQualityMode; label: string }> = [
+  { id: "auto", label: "Auto" },
+  { id: "low", label: "Low" },
+  { id: "medium", label: "Medium" },
+  { id: "high", label: "High" },
+];
+
 export function CityOverviewModal({
   save,
   region,
+  graphicsQuality = "auto",
+  effectiveGraphicsQuality = "high",
+  onChangeGraphicsQuality,
   onPurchaseUpgrade,
   onSwitchRegion,
   onToggleUnlimited,
@@ -484,6 +501,36 @@ export function CityOverviewModal({
                   })}
                 </div>
               </section>
+
+              {onChangeGraphicsQuality && (
+                <section className="rounded-xl bg-slate-900/90 border border-white/10 p-3.5 flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="font-semibold text-stone-200">Graphics Quality</div>
+                    <div className="text-[11px] text-stone-400">
+                      {graphicsQuality === "auto"
+                        ? `Auto (${effectiveGraphicsQuality.charAt(0).toUpperCase()}${effectiveGraphicsQuality.slice(1)} active)`
+                        : `Locked to ${graphicsQuality.charAt(0).toUpperCase()}${graphicsQuality.slice(1)}`}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1 rounded-lg bg-slate-950/80 border border-white/10 p-1">
+                    {QUALITY_MODES.map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        data-testid={`graphics-quality-${opt.id}`}
+                        onClick={() => onChangeGraphicsQuality(opt.id)}
+                        className={`px-2.5 py-1 rounded-md text-[11px] font-medium transition ${
+                          graphicsQuality === opt.id
+                            ? "bg-sky-600 text-white font-semibold"
+                            : "text-stone-300 hover:text-white hover:bg-white/10"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </section>
+              )}
 
               <section className="rounded-xl bg-slate-900/90 border border-white/10 p-3.5 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">

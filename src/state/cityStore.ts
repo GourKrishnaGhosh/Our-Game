@@ -594,27 +594,11 @@ function classifyQuarter(row: number, col: number): {
   return { quarter: "transit_se", kind: "transit", inStarterCore: true };
 }
 
-function starterFacilityForBlock(row: number, col: number, kind: CityBlock["kind"]): FacilityType {
-  if (kind === "plaza" || kind === "outskirts") return "none";
-  if (row === 4 && col === 4) return "market";
-  if (row === 4 && col === 5) return "workshop";
-  if (row === 3 && col === 4) return "market";
-  if (row === 4 && col === 7) return "housing";
-  if (row === 4 && col === 8) return "housing";
-  if (row === 3 && col === 7) return "housing";
-  if (row === 7 && col === 4) return "park";
-  if (row === 7 && col === 3) return "water_plant";
-  if (row === 7 && col === 7) return "transit_hub";
-  if (row === 8 && col === 7) return "workshop";
-  return "none";
-}
-
 export function generate12x12Grid(): CityBlock[] {
   const blocks: CityBlock[] = [];
   for (let row = 0; row < 12; row++) {
     for (let col = 0; col < 12; col++) {
       const { quarter, kind, inStarterCore } = classifyQuarter(row, col);
-      const facility = inStarterCore ? starterFacilityForBlock(row, col, kind) : "none";
       blocks.push({
         row,
         col,
@@ -622,8 +606,8 @@ export function generate12x12Grid(): CityBlock[] {
         unlocked: inStarterCore,
         blockTier: 1,
         kind,
-        facility,
-        facilityLevel: facility !== "none" ? 1 : undefined,
+        facility: "none",
+        facilityLevel: undefined,
         hasSolarRoof: false,
         hasBusLane: false,
         hasTramTrack: false,
@@ -2155,7 +2139,7 @@ export function createInitialMissions(regionId: RegionId): MissionState[] {
       category: "healthcare",
       summary: "Construct a Civic Clinic on any unlocked plot to raise Public Health.",
       context:
-        "Citizens in the expanding quarters lack nearby medical care, leaving public health vulnerable to rising workshop smoke.",
+        "Citizens in the expanding quarters lack nearby medical care, leaving public health vulnerable as new workshops open.",
       objective: {
         type: "build_facility",
         label: "Build 1 Civic Clinic on an unlocked plot",
@@ -2178,7 +2162,7 @@ export function createInitialMissions(regionId: RegionId): MissionState[] {
       category: "environment",
       summary: "Ensure town Pollution stays at or below 28% by building green or recycling works.",
       context:
-        "Workshops keep jobs flowing, yet unchecked emissions risk triggering urban smog.",
+        "As your new town grows, keep emissions in check with parks or clean energy so air quality stays healthy.",
       objective: {
         type: "env_at_most",
         label: "Reduce Pollution to 28% or lower",
@@ -2214,9 +2198,9 @@ export function createDailyContracts(regionId: RegionId, day = 1): CivicContract
       },
       {
         id: `${regionId}_c2`,
-        title: "Audit Water Station Filtration Gauge",
+        title: "Survey SW Parkland Utility Corridor",
         quarter: "waterfront_sw",
-        description: "Calibrate municipal intake valves on Parcel (8,4) before demand rises.",
+        description: "Inspect municipal street water mains and parcel drainage along Parcel (8,4) before construction begins.",
         cashReward: 110,
         reputationReward: 5,
         row: 7,
@@ -2227,18 +2211,18 @@ export function createDailyContracts(regionId: RegionId, day = 1): CivicContract
   }
   const templates = [
     {
-      title: "Commercial Signage & Fire Safety Check",
+      title: "Survey NW Commercial Street Frontage",
       quarter: "commercial_nw" as QuarterId,
-      description: "Inspect market stalls and awning clearances in NW Commercial.",
+      description: "Verify street curb clearances and utility hookups along NW Commercial.",
       cashReward: 115,
       reputationReward: 5,
       row: 4,
       col: 4,
     },
     {
-      title: "Commuter Shelter Lighting Check",
+      title: "Inspect SE Transit Corridor Lighting",
       quarter: "transit_se" as QuarterId,
-      description: "Verify transit timetable boards and shelter solar lamps in SE Transit.",
+      description: "Verify intersection streetlamps and road lane markings in SE Transit.",
       cashReward: 125,
       reputationReward: 6,
       row: 7,
@@ -2247,7 +2231,7 @@ export function createDailyContracts(regionId: RegionId, day = 1): CivicContract
     {
       title: "Residential Hydrant & Curb Audit",
       quarter: "residential_ne" as QuarterId,
-      description: "Confirm neighborhood hydrant pressure in NE Residential.",
+      description: "Confirm neighborhood street hydrant pressure and parcel drainage in NE Residential.",
       cashReward: 120,
       reputationReward: 6,
       row: 4,
@@ -2285,7 +2269,7 @@ function createRegionState(
     workers: 0,
   };
   const factions = createInitialFactions(id);
-  const population = computePopulationFromGrid(grid, environment, metrics, 72);
+  const population = computePopulationFromGrid(grid, environment, metrics, 20);
   const hiredStaff = 0;
   const purchasedBuses = 0;
   const { services, workforce } = computeRegionServicesAndWorkforce(
@@ -2428,7 +2412,7 @@ function hydrateRegion(reg: CityRegionState): CityRegionState {
   const factions = evaluateFactionResistance(reg.factions ?? createInitialFactions(reg.id));
   const grid = (reg.grid && reg.grid.length === 144 ? reg.grid : generate12x12Grid()).map(
     (b) => {
-      const facility = b.facility ?? (b.unlocked ? starterFacilityForBlock(b.row, b.col, b.kind) : "none");
+      const facility: FacilityType = b.facility ?? "none";
       return {
         ...b,
         facility,
@@ -2457,7 +2441,7 @@ function hydrateRegion(reg: CityRegionState): CityRegionState {
         ...computePopulationFromGrid(grid, environment, reg.metrics, reg.population.total),
         ...reg.population,
       }
-    : computePopulationFromGrid(grid, environment, reg.metrics, 72);
+    : computePopulationFromGrid(grid, environment, reg.metrics, 20);
   const { services, workforce } = computeRegionServicesAndWorkforce(
     grid,
     population.total,
@@ -5209,14 +5193,15 @@ export function tickRegionEconomySecond(
   if (safeSeconds <= 0) return save;
 
   let workingReg = save.regions[save.activeRegionId];
+  const prevCash = workingReg.metrics.cash;
   const prevTotalSeconds = Math.max(0, Math.round(workingReg.realTimeSeconds ?? 0));
-  const econ = computeRegionEconomy(workingReg);
+  const econ = workingReg.economy ?? computeRegionEconomy(workingReg);
 
   const accruedRaw = (workingReg.cashRemainder ?? 0) + econ.netPerSec * safeSeconds;
   const wholeDollars =
     accruedRaw >= 0 ? Math.floor(accruedRaw + 1e-9) : Math.ceil(accruedRaw - 1e-9);
   let nextRemainder = Number((accruedRaw - wholeDollars).toFixed(6));
-  const uncappedCash = workingReg.metrics.cash + wholeDollars;
+  const uncappedCash = prevCash + wholeDollars;
   const nextCash = Math.max(MIN_TREASURY_FLOOR, uncappedCash);
   if (uncappedCash < MIN_TREASURY_FLOOR) {
     nextRemainder = 0;
@@ -5227,6 +5212,7 @@ export function tickRegionEconomySecond(
     ...workingReg,
     realTimeSeconds: nextTotalSeconds,
     cashRemainder: nextRemainder,
+    economy: econ,
     metrics: {
       ...workingReg.metrics,
       cash: nextCash,
@@ -5236,6 +5222,25 @@ export function tickRegionEconomySecond(
   const prevCycle = Math.floor(prevTotalSeconds / SECONDS_PER_GAME_DAY);
   const nextCycle = Math.floor(nextTotalSeconds / SECONDS_PER_GAME_DAY);
   const crossedCycles = Math.max(0, nextCycle - prevCycle);
+
+  if (crossedCycles === 0 && prevCash >= 0 && nextCash >= 0) {
+    const hasPendingCashMission = workingReg.missions.some(
+      (m) =>
+        m.status === "active" &&
+        m.objective.type === "metric_at_least" &&
+        m.objective.metricKey === "cash" &&
+        nextCash >= m.objective.targetValue
+    );
+    if (!hasPendingCashMission) {
+      return {
+        ...save,
+        regions: {
+          ...save.regions,
+          [workingReg.id]: workingReg,
+        },
+      };
+    }
+  }
 
   for (let c = 0; c < crossedCycles; c++) {
     workingReg = simulateRegionLifecycleDay(workingReg, false);

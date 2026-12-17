@@ -118,3 +118,23 @@ test("Economy: adding buses & upgrading road batches validate cost and mutate re
   const upgradedSegments = (afterRoad.roads ?? []).filter((r) => r.category === roadRes.toCategory);
   assert.ok(upgradedSegments.length >= (roadRes.upgradedCount ?? 0));
 });
+
+test("Economy: passive 1s fast-path preserves invariant references while handling debt & cash missions", () => {
+  const save = createDefaultRealmSave({ name: "FastPathTester" });
+  const beforeReg = save.regions[save.activeRegionId];
+
+  // Passive positive-cash tick with no rollover preserves invariant sub-objects by reference
+  const ticked1 = tickRegionEconomySecond(save, 1);
+  const afterReg1 = ticked1.regions[ticked1.activeRegionId];
+  assert.equal(afterReg1.realTimeSeconds, 1);
+  assert.equal(afterReg1.grid, beforeReg.grid);
+  assert.equal(afterReg1.roadNetwork, beforeReg.roadNetwork);
+  assert.equal(afterReg1.services, beforeReg.services);
+  assert.equal(afterReg1.population, beforeReg.population);
+
+  // Debt path still updates economy.debtInterestPerDay accurately
+  const debtSave = structuredClone(save);
+  debtSave.regions[debtSave.activeRegionId].metrics.cash = -200;
+  const tickedDebt = tickRegionEconomySecond(debtSave, 1);
+  assert.ok((tickedDebt.regions[tickedDebt.activeRegionId].economy?.debtInterestPerDay ?? 0) > 0);
+});
