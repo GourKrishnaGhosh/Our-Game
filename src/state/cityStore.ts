@@ -19,6 +19,7 @@ import type {
   PopulationState,
   QuarterId,
   RoadCategory,
+  RoadSegmentRecord,
   RegionId,
   TownPresetTierId,
   TransitState,
@@ -2555,6 +2556,130 @@ export interface TransactionResult {
   cost: number;
 }
 
+export interface RoadPathValidation {
+  permitted: boolean;
+  reason: string | null;
+  cost: number;
+  segments: RoadSegmentRecord[];
+  newCount: number;
+  upgradeCount: number;
+}
+
+export function validateRoadPathConstruction(
+  region: CityRegionState,
+  start: RoadNodeCoord,
+  end: RoadNodeCoord,
+  category: RoadCategory
+): RoadPathValidation {
+  const path = buildRoadPathSegments(start, end, category);
+  if (path.blockedReason) {
+    return {
+      permitted: false,
+      reason: path.blockedReason,
+      cost: 0,
+      segments: path.segments,
+      newCount: 0,
+      upgradeCount: 0,
+    };
+  }
+  if (path.segments.length === 0) {
+    return {
+      permitted: false,
+      reason: "Choose two different road intersections",
+      cost: 0,
+      segments: [],
+      newCount: 0,
+      upgradeCount: 0,
+    };
+  }
+
+  const roads = normalizeRoadSegments(region.roads);
+  const roadMap = new Map(roads.map((segment) => [segment.id, segment]));
+  const occupiedInterior = collectOccupiedAirportInteriorEdges(region.grid);
+  const categorySpec = ROAD_CATEGORY_SPECS[category];
+  let cost = 0;
+  let newCount = 0;
+  let upgradeCount = 0;
+
+  for (const candidate of path.segments) {
+    if (occupiedInterior.has(candidate.id)) {
+      return {
+        permitted: false,
+        reason: "Road cannot cross an airport runway or terminal",
+        cost: 0,
+        segments: path.segments,
+        newCount: 0,
+        upgradeCount: 0,
+      };
+    }
+
+    const existing = roadMap.get(candidate.id);
+    if (!existing) {
+      newCount++;
+      cost += categorySpec.cost;
+      roadMap.set(candidate.id, { ...candidate, isStarter: false });
+      continue;
+    }
+    if (existing.category === category) continue;
+
+    upgradeCount++;
+    const existingSpec = ROAD_CATEGORY_SPECS[existing.category];
+    cost += ROAD_CATEGORY_RANK[category] > ROAD_CATEGORY_RANK[existing.category]
+      ? Math.max(5, categorySpec.cost - existingSpec.cost)
+      : 8;
+    roadMap.set(candidate.id, { ...existing, category, isStarter: false });
+  }
+
+  if (newCount === 0 && upgradeCount === 0) {
+    return {
+      permitted: false,
+      reason: `The selected path is already paved as ${categorySpec.label}`,
+      cost: 0,
+      segments: path.segments,
+      newCount,
+      upgradeCount,
+    };
+  }
+  if (region.metrics.cash < cost) {
+    return {
+      permitted: false,
+      reason: `Need $${cost} to build or change this road path`,
+      cost,
+      segments: path.segments,
+      newCount,
+      upgradeCount,
+    };
+  }
+
+  const nextRoads = Array.from(roadMap.values());
+  const analysis = analyzeRoadNetwork(region.grid, nextRoads);
+  const changedIds = path.segments
+    .filter((segment) => {
+      const existing = roads.find((road) => road.id === segment.id);
+      return !existing || existing.category !== category;
+    })
+    .map((segment) => segment.id);
+  if (changedIds.some((id) => !analysis.connectedSegmentIds.has(id))) {
+    return {
+      permitted: false,
+      reason: "Roads must connect to the existing town network",
+      cost,
+      segments: path.segments,
+      newCount,
+      upgradeCount,
+    };
+  }
+
+  return {
+    permitted: true,
+    reason: null,
+    cost,
+    segments: path.segments,
+    newCount,
+    upgradeCount,
+  };
+}
+
 export function attemptBuildRoadPath(
   save: LivingRealmSave,
   start: RoadNodeCoord,
@@ -2562,62 +2687,26 @@ export function attemptBuildRoadPath(
   category: RoadCategory
 ): TransactionResult {
   const region = save.regions[save.activeRegionId];
-  const path = buildRoadPathSegments(start, end, category);
-  if (path.blockedReason) {
-    return { save, ok: false, reason: path.blockedReason, cost: 0 };
-  }
-  if (path.segments.length === 0) {
-    return { save, ok: false, reason: "Choose two different road intersections", cost: 0 };
-  }
-
-  const roads = normalizeRoadSegments(region.roads);
-  const roadMap = new Map(roads.map((segment) => [segment.id, segment]));
-  const occupiedInterior = collectOccupiedAirportInteriorEdges(region.grid);
-  let cost = 0;
-  const changedIds: string[] = [];
-
-  for (const candidate of path.segments) {
-    if (occupiedInterior.has(candidate.id)) {
-      return { save, ok: false, reason: "Road cannot cross an airport runway or terminal", cost: 0 };
-    }
-    const existing = roadMap.get(candidate.id);
-    if (!existing) {
-      roadMap.set(candidate.id, candidate);
-      cost += ROAD_CATEGORY_SPECS[category].cost;
-      changedIds.push(candidate.id);
-    } else if (ROAD_CATEGORY_RANK[category] > ROAD_CATEGORY_RANK[existing.category]) {
-      cost +=
-        ROAD_CATEGORY_SPECS[category].cost -
-        ROAD_CATEGORY_SPECS[existing.category].cost;
-      roadMap.set(candidate.id, { ...existing, category, isStarter: false });
-      changedIds.push(candidate.id);
-    }
-  }
-
-  if (changedIds.length === 0) {
-    return { save, ok: false, reason: "The selected road path is already built to this standard", cost: 0 };
-  }
-  if (region.metrics.cash < cost) {
+  const validation = validateRoadPathConstruction(region, start, end, category);
+  if (!validation.permitted) {
     return {
       save,
       ok: false,
-      reason: `Need $${cost} to build or upgrade this road path`,
-      cost,
+      reason: validation.reason ?? "Cannot build the selected road path",
+      cost: validation.cost,
     };
   }
 
-  const nextRoads = Array.from(roadMap.values());
-  const analysis = analyzeRoadNetwork(region.grid, nextRoads);
-  if (changedIds.some((id) => !analysis.connectedSegmentIds.has(id))) {
-    return {
-      save,
-      ok: false,
-      reason: "Roads must connect to the existing town network",
-      cost,
-    };
+  const roadMap = new Map(normalizeRoadSegments(region.roads).map((road) => [road.id, road]));
+  for (const segment of validation.segments) {
+    const existing = roadMap.get(segment.id);
+    if (!existing || existing.category !== category) {
+      roadMap.set(segment.id, { ...segment, category, isStarter: false });
+    }
   }
 
-  const nextMetrics = applyMetricDeltas(region.metrics, { cash: -cost });
+  const changedCount = validation.newCount + validation.upgradeCount;
+  const nextMetrics = applyMetricDeltas(region.metrics, { cash: -validation.cost });
   const entry: ChronicleEntry = {
     id: `chr_road_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     day: region.dayCount,
@@ -2625,49 +2714,135 @@ export function attemptBuildRoadPath(
     regionId: region.id,
     kind: "construction",
     title: "Expanded Road Network",
-    summary: `Built or upgraded ${changedIds.length} connected road segment${changedIds.length === 1 ? "" : "s"} for $${cost}.`,
+    summary: `Built or changed ${changedCount} connected road segment${changedCount === 1 ? "" : "s"} for $${validation.cost}.`,
     detail: `${ROAD_CATEGORY_SPECS[category].label} improves capacity and transit access.`,
-    cashDelta: -cost,
+    cashDelta: -validation.cost,
   };
   const nextSave = finalizeRegionUpdate(save, {
     ...region,
-    roads: nextRoads,
+    roads: Array.from(roadMap.values()),
     metrics: nextMetrics,
     chronicle: [entry, ...region.chronicle],
   });
   return {
     save: nextSave,
     ok: true,
-    reason: `Built or upgraded ${changedIds.length} connected road segment${changedIds.length === 1 ? "" : "s"} ($${cost})`,
-    cost,
+    reason: `Built or changed ${changedCount} connected road segment${changedCount === 1 ? "" : "s"} ($${validation.cost})`,
+    cost: validation.cost,
+  };
+}
+
+export interface RoadRemovalValidation {
+  permitted: boolean;
+  reason: string | null;
+  refund: number;
+  segmentIds: string[];
+}
+
+export function validateRoadRemoval(
+  region: CityRegionState,
+  start: RoadNodeCoord,
+  end: RoadNodeCoord
+): RoadRemovalValidation {
+  const path = buildRoadPathSegments(start, end, "local");
+  if (path.blockedReason) {
+    return { permitted: false, reason: path.blockedReason, refund: 0, segmentIds: [] };
+  }
+  const roads = normalizeRoadSegments(region.roads);
+  const roadMap = new Map(roads.map((road) => [road.id, road]));
+  const matched = path.segments
+    .map((segment) => roadMap.get(segment.id))
+    .filter((segment): segment is RoadSegmentRecord => Boolean(segment));
+  if (matched.length === 0) {
+    return {
+      permitted: false,
+      reason: "No existing road segments along the selected path",
+      refund: 0,
+      segmentIds: [],
+    };
+  }
+
+  const nextRoads = roads.filter((road) => !matched.some((segment) => segment.id === road.id));
+  const before = analyzeRoadNetwork(region.grid, roads).summary;
+  const after = analyzeRoadNetwork(region.grid, nextRoads).summary;
+  if (after.connectedBuiltBuildings < before.connectedBuiltBuildings) {
+    return {
+      permitted: false,
+      reason: "This path provides access to a building; add an alternate connection first",
+      refund: 0,
+      segmentIds: matched.map((segment) => segment.id),
+    };
+  }
+
+  const refund = matched.reduce(
+    (sum, segment) => sum + Math.round(ROAD_CATEGORY_SPECS[segment.category].cost * 0.4),
+    0
+  );
+  return {
+    permitted: true,
+    reason: null,
+    refund,
+    segmentIds: matched.map((segment) => segment.id),
+  };
+}
+
+export function attemptRemoveRoadPath(
+  save: LivingRealmSave,
+  start: RoadNodeCoord,
+  end: RoadNodeCoord
+): TransactionResult {
+  const region = save.regions[save.activeRegionId];
+  const validation = validateRoadRemoval(region, start, end);
+  if (!validation.permitted) {
+    return {
+      save,
+      ok: false,
+      reason: validation.reason ?? "Cannot remove the selected road path",
+      cost: 0,
+    };
+  }
+
+  const removeIds = new Set(validation.segmentIds);
+  const roads = normalizeRoadSegments(region.roads).filter((road) => !removeIds.has(road.id));
+  const nextMetrics = applyMetricDeltas(region.metrics, { cash: validation.refund });
+  const entry: ChronicleEntry = {
+    id: `chr_rmroad_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    day: region.dayCount,
+    timestamp: Date.now(),
+    regionId: region.id,
+    kind: "construction",
+    title: "Road Salvage",
+    summary: `Removed ${validation.segmentIds.length} road segment${validation.segmentIds.length === 1 ? "" : "s"} and recovered $${validation.refund}.`,
+    detail: "Building access is protected; add an alternate connection before removing access roads.",
+    cashDelta: validation.refund,
+  };
+  const nextSave = finalizeRegionUpdate(save, {
+    ...region,
+    roads,
+    metrics: nextMetrics,
+    chronicle: [entry, ...region.chronicle],
+  });
+  return {
+    save: nextSave,
+    ok: true,
+    reason: `Removed ${validation.segmentIds.length} road segment${validation.segmentIds.length === 1 ? "" : "s"} (+$${validation.refund} salvage)`,
+    cost: -validation.refund,
   };
 }
 
 export function attemptDemolishRoad(save: LivingRealmSave, segmentId: string): TransactionResult {
   const region = save.regions[save.activeRegionId];
-  const roads = normalizeRoadSegments(region.roads);
-  const removed = roads.find((segment) => segment.id === segmentId);
-  if (!removed) {
+  const segment = normalizeRoadSegments(region.roads).find((road) => road.id === segmentId);
+  if (!segment) {
     return { save, ok: false, reason: "Road segment not found", cost: 0 };
   }
-  const nextRoads = roads.filter((segment) => segment.id !== segmentId);
-  const before = analyzeRoadNetwork(region.grid, roads).summary;
-  const after = analyzeRoadNetwork(region.grid, nextRoads).summary;
-  if (after.connectedBuiltBuildings < before.connectedBuiltBuildings) {
-    return {
-      save,
-      ok: false,
-      reason: "This road provides access to a building; add an alternate connection first",
-      cost: 0,
-    };
-  }
-  const nextSave = finalizeRegionUpdate(save, { ...region, roads: nextRoads });
-  return {
-    save: nextSave,
-    ok: true,
-    reason: `${ROAD_CATEGORY_SPECS[removed.category].label} removed`,
-    cost: 0,
-  };
+  const start = segment.orientation === "h"
+    ? { rLine: segment.line, cLine: segment.pos }
+    : { rLine: segment.pos, cLine: segment.line };
+  const end = segment.orientation === "h"
+    ? { rLine: segment.line, cLine: segment.pos + 1 }
+    : { rLine: segment.pos + 1, cLine: segment.line };
+  return attemptRemoveRoadPath(save, start, end);
 }
 
 export function validateAirportPlacement(

@@ -9,6 +9,7 @@ import {
   attemptConstructFacility,
   attemptDemolishFacility,
   attemptDemolishRoad,
+  attemptRemoveRoadPath,
   attemptHireWorkers,
   attemptRepairFacility,
   attemptUpgradeDistrict,
@@ -27,6 +28,8 @@ import {
   tickTownSimulation,
   TOWN_DAY_DURATION_SEC,
   validateFacilityUpgrade,
+  validateRoadPathConstruction,
+  validateRoadRemoval,
   validateAirportPlacement,
   WEATHER_CATALOG,
 } from "../src/state/cityStore.ts";
@@ -612,6 +615,7 @@ test("Test 13: Collision-free 2D-OBB traffic across Levels 2-4 and destination-d
     const snapshot = buildGraphicsWorldSnapshot(region);
     const vehicles = createTrafficSimulationState(snapshot.vehicles);
     const pedSetup = createPedestrianAgents(region, 22);
+    const roadNetwork = analyzeRoadNetwork(region.grid, region.roads);
 
     assert.ok(vehicles.length >= 4, `Tier ${tier} should have active vehicles`);
     assert.ok(pedSetup.graph.nodes.size >= 16, `Tier ${tier} pedestrian graph should be populated`);
@@ -630,6 +634,7 @@ test("Test 13: Collision-free 2D-OBB traffic across Levels 2-4 and destination-d
         transitReliability: region.transit.reliability,
         simSpeedMultiplier: 1,
         pedestrians: pedObs,
+        roadNetwork,
       });
       stepPedestrianSystem(
         pedSetup.agents,
@@ -699,6 +704,89 @@ test("Test 14: Traffic deadlock recovery automatically nudges vehicles stuck in 
   assert.ok(vState.x > 10, "Stuck vehicle must be automatically nudged forward by anti-deadlock recovery");
 });
 
+test("traffic follows connected editable roads and turns around instead of leaving the graph", () => {
+  const region = createDefaultRealmSave().regions.sunlit_valley;
+  const oneEdge = [
+    { id: "H:7:6", orientation: "h" as const, line: 7, pos: 6, category: "local" as const, isStarter: false },
+  ];
+  const disconnectedEnd = analyzeRoadNetwork(region.grid, oneEdge);
+  const vehicle: TrafficVehicleState = {
+    instanceId: "test:graph-route",
+    kind: "pickup",
+    axis: "x",
+    laneCoord: 29.45,
+    dir: 1,
+    x: 12,
+    z: 29.45,
+    yaw: Math.PI / 2,
+    baseSpeed: 8,
+    currentSpeed: 8,
+    roadExtent: 56,
+    corridor: "collector",
+    operationalState: "active",
+    phaseOffset: 0,
+    turnArc: null,
+    lastTurnCornerKey: null,
+    dwellRemaining: 0,
+    lastStopId: null,
+  };
+  const options = {
+    dt: 0.05,
+    weatherSpeedMult: 1,
+    transitReliability: 100,
+    roadNetwork: disconnectedEnd,
+  };
+  for (let frame = 0; frame < 140; frame++) stepTrafficSystem([vehicle], options);
+  assert.ok(vehicle.x < 28, "Vehicle must U-turn at the end of a connected road");
+
+  const extended = analyzeRoadNetwork(region.grid, [
+    ...oneEdge,
+    { id: "H:7:7", orientation: "h" as const, line: 7, pos: 7, category: "local" as const, isStarter: false },
+  ]);
+  const extendedVehicle = { ...vehicle, x: 12, dir: 1 as const, turnArc: null, currentSpeed: 8 };
+  let maxX = extendedVehicle.x;
+  for (let frame = 0; frame < 140; frame++) {
+    stepTrafficSystem([extendedVehicle], { ...options, roadNetwork: extended });
+    maxX = Math.max(maxX, extendedVehicle.x);
+  }
+  assert.ok(
+    maxX > 35,
+    `Vehicle should use a newly connected road extension (max x ${maxX.toFixed(2)}, final x ${extendedVehicle.x.toFixed(2)})`
+  );
+
+  const bus = {
+    ...vehicle,
+    instanceId: "test:bus-road-access",
+    kind: "bus" as const,
+    laneCoord: 29.45,
+    x: 12,
+    z: 29.45,
+    yaw: Math.PI / 2,
+    dir: 1 as const,
+    turnArc: null,
+    currentSpeed: 8,
+    lastTurnCornerKey: null,
+  };
+  let localBusMaxX = bus.x;
+  for (let frame = 0; frame < 100; frame++) {
+    stepTrafficSystem([bus], { ...options, roadNetwork: extended });
+    localBusMaxX = Math.max(localBusMaxX, bus.x);
+  }
+  assert.ok(localBusMaxX < 28, "Bus should not enter a non-transit-capable local road");
+
+  const collectorNetwork = analyzeRoadNetwork(region.grid, [
+    { ...oneEdge[0], category: "collector" },
+    { id: "H:7:7", orientation: "h", line: 7, pos: 7, category: "collector", isStarter: false },
+  ]);
+  const collectorBus = { ...bus, x: 12, dir: 1 as const, turnArc: null, currentSpeed: 8 };
+  let collectorBusMaxX = collectorBus.x;
+  for (let frame = 0; frame < 100; frame++) {
+    stepTrafficSystem([collectorBus], { ...options, roadNetwork: collectorNetwork });
+    collectorBusMaxX = Math.max(collectorBusMaxX, collectorBus.x);
+  }
+  assert.ok(collectorBusMaxX > 35, "Bus should use the same road after it gains bus-capable status");
+});
+
 test("Added buses serve built transit stops with a timed dwell", () => {
   const base = createDefaultRealmSave();
   const region = base.regions[base.activeRegionId];
@@ -759,7 +847,13 @@ test("Added buses serve built transit stops with a timed dwell", () => {
   }
   state.currentSpeed = 8;
 
-  const options = { dt: 0.05, weatherSpeedMult: 1, transitReliability: 100, transitStops: [stop] };
+  const options = {
+    dt: 0.05,
+    weatherSpeedMult: 1,
+    transitReliability: 100,
+    transitStops: [stop],
+    roadNetwork: analyzeRoadNetwork(region.grid, region.roads),
+  };
   for (let frame = 0; frame < 100 && state.dwellRemaining === 0; frame++) {
     stepTrafficSystem([state], options);
   }
@@ -856,6 +950,79 @@ test("dynamic road paths must connect to town and change capacity, upkeep, and r
   );
   assert.equal(disconnected.ok, false);
   assert.match(disconnected.reason, /connect to the existing town network/i);
+});
+
+test("road path previews match construction, category changes, and safe salvage transactions", () => {
+  const initial = createDefaultRealmSave();
+  const region = initial.regions[initial.activeRegionId];
+  region.metrics.cash = 5000;
+  const start = { rLine: 3, cLine: 5 };
+  const end = { rLine: 2, cLine: 5 };
+  const preview = validateRoadPathConstruction(region, start, end, "transit");
+  assert.equal(preview.permitted, true);
+
+  const built = attemptBuildRoadPath(initial, start, end, "transit");
+  assert.equal(built.ok, true);
+  assert.equal(built.cost, preview.cost);
+  const savedRoads = importRealmSaveJson(exportRealmSaveJson(built.save));
+  assert.ok(savedRoads);
+  assert.equal(
+    savedRoads.regions[savedRoads.activeRegionId].roads?.some(
+      (road) => road.id === "V:5:2" && road.category === "transit"
+    ),
+    true
+  );
+
+  const builtRegion = built.save.regions[built.save.activeRegionId];
+  const downgrade = validateRoadPathConstruction(builtRegion, start, end, "local");
+  assert.equal(downgrade.permitted, true);
+  assert.equal(downgrade.cost, 8);
+  const downgraded = attemptBuildRoadPath(built.save, start, end, "local");
+  assert.equal(downgraded.ok, true);
+  assert.equal(downgraded.cost, downgrade.cost);
+
+  const removalRegion = downgraded.save.regions[downgraded.save.activeRegionId];
+  const removal = validateRoadRemoval(removalRegion, start, end);
+  assert.equal(removal.permitted, true);
+  assert.equal(removal.segmentIds.length, 1);
+  const removed = attemptRemoveRoadPath(downgraded.save, start, end);
+  assert.equal(removed.ok, true);
+  assert.equal(removed.cost, -removal.refund);
+  assert.equal(
+    removed.save.regions[removed.save.activeRegionId].metrics.cash,
+    removalRegion.metrics.cash + removal.refund
+  );
+
+  const protectedSave = createDefaultRealmSave();
+  const protectedRegion = protectedSave.regions[protectedSave.activeRegionId];
+  protectedRegion.grid = protectedRegion.grid.map((block) =>
+    block.row === 4 && block.col === 5
+      ? {
+          ...block,
+          facility: "housing",
+          facilityLevel: 1,
+          unlocked: true,
+          quarter: "residential_ne",
+        }
+      : { ...block, facility: "none", facilityLevel: undefined }
+  );
+  protectedRegion.roads = [
+    { id: "H:5:5", orientation: "h", line: 5, pos: 5, category: "local", isStarter: false },
+  ];
+  const protectedPath = validateRoadRemoval(
+    protectedRegion,
+    { rLine: 5, cLine: 5 },
+    { rLine: 5, cLine: 6 }
+  );
+  assert.equal(protectedPath.permitted, false);
+  assert.match(protectedPath.reason ?? "", /provides access to a building/i);
+  const blockedRemoval = attemptRemoveRoadPath(
+    protectedSave,
+    { rLine: 5, cLine: 5 },
+    { rLine: 5, cLine: 6 }
+  );
+  assert.equal(blockedRemoval.ok, false);
+  assert.equal(blockedRemoval.save, protectedSave);
 });
 
 test("airports use connected multi-parcel state, upgrade footprint, effects, and save hydration", () => {

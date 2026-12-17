@@ -2,6 +2,15 @@ import type {
   GraphicsBuildingEntity,
   GraphicsVehicleEntity,
 } from "../types/graphics";
+import type { RoadSegmentRecord } from "../types/city.ts";
+import {
+  getRoadEdgeCurveOffset,
+  makeRoadEdgeId,
+  makeRoadNodeKey,
+  ROAD_CELL_SIZE,
+  ROAD_CATEGORY_RANK,
+  type RoadNetworkAnalysis,
+} from "../state/roadNetwork.ts";
 
 export type VehicleKind = GraphicsVehicleEntity["vehicleType"];
 
@@ -96,7 +105,7 @@ export interface TrafficVehicleState {
   lastStopId: string | null;
 }
 
-const BLOCK_SPACING = 28;
+const BLOCK_SPACING = ROAD_CELL_SIZE;
 
 export function yawForDirection(axis: "x" | "z", dir: 1 | -1): number {
   if (axis === "x") return dir > 0 ? Math.PI / 2 : -Math.PI / 2;
@@ -259,6 +268,7 @@ export interface TrafficStepOptions {
   simSpeedMultiplier?: number;
   pedestrians?: CrosswalkPedestrianObstacle[];
   transitStops?: readonly TransitStop[];
+  roadNetwork?: RoadNetworkAnalysis;
 }
 
 function getIntersectionLines(roadExtent: number): number[] {
@@ -268,6 +278,151 @@ function getIntersectionLines(roadExtent: number): number[] {
     lines.push(k * BLOCK_SPACING);
   }
   return lines;
+}
+
+function getRoadNodeAtIntersection(
+  axis: "x" | "z",
+  line: number,
+  laneCoord: number
+): { rLine: number; cLine: number } {
+  const travelLine = Math.round(line / BLOCK_SPACING + 6);
+  const laneLine = Math.round(laneCoord / BLOCK_SPACING + 6);
+  return axis === "x"
+    ? { rLine: laneLine, cLine: travelLine }
+    : { rLine: travelLine, cLine: laneLine };
+}
+
+function getRoadEdgeIdLeavingNode(
+  node: { rLine: number; cLine: number },
+  axis: "x" | "z",
+  dir: 1 | -1
+): string {
+  if (axis === "x") {
+    return makeRoadEdgeId("h", node.rLine, dir > 0 ? node.cLine : node.cLine - 1);
+  }
+  return makeRoadEdgeId("v", node.cLine, dir > 0 ? node.rLine : node.rLine - 1);
+}
+
+function canVehicleUseRoad(
+  segment: RoadSegmentRecord | undefined,
+  kind: VehicleKind,
+  connectedIds: ReadonlySet<string>
+): segment is RoadSegmentRecord {
+  if (!segment || !connectedIds.has(segment.id)) return false;
+  if (segment.isStarter) return true;
+  if (kind === "bus") {
+    return ROAD_CATEGORY_RANK[segment.category] >= ROAD_CATEGORY_RANK.collector;
+  }
+  if (kind === "tram") return segment.category === "transit";
+  return true;
+}
+
+function getConnectedRoadExtent(network: RoadNetworkAnalysis, fallback: number): number {
+  let extent = fallback;
+  for (const key of network.connectedNodeKeys) {
+    const [rLine, cLine] = key.split(",").map(Number);
+    if (!Number.isFinite(rLine) || !Number.isFinite(cLine)) continue;
+    extent = Math.max(
+      extent,
+      Math.abs((rLine - 6) * BLOCK_SPACING),
+      Math.abs((cLine - 6) * BLOCK_SPACING)
+    );
+  }
+  return extent;
+}
+
+function createRoadTurnArc(
+  vehicle: TrafficVehicleState,
+  line: number,
+  nextAxis: "x" | "z",
+  nextDir: 1 | -1
+): TrafficTurnArc {
+  const nextLaneCoord =
+    line + (nextAxis === "x" ? (nextDir > 0 ? 1.45 : -1.45) : nextDir > 0 ? -1.45 : 1.45);
+  const startX = vehicle.x;
+  const startZ = vehicle.z;
+  const ctrlX = vehicle.axis === "x" ? nextLaneCoord : vehicle.laneCoord;
+  const ctrlZ = vehicle.axis === "x" ? vehicle.laneCoord : nextLaneCoord;
+  const endX = nextAxis === "x" ? line + nextDir * 4.2 : nextLaneCoord;
+  const endZ = nextAxis === "z" ? line + nextDir * 4.2 : nextLaneCoord;
+  return {
+    cornerX: vehicle.axis === "x" ? line : vehicle.laneCoord,
+    cornerZ: vehicle.axis === "x" ? vehicle.laneCoord : line,
+    startX,
+    startZ,
+    ctrlX,
+    ctrlZ,
+    endX,
+    endZ,
+    targetAxis: nextAxis,
+    targetLaneCoord: nextLaneCoord,
+    targetDir: nextDir,
+    progress: 0,
+    duration: 0.72,
+  };
+}
+
+function createRoadUTurnArc(
+  vehicle: TrafficVehicleState,
+  line: number
+): TrafficTurnArc {
+  const targetLaneCoord = Math.round(vehicle.laneCoord / BLOCK_SPACING) * BLOCK_SPACING * 2 -
+    vehicle.laneCoord;
+  const startX = vehicle.axis === "x" ? vehicle.x : vehicle.laneCoord;
+  const startZ = vehicle.axis === "z" ? vehicle.z : vehicle.laneCoord;
+  const endX = vehicle.axis === "x" ? line - vehicle.dir * 4.2 : targetLaneCoord;
+  const endZ = vehicle.axis === "z" ? line - vehicle.dir * 4.2 : targetLaneCoord;
+  const ctrlX = vehicle.axis === "x" ? line + vehicle.dir * 5 : vehicle.laneCoord;
+  const ctrlZ = vehicle.axis === "z" ? line + vehicle.dir * 5 : vehicle.laneCoord;
+  return {
+    cornerX: vehicle.axis === "x" ? line : vehicle.laneCoord,
+    cornerZ: vehicle.axis === "z" ? line : vehicle.laneCoord,
+    startX,
+    startZ,
+    ctrlX,
+    ctrlZ,
+    endX,
+    endZ,
+    targetAxis: vehicle.axis,
+    targetLaneCoord,
+    targetDir: vehicle.dir === 1 ? -1 : 1,
+    progress: 0,
+    duration: 0.92,
+  };
+}
+
+function getVehicleRoadCurveOffset(
+  network: RoadNetworkAnalysis,
+  vehicle: TrafficVehicleState
+): { x: number; z: number } {
+  const coordinate = vehicle.axis === "x" ? vehicle.x : vehicle.z;
+  const gridCoordinate = coordinate / BLOCK_SPACING + 6;
+  const pos = vehicle.dir > 0 ? Math.floor(gridCoordinate) : Math.ceil(gridCoordinate) - 1;
+  if (pos < 0 || pos >= 12) return { x: 0, z: 0 };
+  const line = Math.round(vehicle.laneCoord / BLOCK_SPACING + 6);
+  const segmentId = vehicle.axis === "x"
+    ? makeRoadEdgeId("h", line, pos)
+    : makeRoadEdgeId("v", line, pos);
+  const segment = network.segmentsById.get(segmentId);
+  if (!segment || !network.connectedSegmentIds.has(segmentId)) return { x: 0, z: 0 };
+  const progress = Math.max(0, Math.min(1, gridCoordinate - pos));
+  const offset = getRoadEdgeCurveOffset(segment, progress);
+  return segment.orientation === "h" ? { x: 0, z: -offset } : { x: offset, z: 0 };
+}
+
+function getVehicleRoadSegmentId(
+  network: RoadNetworkAnalysis,
+  vehicle: TrafficVehicleState
+): string {
+  const coordinate = vehicle.axis === "x" ? vehicle.x : vehicle.z;
+  const gridCoordinate = coordinate / BLOCK_SPACING + 6;
+  const pos = vehicle.dir > 0 ? Math.floor(gridCoordinate) : Math.ceil(gridCoordinate) - 1;
+  if (pos < 0 || pos >= 12) return "";
+  const line = Math.round(vehicle.laneCoord / BLOCK_SPACING + 6);
+  const segmentId = vehicle.axis === "x"
+    ? makeRoadEdgeId("h", line, pos)
+    : makeRoadEdgeId("v", line, pos);
+  return network.segmentsById.has(segmentId) ? segmentId : "";
 }
 
 /**
@@ -285,14 +440,17 @@ export function stepTrafficSystem(
     simSpeedMultiplier = 1,
     pedestrians = [],
     transitStops = [],
+    roadNetwork,
   } = options;
 
   if (simSpeedMultiplier <= 0 || dt <= 0 || vehicles.length === 0) return;
 
   const effectiveDt = Math.min(0.05, dt) * simSpeedMultiplier;
   const transitScale = 0.68 + 0.32 * (Math.max(0, Math.min(100, transitReliability)) / 100);
-  const loopExtent = vehicles[0].roadExtent;
-  const loopLen = loopExtent * 2;
+  const loopExtent = roadNetwork
+    ? getConnectedRoadExtent(roadNetwork, vehicles[0].roadExtent)
+    : vehicles[0].roadExtent;
+  const loopLen = roadNetwork ? Number.POSITIVE_INFINITY : loopExtent * 2;
   const lines = getIntersectionLines(loopExtent);
 
   for (let i = 0; i < vehicles.length; i++) {
@@ -383,6 +541,7 @@ export function stepTrafficSystem(
         v.dir = arc.targetDir;
         v.yaw = yawForDirection(v.axis, v.dir);
         v.turnArc = null;
+        if (roadNetwork) v.lastTurnCornerKey = null;
       }
       continue;
     }
@@ -426,7 +585,7 @@ export function stepTrafficSystem(
       const otherPos = v.axis === "x" ? other.x : other.z;
       const rawDelta = (otherPos - curPos) * v.dir;
       const delta =
-        !other.turnArc && other.dir === v.dir
+        !roadNetwork && !other.turnArc && other.dir === v.dir
           ? (rawDelta + loopLen) % loopLen
           : rawDelta;
       if (delta > 0.05) {
@@ -459,6 +618,24 @@ export function stepTrafficSystem(
 
       const crossX = v.axis === "x" ? line : v.laneCoord;
       const crossZ = v.axis === "x" ? v.laneCoord : line;
+      const graphNode = roadNetwork
+        ? getRoadNodeAtIntersection(v.axis, line, v.laneCoord)
+        : null;
+
+      if (roadNetwork && graphNode) {
+        const fromNode = v.axis === "x"
+          ? { ...graphNode, cLine: graphNode.cLine - v.dir }
+          : { ...graphNode, rLine: graphNode.rLine - v.dir };
+        const incomingId = v.axis === "x"
+          ? makeRoadEdgeId("h", graphNode.rLine, Math.min(fromNode.cLine, graphNode.cLine))
+          : makeRoadEdgeId("v", graphNode.cLine, Math.min(fromNode.rLine, graphNode.rLine));
+        const incoming = roadNetwork.segmentsById.get(incomingId);
+        if (!canVehicleUseRoad(incoming, v.kind, roadNetwork.connectedSegmentIds)) {
+          const availableDistance = Math.max(0, distToLine - dimV.halfLength - 1);
+          targetSpeed = Math.min(targetSpeed, Math.sqrt(56 * availableDistance));
+          continue;
+        }
+      }
 
       // Pedestrians actively crossing near this intersection crosswalk
       for (const ped of pedestrians) {
@@ -517,44 +694,99 @@ export function stepTrafficSystem(
         Math.abs(Math.abs(v.laneCoord) - BLOCK_SPACING) < 2.2 &&
         Math.abs(Math.abs(line) - BLOCK_SPACING) < 1.0;
 
-      if (
+      if (roadNetwork && graphNode) {
+        const nodeKey = makeRoadNodeKey(graphNode.rLine, graphNode.cLine);
+        const getOutgoing = (
+          axis: "x" | "z",
+          dir: 1 | -1
+        ): { axis: "x" | "z"; dir: 1 | -1; segment: RoadSegmentRecord } | null => {
+          const edgeId = getRoadEdgeIdLeavingNode(graphNode, axis, dir);
+          const segment = roadNetwork.segmentsById.get(edgeId);
+          if (!canVehicleUseRoad(segment, v.kind, roadNetwork.connectedSegmentIds)) return null;
+          return { axis, dir, segment };
+        };
+        const straight = getOutgoing(v.axis, v.dir);
+        const reverse = getOutgoing(v.axis, v.dir === 1 ? -1 : 1);
+        const sides = [
+          getOutgoing("x", -1),
+          getOutgoing("x", 1),
+          getOutgoing("z", -1),
+          getOutgoing("z", 1),
+        ].filter((candidate): candidate is NonNullable<typeof candidate> =>
+          candidate !== null && candidate.axis !== v.axis
+        );
+        const canTurnNow =
+          v.lastTurnCornerKey !== nodeKey &&
+          distToLine >= 3.2 &&
+          distToLine <= 6.4 &&
+          targetSpeed > 1.0;
+
+        if (canTurnNow) {
+          let chosen = null as (typeof sides)[number] | null;
+          if (onBoulevardRing) {
+            const shouldTurn =
+              (Math.round(v.phaseOffset * 10) + Math.abs(Math.round(line))) % 3 === 0;
+            if (shouldTurn) {
+              const nextAxis: "x" | "z" = v.axis === "x" ? "z" : "x";
+              const nextDir: 1 | -1 =
+                v.axis === "x"
+                  ? v.dir > 0 ? 1 : -1
+                  : v.dir > 0 ? -1 : 1;
+              chosen = sides.find(
+                (candidate) => candidate.axis === nextAxis && candidate.dir === nextDir
+              ) ?? null;
+            }
+          }
+
+          if (!chosen) {
+            const upgradedSides = sides
+              .filter((candidate) => !candidate.segment.isStarter)
+              .sort(
+                (a, b) =>
+                  ROAD_CATEGORY_RANK[b.segment.category] -
+                  ROAD_CATEGORY_RANK[a.segment.category]
+              );
+            const choiceSeed =
+              Math.round(v.phaseOffset * 10) + graphNode.rLine * 7 + graphNode.cLine * 13;
+            if (upgradedSides.length > 0 && Math.abs(choiceSeed) % 3 === 0) {
+              chosen = upgradedSides[Math.abs(choiceSeed) % upgradedSides.length];
+            }
+          }
+
+          if (!chosen && !straight && sides.length > 0) {
+            const choiceSeed = graphNode.rLine * 11 + graphNode.cLine * 17 + Math.round(v.phaseOffset * 10);
+            chosen = sides[Math.abs(choiceSeed) % sides.length];
+          }
+
+          if (chosen) {
+            v.lastTurnCornerKey = nodeKey;
+            v.turnArc = createRoadTurnArc(v, line, chosen.axis, chosen.dir);
+            break;
+          }
+          if (!straight && reverse) {
+            v.lastTurnCornerKey = nodeKey;
+            v.turnArc = createRoadUTurnArc(v, line);
+            break;
+          }
+        }
+
+        if (!straight && !sides.length) {
+          const availableDistance = Math.max(0, distToLine - dimV.halfLength - 1);
+          targetSpeed = Math.min(targetSpeed, Math.sqrt(56 * availableDistance));
+        }
+      } else if (
         onBoulevardRing &&
         targetSpeed > 2.0 &&
         v.lastTurnCornerKey !== cornerKey &&
         distToLine >= 3.2 &&
         distToLine <= 4.4
       ) {
-        // Turn cleanly inward around the central square (clock/counter-clockwise along boulevard)
         const shouldTurn = ((Math.round(v.phaseOffset * 10) + Math.abs(Math.round(line))) % 3) === 0;
         if (shouldTurn) {
           const nextAxis: "x" | "z" = v.axis === "x" ? "z" : "x";
-          // Right-hand turn direction onto perpendicular boulevard
           const nextDir: 1 | -1 = v.axis === "x" ? (v.dir > 0 ? 1 : -1) : v.dir > 0 ? -1 : 1;
-          const nextLaneCoord =
-            line + (nextAxis === "x" ? (nextDir > 0 ? 1.45 : -1.45) : nextDir > 0 ? -1.45 : 1.45);
-          const startX = v.x;
-          const startZ = v.z;
-          const ctrlX = v.axis === "x" ? nextLaneCoord : v.laneCoord;
-          const ctrlZ = v.axis === "x" ? v.laneCoord : nextLaneCoord;
-          const endX = nextAxis === "x" ? line + nextDir * 4.2 : nextLaneCoord;
-          const endZ = nextAxis === "z" ? line + nextDir * 4.2 : nextLaneCoord;
-
           v.lastTurnCornerKey = cornerKey;
-          v.turnArc = {
-            cornerX: crossX,
-            cornerZ: crossZ,
-            startX,
-            startZ,
-            ctrlX,
-            ctrlZ,
-            endX,
-            endZ,
-            targetAxis: nextAxis,
-            targetLaneCoord: nextLaneCoord,
-            targetDir: nextDir,
-            progress: 0,
-            duration: 0.72,
-          };
+          v.turnArc = createRoadTurnArc(v, line, nextAxis, nextDir);
           break;
         }
       }
@@ -582,7 +814,7 @@ export function stepTrafficSystem(
       else nextZ = upcomingStop.position;
     }
 
-    if (!arrivingAtStop && v.axis === "x") {
+    if (!roadNetwork && !arrivingAtStop && v.axis === "x") {
       if (nextX > loopExtent) {
         nextX = -loopExtent;
         wrapped = true;
@@ -590,7 +822,7 @@ export function stepTrafficSystem(
         nextX = loopExtent;
         wrapped = true;
       }
-    } else if (!arrivingAtStop) {
+    } else if (!roadNetwork && !arrivingAtStop) {
       if (nextZ > loopExtent) {
         nextZ = -loopExtent;
         wrapped = true;
@@ -598,6 +830,13 @@ export function stepTrafficSystem(
         nextZ = loopExtent;
         wrapped = true;
       }
+    }
+
+    if (roadNetwork) {
+      const nextState = { ...v, x: nextX, z: nextZ };
+      const curveOffset = getVehicleRoadCurveOffset(roadNetwork, nextState);
+      nextX += curveOffset.x;
+      nextZ += curveOffset.z;
     }
 
     const candidate = { ...v, x: nextX, z: nextZ };
@@ -631,7 +870,15 @@ export function stepTrafficSystem(
         const testX = v.axis === "x" ? v.x + nudge : v.x;
         const testZ = v.axis === "z" ? v.z + nudge : v.z;
         const nudgeCandidate = { ...v, x: testX, z: testZ };
-        let nudgeBlocked = false;
+        let nudgeBlocked = roadNetwork
+          ? !canVehicleUseRoad(
+              roadNetwork.segmentsById.get(
+                getVehicleRoadSegmentId(roadNetwork, nudgeCandidate)
+              ),
+              v.kind,
+              roadNetwork.connectedSegmentIds
+            )
+          : false;
         for (let j = 0; j < vehicles.length; j++) {
           if (i === j) continue;
           if (checkVehiclesOverlap(nudgeCandidate, vehicles[j], 0.2)) {

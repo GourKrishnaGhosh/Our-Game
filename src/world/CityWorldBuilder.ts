@@ -6,6 +6,7 @@ import type {
   FacilityType,
   RegionId,
   RoadCategory,
+  RoadSegmentRecord,
   WeatherType,
 } from "../types/city";
 import type { GraphicsWorldContractSnapshot } from "../types/graphics";
@@ -29,7 +30,11 @@ import { createStylizedMaterialSet, type StylizedMaterialSet } from "./MaterialL
 import { buildSpatialPrototype, type SpatialPrototypeResult } from "./SpatialPrototype";
 import type { PreviewTierOption } from "./PrototypePreviewControl";
 import { buildGraphicsWorldSnapshot } from "./graphicsContract";
-import { WEATHER_CATALOG } from "../state/cityStore";
+import {
+  validateRoadPathConstruction,
+  validateRoadRemoval,
+  WEATHER_CATALOG,
+} from "../state/cityStore";
 import { gridCellCenter } from "./StreetNetwork";
 import { buildParcelGrassMesh } from "./GrassSystem";
 import {
@@ -53,15 +58,38 @@ import {
   type PedestrianAgentState,
 } from "./pedestrianSystem";
 import {
+  analyzeRoadNetwork,
+  buildRoadPathSegments,
+  getRoadEdgeCurveOffset,
   generateStarterRoadsForTier,
   isAirportAnchorBlock,
+  normalizeRoadSegments,
   roadNodeToWorld,
   ROAD_CATEGORY_SPECS,
+  worldToNearestRoadNode,
+  type RoadNodeCoord,
 } from "../state/roadNetwork.ts";
+
+export type RoadToolMode = "build" | "remove" | null;
+
+export interface RoadPathPreviewInfo {
+  mode: Exclude<RoadToolMode, null>;
+  permitted: boolean;
+  reason: string | null;
+  segmentCount: number;
+  amount: number;
+}
 
 export interface CityWorldCallbacks {
   onSelectBlock?: (row: number, col: number) => void;
-  onSelectRoad?: (segmentId: string) => void;
+  onRoadDraftChange?: (node: RoadNodeCoord | null) => void;
+  onRoadPathPreview?: (preview: RoadPathPreviewInfo | null) => void;
+  onSelectRoadPath?: (
+    start: RoadNodeCoord,
+    end: RoadNodeCoord,
+    mode: Exclude<RoadToolMode, null>,
+    category: RoadCategory
+  ) => void;
 }
 
 export interface PlacementPreviewSpec {
@@ -78,7 +106,7 @@ export interface CityWorldController {
   focusBlock: (row: number, col: number) => void;
   setZoningOverlay: (enabled: boolean) => void;
   setPlacementPreview: (spec: PlacementPreviewSpec | null) => void;
-  setRoadSelectionMode: (enabled: boolean) => void;
+  setRoadToolMode: (mode: RoadToolMode, category?: RoadCategory) => void;
   setMoveInput: (dx: number, dz: number, boost: boolean) => void;
   adjustZoom: (delta: number) => void;
   setPreviewTier?: (tier: PreviewTierOption) => void;
@@ -370,9 +398,40 @@ export function createCityWorld(
   placementPreviewGroup.visible = false;
   scene.add(placementPreviewGroup);
 
+  const roadPreviewGroup = new THREE.Group();
+  roadPreviewGroup.visible = false;
+  scene.add(roadPreviewGroup);
+  const roadPreviewGeometry = new THREE.BoxGeometry(1, 0.13, 1);
+  const roadPreviewMaterials = {
+    valid: new THREE.MeshBasicMaterial({
+      color: "#34D399",
+      transparent: true,
+      opacity: 0.68,
+      depthWrite: false,
+    }),
+    invalid: new THREE.MeshBasicMaterial({
+      color: "#FB7185",
+      transparent: true,
+      opacity: 0.68,
+      depthWrite: false,
+    }),
+    remove: new THREE.MeshBasicMaterial({
+      color: "#FBBF24",
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false,
+    }),
+  };
+  const roadPreviewMeshes = Array.from({ length: 32 }, () => {
+    const mesh = new THREE.Mesh(roadPreviewGeometry, roadPreviewMaterials.valid);
+    mesh.userData.isSharedGeometry = true;
+    mesh.visible = false;
+    roadPreviewGroup.add(mesh);
+    return mesh;
+  });
+
   const blockHitMeshes: THREE.Object3D[] = [];
   const townHitMeshes: THREE.Object3D[] = [];
-  const roadHitMeshes: THREE.Object3D[] = [];
   const prototypeHitMeshes: THREE.Object3D[] = [];
 
   const prototypeGroup = new THREE.Group();
@@ -390,7 +449,92 @@ export function createCityWorld(
   let hoveredCell: { row: number; col: number } | null = null;
   let zoningOverlayEnabled = false;
   let placementPreviewKey: string | null = null;
-  let roadSelectionMode = false;
+  let roadToolMode: RoadToolMode = null;
+  let roadToolCategory: RoadCategory = "local";
+  let roadDraftStart: RoadNodeCoord | null = null;
+  let hoveredRoadNode: RoadNodeCoord | null = null;
+
+  const updateRoadPathPreview = () => {
+    for (const mesh of roadPreviewMeshes) mesh.visible = false;
+    if (
+      !roadToolMode ||
+      !roadDraftStart ||
+      !hoveredRoadNode ||
+      (roadDraftStart.rLine === hoveredRoadNode.rLine &&
+        roadDraftStart.cLine === hoveredRoadNode.cLine)
+    ) {
+      roadPreviewGroup.visible = false;
+      callbacks.onRoadPathPreview?.(null);
+      return;
+    }
+
+    const path = buildRoadPathSegments(
+      roadDraftStart,
+      hoveredRoadNode,
+      roadToolMode === "build" ? roadToolCategory : "local"
+    );
+    const buildValidation = roadToolMode === "build"
+      ? validateRoadPathConstruction(
+          currentRegionState,
+          roadDraftStart,
+          hoveredRoadNode,
+          roadToolCategory
+        )
+      : null;
+    const removeValidation = roadToolMode === "remove"
+      ? validateRoadRemoval(currentRegionState, roadDraftStart, hoveredRoadNode)
+      : null;
+    const existingRoadMap = new Map(
+      normalizeRoadSegments(currentRegionState.roads).map((segment) => [segment.id, segment])
+    );
+    const existingRoadIds = new Set(existingRoadMap.keys());
+    const segments = roadToolMode === "remove"
+      ? path.segments.filter((segment) => existingRoadIds.has(segment.id))
+      : path.segments;
+    const previewInfo: RoadPathPreviewInfo = roadToolMode === "build"
+      ? {
+          mode: "build",
+          permitted: Boolean(buildValidation?.permitted),
+          reason: buildValidation?.reason ?? path.blockedReason,
+          segmentCount: (buildValidation?.newCount ?? 0) + (buildValidation?.upgradeCount ?? 0),
+          amount: buildValidation?.cost ?? 0,
+        }
+      : {
+          mode: "remove",
+          permitted: Boolean(removeValidation?.permitted),
+          reason: removeValidation?.reason ?? path.blockedReason,
+          segmentCount: removeValidation?.segmentIds.length ?? 0,
+          amount: removeValidation?.refund ?? 0,
+        };
+
+    segments.forEach((segment, index) => {
+      const mesh = roadPreviewMeshes[index];
+      if (!mesh) return;
+      const start = segment.orientation === "h"
+        ? roadNodeToWorld(segment.line, segment.pos)
+        : roadNodeToWorld(segment.pos, segment.line);
+      const end = segment.orientation === "h"
+        ? roadNodeToWorld(segment.line, segment.pos + 1)
+        : roadNodeToWorld(segment.pos + 1, segment.line);
+      const currentRoad = existingRoadMap.get(segment.id);
+      const spec = ROAD_CATEGORY_SPECS[
+        roadToolMode === "build" ? roadToolCategory : currentRoad?.category ?? segment.category
+      ];
+      const isExisting = existingRoadIds.has(segment.id);
+      mesh.material =
+        roadToolMode === "remove"
+          ? previewInfo.permitted && isExisting
+            ? roadPreviewMaterials.remove
+            : roadPreviewMaterials.invalid
+          : previewInfo.permitted ? roadPreviewMaterials.valid : roadPreviewMaterials.invalid;
+      mesh.position.set((start.x + end.x) * 0.5, 0.17, (start.z + end.z) * 0.5);
+      mesh.rotation.set(0, segment.orientation === "h" ? Math.PI / 2 : 0, 0);
+      mesh.scale.set(spec.width + spec.sidewalkWidth * 2, 1, 28);
+      mesh.visible = true;
+    });
+    roadPreviewGroup.visible = segments.length > 0 && previewTierOverride === null;
+    callbacks.onRoadPathPreview?.(previewInfo);
+  };
 
   const updateSelectionRingPos = () => {
     if (!selectedCell) {
@@ -423,6 +567,18 @@ export function createCityWorld(
   let currentSimSpeed: 0 | 1 | 2 = 1;
   let trafficStates: TrafficVehicleState[] = [];
   let transitStops: TransitStop[] = [];
+  let trafficRoadNetwork = analyzeRoadNetwork(
+    initialRegion.grid,
+    initialRegion.roads ?? generateStarterRoadsForTier(initialRegion.tier)
+  );
+  const getRoadNetworkSignature = (region: CityRegionState) =>
+    normalizeRoadSegments(
+      region.roads ?? generateStarterRoadsForTier(region.tier)
+    )
+      .map((segment) => `${segment.id}:${segment.category}:${segment.isStarter ? 1 : 0}`)
+      .sort()
+      .join("|");
+  let lastRoadNetworkSig = getRoadNetworkSignature(initialRegion);
   const trafficMeshMap = new Map<string, TrafficMeshEntry>();
   const pedestrianMeshes: PedestrianMeshEntry[] = [];
   let pedGraph = buildPedestrianGraph(initialRegion);
@@ -526,6 +682,100 @@ export function createCityWorld(
     syncActiveHitMeshes();
   };
 
+  const buildRibbonGeometry = (
+    points: readonly THREE.Vector3[],
+    width: number,
+    centerOffset = 0
+  ): THREE.BufferGeometry => {
+    const positions: number[] = [];
+    const uvs: number[] = [];
+    const indices: number[] = [];
+    let distance = 0;
+    for (let i = 0; i < points.length; i++) {
+      const previous = points[Math.max(0, i - 1)];
+      const next = points[Math.min(points.length - 1, i + 1)];
+      const tangentX = next.x - previous.x;
+      const tangentZ = next.z - previous.z;
+      const length = Math.max(0.001, Math.hypot(tangentX, tangentZ));
+      const normalX = tangentZ / length;
+      const normalZ = -tangentX / length;
+      const point = points[i];
+      if (i > 0) distance += point.distanceTo(points[i - 1]);
+      const centerX = point.x + normalX * centerOffset;
+      const centerZ = point.z + normalZ * centerOffset;
+      const half = width * 0.5;
+      positions.push(
+        centerX + normalX * half, 0, centerZ + normalZ * half,
+        centerX - normalX * half, 0, centerZ - normalZ * half
+      );
+      uvs.push(distance, 0, distance, 1);
+      if (i < points.length - 1) {
+        const index = i * 2;
+        indices.push(index, index + 1, index + 2, index + 1, index + 3, index + 2);
+      }
+    }
+    const geometry = new THREE.BufferGeometry();
+    geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+    geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+    geometry.setIndex(indices);
+    return geometry;
+  };
+
+  const mergeRibbonGeometries = (
+    geometries: readonly THREE.BufferGeometry[]
+  ): THREE.BufferGeometry => {
+    const positions: number[] = [];
+    const uvs: number[] = [];
+    const indices: number[] = [];
+    let vertexOffset = 0;
+    for (const geometry of geometries) {
+      const position = geometry.getAttribute("position");
+      const uv = geometry.getAttribute("uv");
+      for (let i = 0; i < position.count * 3; i++) {
+        positions.push((position.array as Float32Array)[i]);
+      }
+      for (let i = 0; i < uv.count * 2; i++) {
+        uvs.push((uv.array as Float32Array)[i]);
+      }
+      const index = geometry.getIndex();
+      if (index) {
+        for (let i = 0; i < index.count; i++) indices.push(index.getX(i) + vertexOffset);
+      }
+      vertexOffset += position.count;
+      geometry.dispose();
+    }
+
+    const merged = new THREE.BufferGeometry();
+    merged.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+    merged.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+    merged.setIndex(indices);
+    merged.computeVertexNormals();
+    return merged;
+  };
+
+  const getRoadEdgeCenterline = (
+    segment: RoadSegmentRecord,
+    x1: number,
+    z1: number,
+    x2: number,
+    z2: number
+  ) => {
+    const dx = x2 - x1;
+    const dz = z2 - z1;
+    const length = Math.hypot(dx, dz);
+    const normalX = dz / length;
+    const normalZ = -dx / length;
+    return Array.from({ length: 17 }, (_, index) => {
+      const t = index / 16;
+      const offset = getRoadEdgeCurveOffset(segment, t);
+      return new THREE.Vector3(
+        x1 + dx * t + normalX * offset,
+        0,
+        z1 + dz * t + normalZ * offset
+      );
+    });
+  };
+
   const addRoadSegment = (
     x1: number,
     z1: number,
@@ -536,7 +786,7 @@ export function createCityWorld(
     kind: "boulevard" | "collector" | "lane",
     withBusLane: boolean,
     withTramTrack: boolean,
-    roadSegmentId: string
+    roadSegment: RoadSegmentRecord
   ) => {
     const dx = x2 - x1;
     const dz = z2 - z1;
@@ -544,59 +794,119 @@ export function createCityWorld(
     if (len < 0.5) return;
 
     const seg = new THREE.Group();
-    seg.position.set((x1 + x2) * 0.5, 0, (z1 + z2) * 0.5);
-    seg.rotation.y = Math.atan2(dx, dz);
+    const centerline = getRoadEdgeCenterline(roadSegment, x1, z1, x2, z2);
+    const curbWidth = 0.18;
+    const walkWidth = Math.max(0.45, sidewalkWidth - curbWidth);
+    const ribbonBatches = new Map<THREE.Material, THREE.BufferGeometry[]>();
+    const addRibbon = (
+      points: readonly THREE.Vector3[],
+      width: number,
+      centerOffset: number,
+      material: THREE.Material,
+      height: number
+    ) => {
+      const geometry = buildRibbonGeometry(points, width, centerOffset);
+      geometry.translate(0, height, 0);
+      const batch = ribbonBatches.get(material) ?? [];
+      batch.push(geometry);
+      ribbonBatches.set(material, batch);
+    };
+    addRibbon(centerline, roadWidth, 0, mats.asphaltRoad, 0.048);
 
-    const walk = new THREE.Mesh(
-      new THREE.BoxGeometry(roadWidth + sidewalkWidth * 2, 0.07, len),
-      mats.sidewalkConcrete
-    );
-    walk.position.y = 0.035;
-    walk.receiveShadow = true;
-    seg.add(walk);
-
-    const road = new THREE.Mesh(
-      new THREE.BoxGeometry(roadWidth, 0.09, len),
-      mats.asphaltRoad
-    );
-    road.position.y = 0.048;
-    road.receiveShadow = true;
-    road.userData.roadSegmentId = roadSegmentId;
-    seg.add(road);
-    roadHitMeshes.push(road);
-
-    if (withBusLane && kind === "boulevard") {
-      const busStrip = new THREE.Mesh(
-        new THREE.BoxGeometry(0.95, 0.095, len),
-        mats.busLaneTeal
+    for (const side of [-1, 1]) {
+      addRibbon(
+        centerline,
+        walkWidth,
+        side * (roadWidth * 0.5 + curbWidth + walkWidth * 0.5),
+        mats.sidewalkConcrete,
+        0.035
       );
-      busStrip.position.set(roadWidth * 0.34, 0.05, 0);
-      seg.add(busStrip);
-    }
+      addRibbon(
+        centerline,
+        curbWidth,
+        side * (roadWidth * 0.5 + curbWidth * 0.5),
+        mats.plazaStone,
+        0.058
+      );
+      addRibbon(
+        centerline,
+        0.09,
+        side * (roadWidth * 0.5 - 0.24),
+        kind === "boulevard" ? mats.monumentBrass : mats.crosswalkStripe,
+        0.102
+      );
 
-    if (withTramTrack && kind === "boulevard") {
-      [-0.45, 0.45].forEach((rx) => {
-        const rail = new THREE.Mesh(
-          new THREE.BoxGeometry(0.12, 0.1, len),
-          mats.metalSteel
-        );
-        rail.position.set(rx, 0.052, 0);
-        seg.add(rail);
-      });
-    }
-
-    if (kind !== "lane" && len > 10) {
-      const count = Math.floor((len - 4) / 14);
-      for (let i = 0; i < count; i++) {
-        const dash = new THREE.Mesh(
-          new THREE.BoxGeometry(kind === "boulevard" ? 0.2 : 0.14, 0.098, 3.0),
-          kind === "boulevard" ? mats.monumentBrass : mats.crosswalkStripe
-        );
-        dash.position.set(0, 0.05, -len * 0.5 + 7 + i * 14);
-        seg.add(dash);
+      for (const t of [0.34, 0.68]) {
+        const index = Math.round(t * (centerline.length - 1));
+        const point = centerline[index];
+        const previous = centerline[Math.max(0, index - 1)];
+        const next = centerline[Math.min(centerline.length - 1, index + 1)];
+        const tx = next.x - previous.x;
+        const tz = next.z - previous.z;
+        const normalLength = Math.max(0.001, Math.hypot(tx, tz));
+        const normalX = tz / normalLength;
+        const normalZ = -tx / normalLength;
+        const offset = side * (roadWidth * 0.5 + curbWidth + walkWidth * 0.5);
+        const centerX = point.x + normalX * offset;
+        const centerZ = point.z + normalZ * offset;
+        const half = walkWidth * 0.5;
+        const joint = [
+          new THREE.Vector3(centerX + normalX * half, 0, centerZ + normalZ * half),
+          new THREE.Vector3(centerX - normalX * half, 0, centerZ - normalZ * half),
+        ];
+        addRibbon(joint, 0.075, 0, mats.plazaStone, 0.084);
       }
     }
 
+    if (withBusLane) {
+      const laneCenter = roadWidth * 0.27;
+      addRibbon(centerline, 1.35, laneCenter, mats.busLaneTeal, 0.058);
+      addRibbon(centerline, 0.11, laneCenter - 0.74, mats.crosswalkStripe, 0.105);
+      addRibbon(centerline, 0.11, laneCenter + 0.74, mats.crosswalkStripe, 0.105);
+    }
+
+    if (withTramTrack) {
+      for (const offset of [-0.52, 0.52]) {
+        addRibbon(centerline, 0.13, offset, mats.metalSteel, 0.108);
+      }
+      for (let t = 0.08; t < 0.96; t += 0.15) {
+        const index = Math.round(t * (centerline.length - 1));
+        const point = centerline[index];
+        const previous = centerline[Math.max(0, index - 1)];
+        const next = centerline[Math.min(centerline.length - 1, index + 1)];
+        const tx = next.x - previous.x;
+        const tz = next.z - previous.z;
+        const tangentLength = Math.max(0.001, Math.hypot(tx, tz));
+        const normalX = tz / tangentLength;
+        const normalZ = -tx / tangentLength;
+        const half = roadWidth * 0.43;
+        const sleeper = [
+          new THREE.Vector3(point.x + normalX * half, 0, point.z + normalZ * half),
+          new THREE.Vector3(point.x - normalX * half, 0, point.z - normalZ * half),
+        ];
+        addRibbon(sleeper, 0.12, 0, mats.plazaStone, 0.096);
+      }
+    }
+
+    if (len > 10) {
+      for (const start of [0.08, 0.38, 0.68]) {
+        const from = Math.round(start * (centerline.length - 1));
+        const to = Math.round((start + 0.14) * (centerline.length - 1));
+        addRibbon(
+          centerline.slice(from, to + 1),
+          kind === "boulevard" ? 0.18 : 0.13,
+          0,
+          kind === "boulevard" ? mats.monumentBrass : mats.crosswalkStripe,
+          0.102
+        );
+      }
+    }
+
+    for (const [material, geometries] of ribbonBatches) {
+      const mesh = new THREE.Mesh(mergeRibbonGeometries(geometries), material);
+      mesh.receiveShadow = true;
+      seg.add(mesh);
+    }
     townGroup.add(seg);
   };
 
@@ -625,6 +935,12 @@ export function createCityWorld(
         const barS = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.098, 1.3), mats.crosswalkStripe);
         barS.position.set(x + s * 0.9, 0.05, z + roadW * 0.5 + 0.8);
         townGroup.add(barS);
+        const barW = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.098, 0.38), mats.crosswalkStripe);
+        barW.position.set(x - roadW * 0.5 - 0.8, 0.05, z + s * 0.9);
+        townGroup.add(barW);
+        const barE = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.098, 0.38), mats.crosswalkStripe);
+        barE.position.set(x + roadW * 0.5 + 0.8, 0.05, z + s * 0.9);
+        townGroup.add(barE);
       }
     }
   };
@@ -751,7 +1067,6 @@ export function createCityWorld(
       zoningOverlayGroup.remove(zoningOverlayGroup.children[0]);
     }
     townHitMeshes.length = 0;
-    roadHitMeshes.length = 0;
     airportAircraft.length = 0;
 
     const seed =
@@ -832,19 +1147,28 @@ export function createCityWorld(
     const roadSegments = region.roads ?? generateStarterRoadsForTier(region.tier);
     const roadNodes = new Map<
       string,
-      { x: number; z: number; width: number; sidewalkWidth: number; category: RoadCategory }
+      {
+        x: number;
+        z: number;
+        width: number;
+        sidewalkWidth: number;
+        category: RoadCategory;
+        degree: number;
+      }
     >();
     const addRoadNode = (rLine: number, cLine: number, category: RoadCategory) => {
       const key = `${rLine},${cLine}`;
       const point = roadNodeToWorld(rLine, cLine);
       const spec = ROAD_CATEGORY_SPECS[category];
       const existing = roadNodes.get(key);
+      if (existing) existing.degree++;
       if (!existing || spec.width > existing.width) {
         roadNodes.set(key, {
           ...point,
           width: spec.width,
           sidewalkWidth: spec.sidewalkWidth,
           category,
+          degree: existing?.degree ?? 1,
         });
       }
     };
@@ -874,7 +1198,7 @@ export function createCityWorld(
         style,
         region.upgrades.transit >= 1 && spec.supportsBus,
         region.upgrades.transit >= 3 && spec.supportsTram,
-        segment.id
+        segment
       );
       if (segment.orientation === "h") {
         addRoadNode(segment.line, segment.pos, segment.category);
@@ -892,7 +1216,7 @@ export function createCityWorld(
         node.z,
         node.width,
         node.sidewalkWidth,
-        nearPlaza
+        node.degree >= 3 || nearPlaza
       );
       if (
         node.category === "boulevard" ||
@@ -1334,6 +1658,16 @@ export function createCityWorld(
     pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
     pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
   };
+  const pickRoadNodeAtPointer = (): RoadNodeCoord | null => {
+    const point = new THREE.Vector3();
+    const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+    if (!raycaster.ray.intersectPlane(plane, point)) return null;
+    const node = worldToNearestRoadNode(point.x, point.z);
+    const worldNode = roadNodeToWorld(node.rLine, node.cLine);
+    return Math.hypot(point.x - worldNode.x, point.z - worldNode.z) <= 11.5
+      ? node
+      : null;
+  };
 
   const onPointerDown = (e: PointerEvent) => {
     if (e.target !== renderer.domElement) return;
@@ -1383,12 +1717,13 @@ export function createCityWorld(
 
     updatePointerNdc(e.clientX, e.clientY);
     raycaster.setFromCamera(pointer, camera);
-    if (roadSelectionMode) {
-      const roadHits = raycaster.intersectObjects(roadHitMeshes, false);
-      if (roadHits.length > 0) {
-        renderer.domElement.style.cursor = "pointer";
-        return;
-      }
+    if (roadToolMode) {
+      hoveredRoadNode = pickRoadNodeAtPointer();
+      updateRoadPathPreview();
+      hoveredCell = null;
+      hoverRing.visible = false;
+      renderer.domElement.style.cursor = hoveredRoadNode ? "pointer" : "crosshair";
+      return;
     }
     const hits = raycaster.intersectObjects(blockHitMeshes, false);
     if (hits.length > 0) {
@@ -1417,13 +1752,25 @@ export function createCityWorld(
     }
     updatePointerNdc(e.clientX, e.clientY);
     raycaster.setFromCamera(pointer, camera);
-    if (roadSelectionMode && callbacks.onSelectRoad) {
-      const roadHits = raycaster.intersectObjects(roadHitMeshes, false);
-      const segmentId = roadHits[0]?.object.userData.roadSegmentId;
-      if (typeof segmentId === "string") {
-        callbacks.onSelectRoad(segmentId);
+    if (roadToolMode) {
+      const node = pickRoadNodeAtPointer();
+      if (!node) return;
+      hoveredRoadNode = node;
+      if (!roadDraftStart) {
+        roadDraftStart = node;
+        callbacks.onRoadDraftChange?.(node);
+        updateRoadPathPreview();
         return;
       }
+
+      const start = roadDraftStart;
+      const mode = roadToolMode;
+      const category = roadToolCategory;
+      roadDraftStart = null;
+      callbacks.onRoadDraftChange?.(null);
+      updateRoadPathPreview();
+      callbacks.onSelectRoadPath?.(start, node, mode, category);
+      return;
     }
     const hits = raycaster.intersectObjects(blockHitMeshes, false);
     if (hits.length > 0) {
@@ -1596,6 +1943,7 @@ export function createCityWorld(
       simSpeedMultiplier: currentSimSpeed,
       pedestrians: activePedObstacles,
       transitStops,
+      roadNetwork: trafficRoadNetwork,
     });
 
     for (const st of trafficStates) {
@@ -1714,6 +2062,14 @@ export function createCityWorld(
     updateRegion: (nextRegion: CityRegionState) => {
       currentRegionState = nextRegion;
       graphicsSnapshot = buildGraphicsWorldSnapshot(nextRegion);
+      const nextRoadNetworkSig = getRoadNetworkSignature(nextRegion);
+      if (nextRoadNetworkSig !== lastRoadNetworkSig) {
+        lastRoadNetworkSig = nextRoadNetworkSig;
+        trafficRoadNetwork = analyzeRoadNetwork(
+          nextRegion.grid,
+          nextRegion.roads ?? generateStarterRoadsForTier(nextRegion.tier)
+        );
+      }
 
       const nextVehicleSig = computeVehicleSetSig(graphicsSnapshot);
       const nextTransitStopSig = computeTransitStopSig(graphicsSnapshot);
@@ -1739,6 +2095,7 @@ export function createCityWorld(
         rebuildTown(nextRegion);
         renderer.render(scene, camera);
       }
+      updateRoadPathPreview();
     },
     getGraphicsSnapshot: () => graphicsSnapshot,
     setSelectedBlock: (row: number | null, col: number | null) => {
@@ -1774,9 +2131,16 @@ export function createCityWorld(
       placementPreviewGroup.add(ghost);
       placementPreviewGroup.visible = previewTierOverride === null;
     },
-    setRoadSelectionMode: (enabled: boolean) => {
-      roadSelectionMode = enabled;
-      renderer.domElement.style.cursor = enabled ? "crosshair" : "default";
+    setRoadToolMode: (mode: RoadToolMode, category?: RoadCategory) => {
+      if (mode !== roadToolMode) {
+        roadDraftStart = null;
+        hoveredRoadNode = null;
+        callbacks.onRoadDraftChange?.(null);
+      }
+      roadToolMode = mode;
+      roadToolCategory = category ?? roadToolCategory;
+      renderer.domElement.style.cursor = mode ? "crosshair" : "default";
+      updateRoadPathPreview();
     },
     setMoveInput: (dx: number, dz: number, boost: boolean) => {
       extMove = { dx, dz, boost };
@@ -1812,6 +2176,9 @@ export function createCityWorld(
       clearPlacementPreview();
       disposeObjectGeometries(townGroup);
       disposeObjectGeometries(zoningOverlayGroup);
+      disposeObjectGeometries(roadPreviewGroup);
+      roadPreviewGeometry.dispose();
+      Object.values(roadPreviewMaterials).forEach((material) => material.dispose());
       trafficMeshMap.forEach((a) => disposeObjectGeometries(a.mesh));
       pedestrianMeshes.forEach((p) => disposeObjectGeometries(p.mesh));
       groundGeo.dispose();
@@ -1827,10 +2194,10 @@ export function createCityWorld(
       envTarget.dispose();
 
       townHitMeshes.length = 0;
-      roadHitMeshes.length = 0;
       blockHitMeshes.length = 0;
       scene.remove(prototypeGroup);
       scene.remove(placementPreviewGroup);
+      scene.remove(roadPreviewGroup);
 
       renderer.dispose();
       mats.dispose();

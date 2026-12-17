@@ -20,7 +20,7 @@ import {
   attemptConstructAirport,
   attemptConstructFacility,
   attemptDemolishFacility,
-  attemptDemolishRoad,
+  attemptRemoveRoadPath,
   attemptHireWorkers,
   attemptRepairFacility,
   attemptUpgradeDistrict,
@@ -65,7 +65,12 @@ import type {
   UpgradeCategory,
 } from "./types/city";
 import { disposeBuildingThumbnailRenderer } from "./world/BuildingThumbnails";
-import { createCityWorld, type CityWorldController } from "./world/CityWorldBuilder";
+import {
+  createCityWorld,
+  type CityWorldController,
+  type RoadPathPreviewInfo,
+} from "./world/CityWorldBuilder";
+import type { RoadNodeCoord } from "./state/roadNetwork";
 
 const QUARTER_LABELS: Record<QuarterId, string> = {
   civic_square: "Town Square",
@@ -129,7 +134,8 @@ export function App() {
   const [roadToolActive, setRoadToolActive] = useState(false);
   const [roadRemoveToolActive, setRoadRemoveToolActive] = useState(false);
   const [roadToolCategory, setRoadToolCategory] = useState<RoadCategory>("local");
-  const [roadStartNode, setRoadStartNode] = useState<{ rLine: number; cLine: number } | null>(null);
+  const [roadStartNode, setRoadStartNode] = useState<RoadNodeCoord | null>(null);
+  const [roadPreviewInfo, setRoadPreviewInfo] = useState<RoadPathPreviewInfo | null>(null);
   const [airportToolActive, setAirportToolActive] = useState(false);
   const [airportRotation, setAirportRotation] = useState<0 | 1 | 2 | 3>(0);
   const [notifications, setNotifications] = useState<HudNotificationItem[]>([]);
@@ -297,7 +303,11 @@ export function App() {
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
   const worldCtrlRef = useRef<CityWorldController | null>(null);
   const worldBlockClickRef = useRef<(row: number, col: number) => void>(() => {});
-  const worldRoadClickRef = useRef<(segmentId: string) => void>(() => {});
+  const worldRoadPathClickRef = useRef<
+    (start: RoadNodeCoord, end: RoadNodeCoord, mode: "build" | "remove", category: RoadCategory) => void
+  >(() => {});
+  const worldRoadDraftChangeRef = useRef<(node: RoadNodeCoord | null) => void>(() => {});
+  const worldRoadPreviewRef = useRef<(preview: RoadPathPreviewInfo | null) => void>(() => {});
 
   useEffect(() => {
     const host = canvasHostRef.current;
@@ -305,7 +315,10 @@ export function App() {
 
     const ctrl = createCityWorld(host, activeRegionRef.current, {
       onSelectBlock: (row, col) => worldBlockClickRef.current(row, col),
-      onSelectRoad: (segmentId) => worldRoadClickRef.current(segmentId),
+      onRoadDraftChange: (node) => worldRoadDraftChangeRef.current(node),
+      onRoadPathPreview: (preview) => worldRoadPreviewRef.current(preview),
+      onSelectRoadPath: (start, end, mode, category) =>
+        worldRoadPathClickRef.current(start, end, mode, category),
     });
     if (selectedBlockRef.current) {
       ctrl.setSelectedBlock(selectedBlockRef.current.row, selectedBlockRef.current.col);
@@ -342,8 +355,9 @@ export function App() {
   }, [zoningOverlay]);
 
   useEffect(() => {
-    worldCtrlRef.current?.setRoadSelectionMode(roadRemoveToolActive);
-  }, [roadRemoveToolActive]);
+    const mode = roadToolActive ? "build" : roadRemoveToolActive ? "remove" : null;
+    worldCtrlRef.current?.setRoadToolMode(mode, roadToolCategory);
+  }, [roadToolActive, roadRemoveToolActive, roadToolCategory]);
 
   const inspectedBlock = useMemo(() => {
     if (!selectedBlock) return null;
@@ -550,10 +564,10 @@ export function App() {
     });
   }
 
-  function runAtomicTransaction(
+  const runAtomicTransaction = useCallback((
     fn: (latestSave: LivingRealmSave) => { save: LivingRealmSave; ok: boolean; reason: string },
     onSuccessSound?: () => void
-  ) {
+  ) => {
     if (txLockRef.current) return;
     txLockRef.current = true;
     try {
@@ -582,7 +596,7 @@ export function App() {
     } catch {
       txLockRef.current = false;
     }
-  }
+  }, [applySaveMutation, pushNotification]);
 
   function handleBuildFacility(facility: Exclude<FacilityType, "none" | "airport">) {
     if (!inspectedBlock) return;
@@ -594,27 +608,7 @@ export function App() {
     );
   }
 
-  function handleWorldSelectBlock(row: number, col: number) {
-    if (roadRemoveToolActive) return;
-    if (roadToolActive) {
-      const node = { rLine: row + 1, cLine: col + 1 };
-      if (!roadStartNode) {
-        setRoadStartNode(node);
-        pushNotification("Road Start Selected", {
-          detail: "Click another plot to choose a connected road endpoint.",
-          tone: "neutral",
-        });
-        return;
-      }
-      const start = roadStartNode;
-      setRoadStartNode(null);
-      runAtomicTransaction(
-        (prev) => attemptBuildRoadPath(prev, start, node, roadToolCategory),
-        () => soundEngine.playBuild()
-      );
-      return;
-    }
-
+  const handleWorldSelectBlock = useCallback((row: number, col: number) => {
     if (airportToolActive) {
       runAtomicTransaction(
         (prev) => attemptConstructAirport(prev, row, col, airportRotation),
@@ -625,17 +619,33 @@ export function App() {
     }
 
     setSelectedBlock({ row, col });
-  }
-  function handleWorldSelectRoad(segmentId: string) {
+  }, [airportToolActive, airportRotation, runAtomicTransaction]);
+  const handleWorldSelectRoadPath = useCallback((
+    start: RoadNodeCoord,
+    end: RoadNodeCoord,
+    mode: "build" | "remove",
+    category: RoadCategory
+  ) => {
+    setRoadStartNode(null);
+    setRoadPreviewInfo(null);
+    if (mode === "build") {
+      runAtomicTransaction(
+        (prev) => attemptBuildRoadPath(prev, start, end, category),
+        () => soundEngine.playBuild()
+      );
+      return;
+    }
     runAtomicTransaction(
-      (prev) => attemptDemolishRoad(prev, segmentId),
+      (prev) => attemptRemoveRoadPath(prev, start, end),
       () => soundEngine.playClick()
     );
-  }
+  }, [runAtomicTransaction]);
   useEffect(() => {
     worldBlockClickRef.current = handleWorldSelectBlock;
-    worldRoadClickRef.current = handleWorldSelectRoad;
-  });
+    worldRoadPathClickRef.current = handleWorldSelectRoadPath;
+    worldRoadDraftChangeRef.current = setRoadStartNode;
+    worldRoadPreviewRef.current = setRoadPreviewInfo;
+  }, [handleWorldSelectBlock, handleWorldSelectRoadPath]);
 
   function handleUpgradeFacility() {
     if (!inspectedBlock) return;
@@ -996,6 +1006,7 @@ export function App() {
                 setAirportToolActive(false);
                 setRoadRemoveToolActive(false);
                 setRoadStartNode(null);
+                setRoadPreviewInfo(null);
                 setRoadToolActive((active) => !active);
               }}
               className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
@@ -1015,6 +1026,7 @@ export function App() {
                 setAirportToolActive(false);
                 setRoadToolActive(false);
                 setRoadStartNode(null);
+                setRoadPreviewInfo(null);
                 setRoadRemoveToolActive((active) => !active);
               }}
               className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
@@ -1023,7 +1035,7 @@ export function App() {
                   : "bg-white/10 text-stone-100 hover:bg-white/15"
               }`}
             >
-              {roadRemoveToolActive ? "Cancel Removal" : "Remove Road"}
+              {roadRemoveToolActive ? "Cancel Removal" : "Remove Road Path"}
             </button>
             {roadToolActive && (
               <>
@@ -1038,12 +1050,23 @@ export function App() {
                   <option value="boulevard">Boulevard</option>
                   <option value="transit">Transit Corridor</option>
                 </select>
-                <span className="max-w-40 text-[10px] text-stone-300">
-                  {roadStartNode
-                    ? `Start ${roadStartNode.rLine},${roadStartNode.cLine} selected · choose endpoint`
-                    : "Click two plots to connect nearby intersections"}
+                <span className="max-w-56 text-[10px] text-stone-300">
+                  {roadPreviewInfo
+                    ? `${roadPreviewInfo.permitted ? "" : `${roadPreviewInfo.reason ?? "Unavailable"} · `}${roadPreviewInfo.segmentCount} segment${roadPreviewInfo.segmentCount === 1 ? "" : "s"} · $${roadPreviewInfo.amount}`
+                    : roadStartNode
+                      ? `Start ${roadStartNode.rLine},${roadStartNode.cLine} · choose endpoint`
+                      : "Click two intersections; preview shows cost and access"}
                 </span>
               </>
+            )}
+            {roadRemoveToolActive && (
+              <span className="max-w-56 text-[10px] text-stone-300">
+                {roadPreviewInfo
+                  ? `${roadPreviewInfo.permitted ? "" : `${roadPreviewInfo.reason ?? "Unavailable"} · `}${roadPreviewInfo.segmentCount} segment${roadPreviewInfo.segmentCount === 1 ? "" : "s"} · $${roadPreviewInfo.amount} salvage`
+                  : roadStartNode
+                    ? `Start ${roadStartNode.rLine},${roadStartNode.cLine} · choose endpoint`
+                    : "Click two intersections to preview a connected road path"}
+              </span>
             )}
             <button
               type="button"
@@ -1083,7 +1106,7 @@ export function App() {
             )}
             {roadRemoveToolActive && (
               <span className="text-[10px] text-stone-300">
-                Click a road segment · connected building access is protected
+                Click two intersections · building access is protected
               </span>
             )}
           </div>
@@ -1208,7 +1231,13 @@ export function App() {
               onWheel={stopCanvasPropagation}
               className="pointer-events-auto absolute bottom-3 left-3 flex items-center gap-3 rounded-xl bg-[#0F1E24]/95 border border-white/15 px-3 py-2 text-xs text-stone-200 shadow-lg"
             >
-              <span className="hidden sm:inline">Click any plot to build or inspect</span>
+              <span className="hidden sm:inline">
+                {roadToolActive || roadRemoveToolActive
+                  ? "Click two intersections to place or remove a road path"
+                  : airportToolActive
+                    ? "Select a clear airport site"
+                    : "Click any plot to build or inspect"}
+              </span>
               <button
                 type="button"
                 data-testid="find-open-plot-btn"

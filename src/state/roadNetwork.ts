@@ -123,6 +123,19 @@ export function roadNodeToWorld(rLine: number, cLine: number): { x: number; z: n
   };
 }
 
+export function getRoadEdgeCurveOffset(
+  segment: Pick<RoadSegmentRecord, "orientation" | "line" | "pos">,
+  progress: number
+): number {
+  const t = Math.max(0, Math.min(1, progress));
+  const seed = segment.orientation === "h"
+    ? segment.line * 17 + segment.pos * 31
+    : segment.line * 23 + segment.pos * 13 + 7;
+  const magnitude = 0.28 + (Math.abs(seed * 19) % 4) * 0.07;
+  const sign = seed % 2 === 0 ? 1 : -1;
+  return Math.sin(Math.PI * t) ** 2 * magnitude * sign;
+}
+
 export function worldToNearestRoadNode(x: number, z: number): RoadNodeCoord {
   const cLine = Math.max(0, Math.min(ROAD_GRID_LINES - 1, Math.round(x / ROAD_CELL_SIZE + 6)));
   const rLine = Math.max(0, Math.min(ROAD_GRID_LINES - 1, Math.round(z / ROAD_CELL_SIZE + 6)));
