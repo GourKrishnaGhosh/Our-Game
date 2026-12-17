@@ -867,9 +867,30 @@ export function createApp(options?: {
   return app;
 }
 
-async function startServer() {
-  const app = createApp();
+const app = createApp();
+export default app;
 
+if (process.env.VERCEL) {
+  const distDir = path.join(__dirname, "dist");
+  app.use((req, res, next) => {
+    if (req.method !== "GET" || req.path.startsWith("/api/")) {
+      next();
+      return;
+    }
+
+    const relativePath = req.path === "/" ? "index.html" : req.path.slice(1);
+    res.sendFile(relativePath, { root: distDir }, (error) => {
+      if (!error) return;
+      if (path.extname(relativePath)) {
+        next(error);
+        return;
+      }
+      res.sendFile("index.html", { root: distDir }, next);
+    });
+  });
+}
+
+async function startServer() {
   if (process.env.NODE_ENV !== "production") {
     const { createServer: createViteServer } = await import("vite");
     const vite = await createViteServer({
